@@ -256,6 +256,51 @@ class OFXHeaderV1TestCase(unittest.TestCase, OFXHeaderTestMixin):
         self.assertIsNone(root.text)
         self.assertEqual(len(root), 1)
 
+    def testParseHeaderV1NoNewlineBetweenHeaderAndBody(self):
+        """
+        OFXv1 header without a trailing line break before the SGML body
+        """
+        header = str(self.headerClass(self.defaultVersion)).strip()
+        for sep in ("\r\n", "\n"):
+            with self.subTest(sep=sep):
+                ofx = header.replace("\r\n", sep) + self.body
+                ofxheader, body = ofxtools.header.parse_header(
+                    BytesIO(ofx.encode("ascii"))
+                )
+
+                self.assertEqual(ofxheader.ofxheader, 100)
+                self.assertEqual(ofxheader.version, self.defaultVersion)
+                self.assertEqual(ofxheader.newfileuid, "NONE")
+                self.assertEqual(body, self.body)
+
+                builder = ofxtools.Parser.TreeBuilder()
+                builder.feed(body)
+                root = builder.close()
+                self.assertIsInstance(root, Element)
+                self.assertEqual(root.tag, "OFX")
+                self.assertIsNone(root.text)
+                self.assertEqual(len(root), 1)
+
+    def testParseHeaderV1NoCompressionNonAsciiBody(self):
+        """
+        OFXv1 header omitting the optional COMPRESSION field, followed closely
+        by non-ASCII body text.  Reading the fixed 9 header lines runs into the
+        body, which must not be strictly decoded as ASCII.
+        """
+        header = str(
+            self.headerClass(self.defaultVersion, encoding="UTF-8", charset="1252")
+        )
+        # Drop COMPRESSION and the trailing blank line, leaving 8 header lines
+        # so that the 9th line read is the first line of the body.
+        header = header.replace("COMPRESSION:NONE\r\n", "").strip() + "\r\n"
+        body = "".join(line.strip() for line in self.body_cp1252.splitlines())
+        ofx = BytesIO((header + body).encode("cp1252"))
+        ofxheader, parsed_body = ofxtools.header.parse_header(ofx)
+
+        self.assertEqual(ofxheader.charset, "1252")
+        self.assertEqual(ofxheader.newfileuid, "NONE")
+        self.assertEqual(parsed_body, body)
+
     def testParseInvalid(self):
         header = str(self.headerClass(self.defaultVersion))
         with self.assertRaises(ofxtools.header.OFXHeaderError):
@@ -306,6 +351,15 @@ class OFXHeaderV1TestCase(unittest.TestCase, OFXHeaderTestMixin):
         self.assertEqual(ofxheader.oldfileuid, "NONE")
         self.assertEqual(ofxheader.newfileuid, "NONE")
 
+        self.assertEqual(body, self.body)
+
+    def testParseHeaderUTF8ByteOrderMark(self):
+        header = str(self.headerClass(self.defaultVersion))
+        ofx = BytesIO(b"\xef\xbb\xbf" + (header + self.body).encode("utf8"))
+        ofxheader, body = ofxtools.header.parse_header(ofx)
+
+        self.assertIsInstance(ofxheader, self.headerClass)
+        self.assertEqual(ofxheader.version, self.defaultVersion)
         self.assertEqual(body, self.body)
 
     def testExtraWhitespaceHeaderDemarc(self):
@@ -550,6 +604,17 @@ class OFXHeaderV2TestCase(unittest.TestCase, OFXHeaderTestMixin):
         self.assertEqual(ofxheader.oldfileuid, "NONE")
         self.assertEqual(ofxheader.newfileuid, "NONE")
 
+        self.assertEqual(body, self.body)
+
+    def testParseHeaderUTF8ByteOrderMark(self):
+        # XML 1.0 section 4.3.3 allows a UTF-8 byte order mark before the
+        # XML declaration
+        header = str(self.headerClass(self.defaultVersion))
+        ofx = BytesIO(b"\xef\xbb\xbf" + (header + self.body).encode("utf8"))
+        ofxheader, body = ofxtools.header.parse_header(ofx)
+
+        self.assertIsInstance(ofxheader, self.headerClass)
+        self.assertEqual(ofxheader.version, self.defaultVersion)
         self.assertEqual(body, self.body)
 
 

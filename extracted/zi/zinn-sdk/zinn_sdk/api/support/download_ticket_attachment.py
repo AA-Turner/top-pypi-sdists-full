@@ -83,7 +83,8 @@ def sync_detailed(
     """Download a ticket attachment.
 
      The file's bytes, served `Content-Disposition: attachment` with `nosniff` and a sandboxing CSP so it
-    cannot execute in the caller's origin.
+    cannot execute in the caller's origin. An HTML attachment is served as `application/octet-stream`,
+    never `text/html`.
 
     ⛔ Answers **422**, not 404, when the file exists but has not passed its malware scan — a customer
     whose upload is quarantined must not be told their file vanished. The error code distinguishes
@@ -124,7 +125,8 @@ def sync(
     """Download a ticket attachment.
 
      The file's bytes, served `Content-Disposition: attachment` with `nosniff` and a sandboxing CSP so it
-    cannot execute in the caller's origin.
+    cannot execute in the caller's origin. An HTML attachment is served as `application/octet-stream`,
+    never `text/html`.
 
     ⛔ Answers **422**, not 404, when the file exists but has not passed its malware scan — a customer
     whose upload is quarantined must not be told their file vanished. The error code distinguishes
@@ -160,7 +162,8 @@ async def asyncio_detailed(
     """Download a ticket attachment.
 
      The file's bytes, served `Content-Disposition: attachment` with `nosniff` and a sandboxing CSP so it
-    cannot execute in the caller's origin.
+    cannot execute in the caller's origin. An HTML attachment is served as `application/octet-stream`,
+    never `text/html`.
 
     ⛔ Answers **422**, not 404, when the file exists but has not passed its malware scan — a customer
     whose upload is quarantined must not be told their file vanished. The error code distinguishes
@@ -199,7 +202,8 @@ async def asyncio(
     """Download a ticket attachment.
 
      The file's bytes, served `Content-Disposition: attachment` with `nosniff` and a sandboxing CSP so it
-    cannot execute in the caller's origin.
+    cannot execute in the caller's origin. An HTML attachment is served as `application/octet-stream`,
+    never `text/html`.
 
     ⛔ Answers **422**, not 404, when the file exists but has not passed its malware scan — a customer
     whose upload is quarantined must not be told their file vanished. The error code distinguishes

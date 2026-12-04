@@ -56,9 +56,9 @@ class DescribeDBInstancesRequest(DaraModel):
         # 
         # By default, instances of all access modes are returned.
         self.connection_mode = connection_mode
-        # The endpoint of the instance. You can use the endpoint to query the corresponding instance.
+        # The endpoint of the instance. You can use this endpoint to query the corresponding instance.
         self.connection_string = connection_string
-        # The instance type. For more information, see [Instance types](https://help.aliyun.com/document_detail/26312.html).
+        # The instance specifications. For more information, see [Instance specifications](https://help.aliyun.com/document_detail/26312.html).
         self.dbinstance_class = dbinstance_class
         # The instance ID.
         self.dbinstance_id = dbinstance_id
@@ -90,19 +90,19 @@ class DescribeDBInstancesRequest(DaraModel):
         # * **True**: The instance has expired.
         # * **False**: The instance has not expired.
         self.expired = expired
-        # The filter conditions and their values in JSON format.
+        # The JSON string of instance filter parameters and their values.
         self.filter = filter
         # Specifies whether to return the instance edition information. Valid values:
-        # * **0**: no
-        # * **1**: yes
+        # * **0**: The instance edition information is not returned.
+        # * **1**: The instance edition information is returned.
         self.instance_level = instance_level
         # The network type of the instance. Valid values:
-        # * **VPC**: instances in a VPC
-        # * **Classic**: instances in the classic network
+        # * **VPC**: VPC
+        # * **Classic**: classic network
         # 
         # By default, instances of all network types are returned.
         self.instance_network_type = instance_network_type
-        # The maximum number of entries per page. Valid values: **1** to **100**.
+        # The number of entries per page. Valid values: **1** to **100**.
         # 
         # Default value: **30**.
         # > If you specify this parameter, the **PageSize** and **PageNumber** parameters become invalid.
@@ -123,9 +123,9 @@ class DescribeDBInstancesRequest(DaraModel):
         # * **Postpaid**: pay-as-you-go
         # * **Prepaid**: subscription
         self.pay_type = pay_type
-        # Reserved parameter. No configuration is required.
+        # This parameter is reserved and does not need to be configured.
         self.query_auto_renewal = query_auto_renewal
-        # The region ID. You can call the DescribeRegions operation to query available regions.
+        # The region ID. You can call the DescribeRegions operation to query the region ID.
         # 
         # This parameter is required.
         self.region_id = region_id
@@ -135,7 +135,7 @@ class DescribeDBInstancesRequest(DaraModel):
         self.resource_owner_id = resource_owner_id
         # The search key. You can perform a fuzzy search based on the instance ID or description.
         self.search_key = search_key
-        # The tags used to query instances. Each tag includes a tag key and a tag value. You can specify up to 5 tags in a single request. Format: {"key1":"value1","key2":"value2"...}. If an instance matches any of the specified tags, the instance information is returned.
+        # The tags that are bound to the instances you want to query, including TagKey and TagValue. You can specify up to 5 tag key-value pairs at a time in the following format: {"key1":"value1","key2":"value2"...}. If an instance matches any of the specified tags, the instance information is returned.
         self.tags = tags
         # The vSwitch ID.
         self.v_switch_id = v_switch_id
@@ -143,7 +143,7 @@ class DescribeDBInstancesRequest(DaraModel):
         self.vpc_id = vpc_id
         # The zone ID.
         self.zone_id = zone_id
-        # **[Deprecated]** This parameter is deprecated and does not need to be configured.
+        # This parameter is deprecated and does not need to be configured.
         self.proxy_id = proxy_id
 
     def validate(self):

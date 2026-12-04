@@ -27,11 +27,9 @@ from . import (
     credentials,
     deployment_metadata,
     execution,
-    field_types,
     helpers,
     identity,
     kernel_lines,
-    lm_configuration,
     lm_settings,
     mcp_servers,
     models,
@@ -298,9 +296,11 @@ class DeployFailed(RuntimeError):
 # turns a runtime failure — a deployed program naming a tool nobody agreed to — into a
 # refusal at the terminal somebody is sitting at.
 #
-# serve refuses an unresolvable reference authoritatively too, on the create call below.
-# The two refusals here are the earlier and friendlier ones and say nothing serve would
-# contradict: they are about what the registry does not hold, never about what it permits.
+# The import check (`cmpnd._authored_import`) reads the registry with these while it
+# imports a bundle, for a file and for a deploy from Python alike. serve refuses an
+# unresolvable reference authoritatively too, on the create call. The two refusals here
+# are the earlier and friendlier ones and say nothing serve would contradict: they are
+# about what the registry does not hold, never about what it permits.
 
 _TOOL_SERVERS_ROOT = "/api/v1/org/tool-servers"
 
@@ -589,86 +589,37 @@ def deploy_module_under(
     :func:`from_candidate_body` reads it.
     """
     check_lm_overrides(lm_overrides)
-    # Resolve the program's MCP tool references against the org's registry, before
-    # anything is packaged and before a deployment row exists. A program with no MCP
-    # tools asks the registry nothing.
-    # Validate declarations before contacting the registry or creating a deployment.
-    references = _mcp_tool_references(module)
-    pinned_mcp_tools: dict[tuple[str, str], Any] = {}
-    if references:
-        with _http.new_client(timeout=httpx.Timeout(_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)) as client:
-            pinned_mcp_tools = _resolve_mcp_tool_references(client, config, references)
-
-    # Package the module
-    zip_bytes = packaging.generate_source_zip(module, metric, mcp_tools=pinned_mcp_tools)
-
-    # The deployment names its program by id alone; the signature only describes it.
-    sig = packaging._get_module_signature(module)
-
-    deploy_body: dict[str, Any] = {
-        # Declare the ZIP's exact length so the server can reject an oversized
-        # deploy before the upload.
-        "declared_content_length": len(zip_bytes),
-    }
-    # Left off when undeclared, so a serve from before program ids reads the body it
-    # always read and a newer serve answers with its own refusal.
-    if program is not None:
-        deploy_body["program_id"] = program
-    # Carry the caller's metadata blob (validated and made jsonb-storable at the
-    # call site) as a reserved top-level body key, committed with the deployment
-    # record server-side.
-    if metadata is not None:
-        deploy_body["metadata"] = _prepare_deploy_metadata(metadata)
-    # Declare each MCP-backed tool the bundle carries. serve resolves this
-    # authoritatively — it refuses a deploy naming a tool that is not registered or not
-    # allow-listed — and forwards each `parameters` list to the worker, which binds a
-    # positionally-called stub against it. The list is the same one the generated
-    # program declares, because both come from `mcp_servers.synthesized_signature`.
-    # Omitted entirely when the program has no MCP tools, so a serve that does not know
-    # the field yet reads exactly the body it read before.
-    if pinned_mcp_tools:
-        deploy_body["tool_references"] = [
-            {
-                "server_url": pinned.server_url,
-                "tool": pinned.tool_name,
-                "schema_hash": pinned.schema_hash,
-                "parameters": mcp_servers.synthesized_signature(pinned).parameter_names,
-            }
-            for pinned in pinned_mcp_tools.values()
-        ]
-    if sig is not None:
-        deploy_body["signature_name"] = packaging._signature_to_string(sig)
-        deploy_body["module_class"] = type(module).__name__
-        deploy_body["input_fields"] = list(sig.input_fields.keys())
-        deploy_body["output_fields"] = list(sig.output_fields.keys())
-        described = field_types.describe_signature(sig)
-        deploy_body["input_field_types"] = [field.annotation for field in described.inputs]
-        deploy_body["output_field_types"] = [field.annotation for field in described.outputs]
-
-    # The LM the packaged source names, a predictor's own LM else the context's, as the
-    # binding the deployment spends: its model, protocol and sampling. No credential
-    # travels with it. The platform spends only sealed credentials, and the generated
-    # source carries no credential argument (helpers.SAFE_LM_KWARGS), so a key on the live
-    # LM stays on this machine.
+    # The LM the bundle's entrypoint names, a predictor's own LM else the context's. No
+    # credential travels with it: the platform spends only sealed credentials, and the
+    # generated entrypoint passes no credential argument (helpers.SAFE_LM_KWARGS), so a
+    # key on the live LM stays on this machine.
     lm = packaging._extract_lm_object(module)
     if lm is not None:
-        if getattr(lm, "model", None):
-            deploy_body["lm"] = lm_configuration.lm_binding(
-                lm, "the program's LM", sampling_keys=lm_configuration.DEPLOYMENT_SAMPLING_KEYS
-            )
         _say_key_not_sent(lm)
-    if credential_name is not None:
-        deploy_body["credential"] = credential_name
-    if from_candidate is not None:
-        deploy_body["from_candidate"] = from_candidate
-    _name_kernel_line(deploy_body, kernel_line)
-    _name_lm_overrides(deploy_body, lm_overrides)
-    # The DSPy the package was written against, as its manifest states it. The platform
-    # runs a program with no current version on the matching line, unless the deploy
-    # names a line.
-    deploy_body["dependency_versions"] = packaging.manifest_dependency_versions()
-
-    return _deploy_prepared(zip_bytes, deploy_body, config, timeout)
+    # Refuse an MCP reference the org's registry cannot resolve before anything is
+    # packaged, with the message that names the fix. The import check resolves the same
+    # references again, and the deploy sends what it resolved.
+    references = _mcp_tool_references(module)
+    if references:
+        with _http.new_client(timeout=httpx.Timeout(_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)) as client:
+            _resolve_mcp_tool_references(client, config, references)
+    # The bundle goes through the import check `cmpnd deploy <file>` runs, and the deploy
+    # sends the facts that check reads off the program the bundle builds, including the
+    # MCP tool references it resolves against the org's registry.
+    prepared = packaging.prepare_module(module, metric, api_key=config.api_key, endpoint=config.endpoint)
+    return deploy_bundle_under(
+        prepared.bundle,
+        prepared.facts,
+        program,
+        config=config,
+        timeout=timeout,
+        metadata=metadata,
+        credential_name=credential_name,
+        kernel_line=kernel_line,
+        dependency_versions=prepared.dependency_versions,
+        lm_overrides=lm_overrides,
+        from_candidate=from_candidate,
+    )
 
 
 def check_kernel_line(kernel_line: kernel_lines.KernelLine | None) -> None:

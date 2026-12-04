@@ -2215,6 +2215,9 @@ class BSplineSolver(
         self.k = self.omega / self.c
         self.halfdriver = self.halfdriver_factor * self.wavelength / 4
 
+        # momwire#2222: a buried wire's free end in the plane ends in the soil
+        # (`_medium_spec.soil_free_ends`), before anything reads the geometry.
+        wires, self.soil_ends = _medium_spec.soil_free_ends(wires, self.ground_z)
         self.wires_polylines = [np.asarray(w, dtype=float) for w in wires]
         for i, pl in enumerate(self.wires_polylines):
             if pl.ndim != 2 or pl.shape[0] < 2 or pl.shape[1] != 3:
@@ -2907,7 +2910,9 @@ class BSplineSolver(
                             "the jacket it really has — an insulated conductor "
                             "lying on soil is served down to h = b, and for "
                             "No. 18 with a 0.4 mm wall that is h/a = 1.76, "
-                            "below this bare bound"
+                            "below this bare bound; the razor2p and sg bases "
+                            "serve a wire this low (this floor is the B-spline "
+                            "bases' own, momwire#1687)"
                         )
                     )
                     # momwire#926: say so when this vertex came from GRADING.
@@ -9147,7 +9152,9 @@ class BSplineSolver(
         # where the wire is on both axes (momwire#1029).
         _schedule.walk(edges, _fix_edge, checkpoint=self._checkpoint, keep=_fixed)
 
-    def _buried_serve_plan(self, geom, a_idx, obs_a, obs_b, k_p, k_m, crossing=False):
+    def _buried_serve_plan(
+        self, geom, a_idx, obs_a, obs_b, k_p, k_m, crossing=False, clamp_grazing=False
+    ):
         """Grid extents for the three field-form blocks, or a named refusal —
         `_below_interface.serve_plan` over this fill's quadrature nodes, with
         `_pair_extents_below` (this module's accelerated kernel, looked up at
@@ -9163,6 +9170,7 @@ class BSplineSolver(
             k_m,
             crossing=crossing,
             pair_extents=_pair_extents_below,
+            clamp_grazing=clamp_grazing,
         )
 
     def buried_serve_refusal(self):

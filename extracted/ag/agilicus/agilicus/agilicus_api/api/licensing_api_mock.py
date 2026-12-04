@@ -14,6 +14,12 @@ class LicensingApiMock:
         self.mock_list_license_evaluation_contexts = MagicMock()
         self.mock_list_licenses = MagicMock()
         self.mock_list_product_table_versions = MagicMock()
+        self.mock_patch_license = MagicMock()
+        self.mock_patch_license_merge = MagicMock()
+        self.mock_patch_license_json = MagicMock()
+        self.mock_patch_product_table_version = MagicMock()
+        self.mock_patch_product_table_version_merge = MagicMock()
+        self.mock_patch_product_table_version_json = MagicMock()
         self.mock_replace_license = MagicMock()
         self.mock_replace_product_table_version = MagicMock()
 
@@ -82,6 +88,42 @@ class LicensingApiMock:
         This method mocks the original api LicensingApi.list_product_table_versions with MagicMock.
         """
         return self.mock_list_product_table_versions(self, *args, **kwargs)
+
+    def patch_license(self, *args, **kwargs):
+        """
+        This method mocks the original api LicensingApi.patch_license with MagicMock.
+        """
+        return self.mock_patch_license(self, *args, **kwargs)
+
+    def patch_license_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api LicensingApi.patch_license_merge with MagicMock.
+        """
+        return self.mock_patch_license_merge(self, *args, **kwargs)
+
+    def patch_license_json(self, *args, **kwargs):
+        """
+        This method mocks the original api LicensingApi.patch_license_json with MagicMock.
+        """
+        return self.mock_patch_license_json(self, *args, **kwargs)
+
+    def patch_product_table_version(self, *args, **kwargs):
+        """
+        This method mocks the original api LicensingApi.patch_product_table_version with MagicMock.
+        """
+        return self.mock_patch_product_table_version(self, *args, **kwargs)
+
+    def patch_product_table_version_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api LicensingApi.patch_product_table_version_merge with MagicMock.
+        """
+        return self.mock_patch_product_table_version_merge(self, *args, **kwargs)
+
+    def patch_product_table_version_json(self, *args, **kwargs):
+        """
+        This method mocks the original api LicensingApi.patch_product_table_version_json with MagicMock.
+        """
+        return self.mock_patch_product_table_version_json(self, *args, **kwargs)
 
     def replace_license(self, *args, **kwargs):
         """

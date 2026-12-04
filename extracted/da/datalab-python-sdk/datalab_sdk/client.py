@@ -20,8 +20,6 @@ import ijson
 from tenacity import (
     retry,
     retry_if_exception,
-    retry_if_exception_type,
-    retry_if_not_exception_type,
     stop_after_attempt,
     wait_exponential,
     wait_random,
@@ -29,15 +27,19 @@ from tenacity import (
 from pathlib import Path
 from typing import Union, Optional, Dict, Any, Callable, Awaitable
 
+from datalab_sdk import _status
 from datalab_sdk.auth import resolve_api_key
 from datalab_sdk.exceptions import (
     DatalabAPIError,
     DatalabError,
     DatalabPollingTimeoutError,
+    DatalabProcessingError,
+    DatalabResponseError,
     DatalabTimeoutError,
     DatalabTransferTimeoutError,
     DatalabFileError,
     DatalabValidationError,
+    _retryable_status,
     api_error_for_status,
 )
 from datalab_sdk.mimetypes import MIMETYPE_MAP
@@ -80,6 +82,8 @@ from datalab_sdk.models import (
     ComparisonList,
     ComparisonVariant,
     ComparisonVariantResult,
+    RequestStatus,
+    SubmittedRequest,
 )
 from datalab_sdk.settings import settings
 
@@ -154,18 +158,78 @@ def _is_retryable_submit_error(e: BaseException) -> bool:
     )
 
 
-def _is_retryable_poll_error(e: BaseException) -> bool:
-    if not isinstance(e, DatalabAPIError):
-        return False
-    status_code = getattr(e, "status_code", None)
-    return (
-        # Connection errors have no status code.
-        status_code is None
-        # Request timeout or rate limit.
-        or status_code in (408, 429)
-        # Server errors.
-        or status_code >= 500
+# Seconds to delete the record of a failed upload before giving up.
+_UPLOAD_CLEANUP_TIMEOUT = 10
+
+
+async def _put_file(
+    session: aiohttp.ClientSession, upload_url: str, file_path: Path, mime_type: str
+) -> None:
+    with file_path.open("rb") as file_data:
+        async with session.put(
+            upload_url, data=file_data, headers={"Content-Type": mime_type}
+        ) as upload_response:
+            upload_response.raise_for_status()
+
+
+def _is_retryable_upload_error(e: Exception) -> bool:
+    """Whether uploading the file again may succeed. Nothing has been
+    submitted, so a dropped connection, HTTP 408 or 429, or a 5xx from storage
+    are safe to retry. The client's timeout limits the whole upload, so a file
+    that did not finish within it would time out again, like a result
+    download (DatalabTransferTimeoutError). A local file that cannot be read
+    and other HTTP errors are not retryable either."""
+    if isinstance(e, aiohttp.ClientResponseError):
+        return _retryable_status(e.status)
+    if isinstance(e, aiohttp.ClientError):
+        return _is_transient(e)
+    return False
+
+
+def _is_transient(e: aiohttp.ClientError) -> bool:
+    """Whether a transport error may pass: a dropped or refused connection,
+    or a body cut off. A bad URL, a bad redirect, or a TLS or certificate
+    failure happens again on every attempt."""
+    return isinstance(
+        e, (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError)
+    ) and not isinstance(e, (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch))
+
+
+def _describe(e: aiohttp.ClientError) -> str:
+    """Name the error type: some aiohttp errors, such as a redirect to
+    another URL scheme, carry only a URL."""
+    text = str(e)
+    return f"{type(e).__name__}: {text}" if text else type(e).__name__
+
+
+def _as_sent(e: DatalabError) -> DatalabError:
+    """Mark an error from a call that sends something. Only a 429 or 503
+    says the API did not accept it; after any other error, sending it again
+    could make a second, charged request."""
+    e._retryable = (
+        isinstance(e, DatalabAPIError) and e.status_code in _SUBMIT_RETRY_STATUSES
     )
+    return e
+
+
+_PAGE_QUOTA_PREFIX = "Page rate limit exceeded"
+
+
+def _page_quota_failure(e: DatalabAPIError) -> DatalabAPIError:
+    """A poll answers HTTP 429 for a request that the worker rejected for the
+    team's page quota. The request has failed, so checking it again does not
+    help: raise it as a DatalabProcessingError."""
+    if e.status_code == 429 and str(e).startswith(_PAGE_QUOTA_PREFIX):
+        # No retry_after: waiting does not help a failed request.
+        return DatalabProcessingError(
+            f"Processing failed: {e}", e.status_code, e.response_data
+        )
+    return e
+
+
+def _is_retryable_poll_error(e: BaseException) -> bool:
+    # The same rule that DatalabError.retryable gives callers of check_status().
+    return isinstance(e, DatalabError) and e.retryable
 
 
 # Polls are GETs, so a transient failure can be retried without submitting
@@ -173,13 +237,7 @@ def _is_retryable_poll_error(e: BaseException) -> bool:
 # the whole request, so a result too large to transfer within it would time
 # out again on every attempt.
 _poll_retry = retry(
-    retry=(
-        (
-            retry_if_exception_type(DatalabTimeoutError)
-            & retry_if_not_exception_type(DatalabTransferTimeoutError)
-        )
-        | retry_if_exception(_is_retryable_poll_error)
-    ),
+    retry=retry_if_exception(_is_retryable_poll_error),
     stop=stop_after_attempt(10),
     wait=_wait_retry_after_or_backoff,
     reraise=True,
@@ -386,6 +444,22 @@ class _ResultPolicy:
     streamable: bool = True
 
 
+def _user_agent(suffix: Optional[str]) -> str:
+    base = f"datalab-python-sdk/{settings.VERSION}"
+    if suffix is None:
+        return base
+    if (
+        not isinstance(suffix, str)
+        or not suffix.strip()
+        or any(not 32 <= ord(c) < 127 for c in suffix)
+    ):
+        raise DatalabValidationError(
+            "user_agent_suffix must be printable ASCII on one line, "
+            "for example 'my-app/1.2.0'."
+        )
+    return f"{base} {suffix.strip()}"
+
+
 class AsyncDatalabClient:
     """Asynchronous client for Datalab API"""
 
@@ -394,6 +468,8 @@ class AsyncDatalabClient:
         api_key: str | None = None,
         base_url: str = settings.DATALAB_HOST,
         timeout: int = 300,
+        *,
+        user_agent_suffix: Optional[str] = None,
     ):
         """
         Initialize the async Datalab client
@@ -404,10 +480,14 @@ class AsyncDatalabClient:
                 was saved for.
             base_url: Base URL for the API (default: https://www.datalab.to)
             timeout: Default timeout for requests in seconds
+            user_agent_suffix: Identifies an integration built on the SDK,
+                such as "my-app/1.2.0". Requests send the User-Agent
+                "datalab-python-sdk/<version> <suffix>".
         """
         self.base_url = base_url.rstrip("/")
         self.api_key = resolve_api_key(api_key, self.base_url)
         self.timeout = timeout
+        self._user_agent = _user_agent(user_agent_suffix)
         self._session = None
 
     async def __aenter__(self):
@@ -427,7 +507,7 @@ class AsyncDatalabClient:
                 timeout=timeout,
                 headers={
                     "X-Api-Key": self.api_key,
-                    "User-Agent": f"datalab-python-sdk/{settings.VERSION}",
+                    "User-Agent": self._user_agent,
                 },
             )
 
@@ -448,6 +528,14 @@ class AsyncDatalabClient:
             url = f"{self.base_url}/{endpoint.lstrip('/')}"
 
         try:
+            return await self._request_json(method, url, **kwargs)
+        except DatalabError as e:
+            if method != "GET":
+                raise _as_sent(e)
+            raise
+
+    async def _request_json(self, method: str, url: str, **kwargs) -> Dict[str, Any]:
+        try:
             async with self._session.request(method, url, **kwargs) as response:
                 if response.status >= 400:
                     # Read the body before the response is released, so the
@@ -462,7 +550,9 @@ class AsyncDatalabClient:
         except asyncio.TimeoutError:
             raise DatalabTimeoutError(f"Request timed out after {self.timeout} seconds")
         except aiohttp.ClientError as e:
-            raise DatalabAPIError(f"Request failed: {str(e)}")
+            raise DatalabAPIError(
+                f"Request failed: {_describe(e)}", connection_error=_is_transient(e)
+            )
 
     @retry(
         retry=retry_if_exception(_is_retryable_submit_error),
@@ -533,7 +623,9 @@ class AsyncDatalabClient:
             await progress.report(percent)
 
             if not success and status != "processing":
-                raise DatalabAPIError(f"Processing failed: {error or 'Unknown error'}")
+                raise DatalabProcessingError(
+                    f"Processing failed: {error or 'Unknown error'}"
+                )
 
             if poll_interval <= 0:
                 await asyncio.sleep(poll_interval)
@@ -555,13 +647,16 @@ class AsyncDatalabClient:
     @_poll_retry
     async def _poll_get_with_retry(self, url: str) -> Dict[str, Any]:
         """GET wrapper for polling with scoped retries for transient failures"""
-        return await self._make_request("GET", url)
+        try:
+            return await self._make_request("GET", url)
+        except DatalabAPIError as e:
+            raise _page_quota_failure(e)
 
     def _signed_url_session(self) -> aiohttp.ClientSession:
         """A session without the API key header, for signed storage URLs."""
         return aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=self.timeout),
-            headers={"User-Agent": f"datalab-python-sdk/{settings.VERSION}"},
+            headers={"User-Agent": self._user_agent},
         )
 
     @_poll_retry
@@ -583,7 +678,10 @@ class AsyncDatalabClient:
                 f"Result download timed out after {self.timeout} seconds"
             )
         except aiohttp.ClientError as e:
-            raise DatalabAPIError(f"Result download failed: {str(e)}")
+            raise DatalabAPIError(
+                f"Result download failed: {_describe(e)}",
+                connection_error=_is_transient(e),
+            )
 
     async def _download_signed_url_to_file(self, url: str, path: Path) -> None:
         """Stream a signed result_url to a file on disk.
@@ -614,7 +712,10 @@ class AsyncDatalabClient:
                 f"Result download timed out after {self.timeout} seconds"
             )
         except aiohttp.ClientError as e:
-            raise DatalabAPIError(f"Result download failed: {str(e)}")
+            raise DatalabAPIError(
+                f"Result download failed: {_describe(e)}",
+                connection_error=_is_transient(e),
+            )
 
     async def _resolve_signed_result(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Merge the full result when the API returns a signed result_url.
@@ -654,15 +755,19 @@ class AsyncDatalabClient:
                     f"Request timed out after {self.timeout} seconds"
                 )
             except aiohttp.ClientError as e:
-                raise DatalabAPIError(f"Request failed: {str(e)}")
+                raise DatalabAPIError(
+                    f"Request failed: {_describe(e)}", connection_error=_is_transient(e)
+                )
 
             try:
                 if resp.status >= 400:
-                    raise _api_error_from_body(
-                        resp.status,
-                        await _read_error_body(resp),
-                        resp.reason,
-                        resp.headers.get("Retry-After"),
+                    raise _page_quota_failure(
+                        _api_error_from_body(
+                            resp.status,
+                            await _read_error_body(resp),
+                            resp.reason,
+                            resp.headers.get("Retry-After"),
+                        )
                     )
 
                 # Push each chunk to ijson from this task. ijson.parse_async
@@ -692,7 +797,9 @@ class AsyncDatalabClient:
                 )
             except aiohttp.ClientError as e:
                 # The body can fail after the headers arrive.
-                raise DatalabAPIError(f"Request failed: {str(e)}") from e
+                raise DatalabAPIError(
+                    f"Request failed: {_describe(e)}", connection_error=_is_transient(e)
+                ) from e
             finally:
                 resp.release()
 
@@ -701,7 +808,10 @@ class AsyncDatalabClient:
             fields = poll.fields
 
             if status is None:
-                raise DatalabAPIError("Response missing 'status' field")
+                raise DatalabResponseError(
+                    "Invalid status response: the response has no status",
+                    resp.status,
+                )
 
             if success is None:
                 success = True
@@ -948,32 +1058,58 @@ class AsyncDatalabClient:
             }
         )
 
-    async def _submit_and_poll(
+    async def _submit_only(
         self,
         endpoint: str,
         data: Optional[aiohttp.FormData] = None,
-        max_polls: int = 300,
-        poll_interval: int = 1,
-        stream_response_to: Optional[Path] = None,
         json: Optional[Dict[str, Any]] = None,
-        on_progress: Optional[ProgressCallback] = None,
-        result_transform: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
-    ) -> Union[Dict[str, Any], FileResult]:
-        """Submit a request and poll for the result.
-
-        The returned dict also carries the request_id (and checkpoint_reused,
-        when the API sends it) from the submission response.
-        """
+    ) -> SubmittedRequest:
+        """Submit a request and return it once the API has accepted it."""
         initial_data = await self._submit_with_retry(endpoint, data=data, json=json)
-
         if not initial_data.get("success"):
             raise DatalabAPIError(
                 f"Request failed: {initial_data.get('error', 'Unknown error')}"
             )
+        return SubmittedRequest(
+            # The API always sends request_id; the check URL ends with it.
+            request_id=initial_data.get("request_id")
+            or urlsplit(initial_data["request_check_url"])
+            .path.rstrip("/")
+            .rsplit("/", 1)[-1],
+            check_url=initial_data["request_check_url"],
+            checkpoint_reused=initial_data.get("checkpoint_reused"),
+        )
 
+    async def _submit_and_poll(
+        self,
+        endpoint: str,
+        data: Optional[aiohttp.FormData] = None,
+        json: Optional[Dict[str, Any]] = None,
+        **wait_kwargs,
+    ) -> Union[Dict[str, Any], FileResult]:
+        """Submit a request and poll for the result, for the endpoints that
+        have no submit_* method."""
+        return await self._wait(
+            await self._submit_only(endpoint, data=data, json=json), **wait_kwargs
+        )
+
+    async def _wait(
+        self,
+        submitted: SubmittedRequest,
+        max_polls: int = 300,
+        poll_interval: int = 1,
+        stream_response_to: Optional[Path] = None,
+        on_progress: Optional[ProgressCallback] = None,
+        result_transform: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+    ) -> Union[Dict[str, Any], FileResult]:
+        """Poll an accepted request until its result is ready.
+
+        The returned dict also carries the request_id and checkpoint_reused
+        from the submission response.
+        """
         result = await self._poll_request(
-            initial_data["request_check_url"],
-            initial_data.get("request_id"),
+            submitted.check_url,
+            submitted.request_id,
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -984,9 +1120,9 @@ class AsyncDatalabClient:
         if (
             isinstance(result, dict)
             and result.get("checkpoint_reused") is None
-            and initial_data.get("checkpoint_reused") is not None
+            and submitted.checkpoint_reused is not None
         ):
-            result = {**result, "checkpoint_reused": initial_data["checkpoint_reused"]}
+            result = {**result, "checkpoint_reused": submitted.checkpoint_reused}
         return result
 
     async def _poll_request(
@@ -1096,11 +1232,8 @@ class AsyncDatalabClient:
         if options is None:
             options = ConvertOptions()
 
-        result_data = await self._submit_and_poll(
-            "/api/v1/convert",
-            data=self.get_form_params(
-                file_path=file_path, file_url=file_url, options=options
-            ),
+        result_data = await self._wait(
+            await self.submit_convert(file_path, file_url, options),
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -1142,37 +1275,8 @@ class AsyncDatalabClient:
             save_output, stream_response_to
         )
 
-        if options is None:
-            raise DatalabValidationError(
-                "options must be provided with page_schema or schema_id"
-            )
-
-        has_page_schema = bool(options.page_schema)
-        has_schema_id = bool(options.schema_id)
-
-        if has_page_schema and has_schema_id:
-            raise DatalabValidationError(
-                "page_schema and schema_id are mutually exclusive. Provide one or the other."
-            )
-        if not has_page_schema and not has_schema_id:
-            raise DatalabValidationError(
-                "Either page_schema or schema_id must be provided in options."
-            )
-        if options.schema_version is not None and not has_schema_id:
-            raise DatalabValidationError(
-                "schema_version can only be used with schema_id."
-            )
-
-        self._check_file_or_checkpoint(file_path, file_url, options.checkpoint_id)
-
-        result_data = await self._submit_and_poll(
-            "/api/v1/extract",
-            data=self.get_form_params(
-                file_path=file_path,
-                file_url=file_url,
-                options=options,
-                require_file=False,
-            ),
+        result_data = await self._wait(
+            await self.submit_extract(file_path, file_url, options),
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -1214,21 +1318,8 @@ class AsyncDatalabClient:
             save_output, stream_response_to
         )
 
-        if options is None:
-            raise DatalabValidationError(
-                "options must be provided with segmentation_schema"
-            )
-
-        self._check_file_or_checkpoint(file_path, file_url, options.checkpoint_id)
-
-        result_data = await self._submit_and_poll(
-            "/api/v1/segment",
-            data=self.get_form_params(
-                file_path=file_path,
-                file_url=file_url,
-                options=options,
-                require_file=False,
-            ),
+        result_data = await self._wait(
+            await self.submit_segment(file_path, file_url, options),
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -1269,14 +1360,8 @@ class AsyncDatalabClient:
             save_output, stream_response_to
         )
 
-        if options is None or not options.processor:
-            raise DatalabValidationError("options must be provided with processor")
-
-        result_data = await self._submit_and_poll(
-            "/api/v1/agent",
-            data=self.get_form_params(
-                file_path=file_path, file_url=file_url, options=options
-            ),
+        result_data = await self._wait(
+            await self.submit_agent(file_path, file_url, options),
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -1426,11 +1511,8 @@ class AsyncDatalabClient:
         if options is None:
             options = TrackChangesOptions()
 
-        result_data = await self._submit_and_poll(
-            "/api/v1/track-changes",
-            data=self.get_form_params(
-                file_path=file_path, file_url=file_url, options=options
-            ),
+        result_data = await self._wait(
+            await self.submit_track_changes(file_path, file_url, options),
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -1476,18 +1558,10 @@ class AsyncDatalabClient:
             save_output, stream_response_to
         )
 
-        payload = {
-            "markdown": markdown,
-            "output_format": output_format,
-        }
-        if webhook_url:
-            payload["webhook_url"] = webhook_url
-        if processing_location is not None:
-            payload["processing_location"] = processing_location
-
-        result_data = await self._submit_and_poll(
-            "/api/v1/create-document",
-            json=payload,
+        result_data = await self._wait(
+            await self.submit_create_document(
+                markdown, output_format, webhook_url, processing_location
+            ),
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -1604,13 +1678,8 @@ class AsyncDatalabClient:
         save_output saves that PDF too. Completed runs are charged even when
         verification fails. Redaction reviews the whole document.
         """
-        result_data = await self._submit_and_poll(
-            "/api/v1/redact",
-            data=self.get_form_params(
-                file_path=file_path,
-                file_url=file_url,
-                options=options if options is not None else RedactOptions(),
-            ),
+        result_data = await self._wait(
+            await self.submit_redact(file_path, file_url, options),
             max_polls=max_polls,
             poll_interval=poll_interval,
             result_transform=_REDACT.result_transform,
@@ -1650,14 +1719,8 @@ class AsyncDatalabClient:
             save_output, stream_response_to
         )
 
-        if options is None:
-            raise DatalabValidationError("options must be provided with field_data")
-
-        result_data = await self._submit_and_poll(
-            "/api/v1/fill",
-            data=self.get_form_params(
-                file_path=file_path, file_url=file_url, options=options
-            ),
+        result_data = await self._wait(
+            await self.submit_fill(file_path, file_url, options),
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -1701,11 +1764,8 @@ class AsyncDatalabClient:
         if options is None:
             options = FormFieldsOptions()
 
-        result_data = await self._submit_and_poll(
-            "/api/v1/form-fields",
-            data=self.get_form_params(
-                file_path=file_path, file_url=file_url, options=options
-            ),
+        result_data = await self._wait(
+            await self.submit_form_fields(file_path, file_url, options),
             max_polls=max_polls,
             poll_interval=poll_interval,
             on_progress=on_progress,
@@ -1713,6 +1773,278 @@ class AsyncDatalabClient:
         )
 
         return self._finish(_FORM_FIELDS, result_data, save_output)
+
+    # Submit-only methods. Each one submits the same request as its blocking
+    # method and returns a SubmittedRequest without polling, for callers that
+    # wait elsewhere, such as a scheduler that checks with check_status().
+
+    async def submit_convert(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[ConvertOptions] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit a convert() request and return without waiting for it
+
+        Takes the same arguments as convert(). Pass the returned
+        check_url to check_status(), then to get_result().
+
+        Args:
+            file_path: Path to the file to process
+            file_url: URL of the file to process (http, https, or a
+                datalab://file-{id} reference from upload_files())
+            options: The same options as convert()
+        """
+        return await self._submit_only(
+            "/api/v1/convert",
+            data=self.get_form_params(
+                file_path=file_path,
+                file_url=file_url,
+                options=options if options is not None else ConvertOptions(),
+            ),
+        )
+
+    async def submit_extract(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[ExtractOptions] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit an extract() request and return without waiting for it
+
+        Takes the same arguments as extract(). Pass the returned
+        check_url to check_status(), then to get_result().
+
+        Args:
+            file_path: Path to the file to process
+            file_url: URL of the file to process (http, https, or a
+                datalab://file-{id} reference from upload_files())
+            options: The same options as extract()
+        """
+        if options is None:
+            raise DatalabValidationError(
+                "options must be provided with page_schema or schema_id"
+            )
+
+        has_page_schema = bool(options.page_schema)
+        has_schema_id = bool(options.schema_id)
+
+        if has_page_schema and has_schema_id:
+            raise DatalabValidationError(
+                "page_schema and schema_id are mutually exclusive. Provide one or the other."
+            )
+        if not has_page_schema and not has_schema_id:
+            raise DatalabValidationError(
+                "Either page_schema or schema_id must be provided in options."
+            )
+        if options.schema_version is not None and not has_schema_id:
+            raise DatalabValidationError(
+                "schema_version can only be used with schema_id."
+            )
+
+        self._check_file_or_checkpoint(file_path, file_url, options.checkpoint_id)
+        data = self.get_form_params(
+            file_path=file_path,
+            file_url=file_url,
+            options=options,
+            require_file=False,
+        )
+        return await self._submit_only("/api/v1/extract", data=data)
+
+    async def submit_segment(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[SegmentOptions] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit a segment() request and return without waiting for it
+
+        Takes the same arguments as segment(). Pass the returned
+        check_url to check_status(), then to get_result().
+
+        Args:
+            file_path: Path to the file to process
+            file_url: URL of the file to process (http, https, or a
+                datalab://file-{id} reference from upload_files())
+            options: The same options as segment()
+        """
+        if options is None:
+            raise DatalabValidationError(
+                "options must be provided with segmentation_schema"
+            )
+
+        self._check_file_or_checkpoint(file_path, file_url, options.checkpoint_id)
+        data = self.get_form_params(
+            file_path=file_path,
+            file_url=file_url,
+            options=options,
+            require_file=False,
+        )
+        return await self._submit_only("/api/v1/segment", data=data)
+
+    async def submit_agent(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[AgentOptions] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit a run_agent() request and return without waiting for it
+
+        Takes the same arguments as run_agent(). Pass the returned
+        check_url to check_status(), then to get_result(). Open beta; the API may change.
+
+        Args:
+            file_path: Path to the file to process
+            file_url: URL of the file to process (http, https, or a
+                datalab://file-{id} reference from upload_files())
+            options: The same options as run_agent()
+        """
+        if options is None or not options.processor:
+            raise DatalabValidationError("options must be provided with processor")
+        data = self.get_form_params(
+            file_path=file_path, file_url=file_url, options=options
+        )
+        return await self._submit_only("/api/v1/agent", data=data)
+
+    async def submit_track_changes(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[TrackChangesOptions] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit a track_changes() request and return without waiting for it
+
+        Takes the same arguments as track_changes(). Pass the returned
+        check_url to check_status(), then to get_result().
+
+        Args:
+            file_path: Path to the file to process
+            file_url: URL of the file to process (http, https, or a
+                datalab://file-{id} reference from upload_files())
+            options: The same options as track_changes()
+        """
+        return await self._submit_only(
+            "/api/v1/track-changes",
+            data=self.get_form_params(
+                file_path=file_path,
+                file_url=file_url,
+                options=options if options is not None else TrackChangesOptions(),
+            ),
+        )
+
+    async def submit_create_document(
+        self,
+        markdown: str,
+        output_format: str = "docx",
+        webhook_url: Optional[str] = None,
+        processing_location: Optional[str] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit a create_document() request and return without waiting for it
+
+        Takes the same arguments as create_document(). Pass the returned
+        check_url to check_status(), then to get_result().
+
+        Args:
+            markdown: The markdown content to convert to a document
+            output_format: Output format (currently only 'docx')
+            webhook_url: Optional webhook URL for completion notification
+            processing_location: Optional residency region, e.g. "eu"
+        """
+        payload = {
+            "markdown": markdown,
+            "output_format": output_format,
+        }
+        if webhook_url:
+            payload["webhook_url"] = webhook_url
+        if processing_location is not None:
+            payload["processing_location"] = processing_location
+        return await self._submit_only("/api/v1/create-document", json=payload)
+
+    async def submit_fill(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[FormFillingOptions] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit a fill() request and return without waiting for it
+
+        Takes the same arguments as fill(). Pass the returned
+        check_url to check_status(), then to get_result().
+
+        Args:
+            file_path: Path to the file to process
+            file_url: URL of the file to process (http, https, or a
+                datalab://file-{id} reference from upload_files())
+            options: The same options as fill()
+        """
+        if options is None:
+            raise DatalabValidationError("options must be provided with field_data")
+        data = self.get_form_params(
+            file_path=file_path, file_url=file_url, options=options
+        )
+        return await self._submit_only("/api/v1/fill", data=data)
+
+    async def submit_form_fields(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[FormFieldsOptions] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit a form_fields() request and return without waiting for it
+
+        Takes the same arguments as form_fields(). Pass the returned
+        check_url to check_status(), then to get_result().
+
+        Args:
+            file_path: Path to the file to process
+            file_url: URL of the file to process (http, https, or a
+                datalab://file-{id} reference from upload_files())
+            options: The same options as form_fields()
+        """
+        return await self._submit_only(
+            "/api/v1/form-fields",
+            data=self.get_form_params(
+                file_path=file_path,
+                file_url=file_url,
+                options=options if options is not None else FormFieldsOptions(),
+            ),
+        )
+
+    async def submit_redact(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[RedactOptions] = None,
+    ) -> SubmittedRequest:
+        """
+        Submit a redact() request and return without waiting for it
+
+        Takes the same arguments as redact(). Pass the returned
+        check_url to check_status(), then to get_result(). Beta; the API
+        may change.
+
+        Args:
+            file_path: Path to the file to process
+            file_url: URL of the file to process (http, https, or a
+                datalab://file-{id} reference from upload_files())
+            options: The same options as redact()
+        """
+        return await self._submit_only(
+            "/api/v1/redact",
+            data=self.get_form_params(
+                file_path=file_path,
+                file_url=file_url,
+                options=options if options is not None else RedactOptions(),
+            ),
+        )
 
     async def generate_extraction_schemas(
         self,
@@ -1797,29 +2129,9 @@ class AsyncDatalabClient:
             poll_interval: Seconds between polling attempts
             on_progress: Optional callback for increasing estimated percentages (0-100).
         """
-        value = request_id_or_check_url.strip()
-        if "/" in value:
-            if endpoint is not None:
-                raise DatalabValidationError(
-                    "Pass endpoint only with a request ID; a check URL names its endpoint."
-                )
-            path = urlsplit(value).path.rstrip("/")
-            prefix, _, request_id = path.rpartition("/")
-            _, found, route = prefix.partition("/api/v1/")
-            if not found or not request_id:
-                raise DatalabValidationError(f"Not a request check URL: {value}")
-        else:
-            if endpoint is None:
-                raise DatalabValidationError(
-                    "Pass endpoint with a request ID, or pass the check URL instead."
-                )
-            request_id, route = value, endpoint.strip("/")
-        policy = _RESULT_ROUTES.get(route)
-        if policy is None or not request_id:
-            raise DatalabValidationError(
-                f"get_result() does not support the {route!r} endpoint. "
-                f"Supported: {', '.join(sorted(_RESULT_ROUTES))}."
-            )
+        route, request_id, policy = self._result_route(
+            "get_result", request_id_or_check_url, endpoint
+        )
         if not policy.streamable and stream_response_to:
             raise DatalabValidationError(
                 f"{route} results cannot use stream_response_to."
@@ -1841,6 +2153,130 @@ class AsyncDatalabClient:
         # so a conversion result whose response omits it says "markdown".
         return self._finish(policy, result_data, save_output)
 
+    @staticmethod
+    def _result_route(
+        method: str, request_id_or_check_url: str, endpoint: Optional[str]
+    ) -> tuple:
+        """Return the route, request ID and result policy of a request named
+        by its check URL, or by its request ID and endpoint."""
+        value = request_id_or_check_url.strip()
+        if "/" in value:
+            if endpoint is not None:
+                raise DatalabValidationError(
+                    "Pass endpoint only with a request ID; a check URL names its endpoint."
+                )
+            path = urlsplit(value).path.rstrip("/")
+            prefix, _, request_id = path.rpartition("/")
+            _, found, route = prefix.partition("/api/v1/")
+            if not found or not request_id:
+                raise DatalabValidationError(f"Not a request check URL: {value}")
+        else:
+            if endpoint is None:
+                raise DatalabValidationError(
+                    "Pass endpoint with a request ID, or pass the check URL instead."
+                )
+            request_id, route = value, endpoint.strip("/")
+        policy = _RESULT_ROUTES.get(route)
+        if policy is None or not request_id:
+            raise DatalabValidationError(
+                f"{method}() does not support the {route!r} endpoint. "
+                f"Supported: {', '.join(sorted(_RESULT_ROUTES))}."
+            )
+        return route, request_id, policy
+
+    async def check_status(
+        self,
+        request_id_or_check_url: str,
+        endpoint: Optional[str] = None,
+    ) -> RequestStatus:
+        """
+        Check whether a submitted request has finished, without its result
+
+        Use it with the submit_* methods: it makes one status request and
+        returns a RequestStatus with done, success, error and
+        progress_percent. It never returns the result and reads at most about
+        1 MB of a response; once done is True, call get_result() to
+        download the result. Only finished
+        requests have success and error, and the API reports most
+        processing failures as a finished request with success=False.
+
+        It asks the API to leave the result out of the response. An API
+        version that sends the result anyway is read only until success and
+        error arrive, and at most about 1 MB: a finished request whose
+        result is larger than that has done=True and success=None, so
+        check result.success after get_result().
+
+        It does not retry the status request, so the caller decides when to
+        check again; an error such as an HTTP 503 raises at once, with
+        request_id and check_url. Check again later when the error's
+        retryable is True, and stop otherwise. (aiohttp itself resends a
+        request once when a reused keep-alive connection turns out to be
+        closed.)
+
+        Args:
+            request_id_or_check_url: The check_url of a SubmittedRequest, or
+                a request ID. Only the check URL's path is used; the request
+                goes to this client's base_url. Prefer the check URL: it
+                names the endpoint, and the API answers a request ID on any
+                endpoint's route, so a wrong endpoint goes unnoticed.
+            endpoint: With a request ID, the endpoint that received the
+                request, for example "convert", "extract" or "agent".
+        """
+        route, request_id, _ = self._result_route(
+            "check_status", request_id_or_check_url, endpoint
+        )
+        check_url = f"{self.base_url}/api/v1/{route}/{request_id}"
+        with _request_handle(request_id, check_url):
+            fields = await self._get_status_fields(check_url)
+        return RequestStatus(
+            request_id=request_id,
+            check_url=check_url,
+            status=fields.status,
+            success=fields.success,
+            error=fields.error,
+            progress_percent=fields.progress_percent,
+        )
+
+    async def _get_status_fields(self, url: str) -> _status.StatusFields:
+        """One status GET with include_result=false, read by the bounded
+        status reader. Automatic decompression is off, so a small compressed
+        body cannot expand past the reader's limit."""
+        await self._ensure_session()
+        try:
+            async with self._session.get(
+                url,
+                params={"include_result": "false"},
+                headers={"Accept-Encoding": "identity"},
+                auto_decompress=False,
+            ) as resp:
+                # Leaving the block with the body unread closes the
+                # connection instead of reusing it.
+                if resp.status >= 400:
+                    raise _page_quota_failure(
+                        _api_error_from_body(
+                            resp.status,
+                            await _status.read_error_body(resp),
+                            resp.reason,
+                            resp.headers.get("Retry-After"),
+                        )
+                    )
+                try:
+                    return await _status.read_status(resp)
+                except _status.ProcessingFailed as e:
+                    raise DatalabProcessingError(
+                        f"Processing failed: {e}", resp.status
+                    ) from e
+                except _status.StatusBodyError as e:
+                    raise DatalabResponseError(
+                        f"Invalid status response: {e}", resp.status
+                    ) from e
+        except asyncio.TimeoutError:
+            raise DatalabTimeoutError(f"Request timed out after {self.timeout} seconds")
+        except aiohttp.ClientError as e:
+            raise DatalabAPIError(
+                f"Request failed: {_describe(e)}", connection_error=_is_transient(e)
+            ) from e
+
     async def delete_result(self, request_id: str) -> Dict[str, Any]:
         """
         Delete the stored result of a finished request
@@ -1858,6 +2294,7 @@ class AsyncDatalabClient:
         file_path: Union[str, Path],
         processing_location: Optional[str] = None,
         upload_session: Optional[aiohttp.ClientSession] = None,
+        delete_on_failure: bool = True,
     ) -> UploadedFileMetadata:
         """
         Internal method to upload a single file to Datalab storage
@@ -1903,36 +2340,39 @@ class AsyncDatalabClient:
         upload_url = response["upload_url"]
         reference = response["reference"]
 
-        # Step 2: Upload file to presigned URL
-        try:
-            if upload_session is None:
-                async with self._signed_url_session() as session:
-                    with file_path.open("rb") as file_data:
-                        async with session.put(
-                            upload_url,
-                            data=file_data,
-                            headers={"Content-Type": mime_type},
-                        ) as upload_response:
-                            upload_response.raise_for_status()
-            else:
-                with file_path.open("rb") as file_data:
-                    async with upload_session.put(
-                        upload_url,
-                        data=file_data,
-                        headers={"Content-Type": mime_type},
-                    ) as upload_response:
-                        upload_response.raise_for_status()
-        except Exception as e:
-            raise DatalabFileError(f"Failed to upload file to storage: {str(e)}")
+        async with self._deleted_on_failure(file_id, delete_on_failure):
+            # Step 2: Upload file to presigned URL
+            try:
+                async with (
+                    self._signed_url_session()
+                    if upload_session is None
+                    else contextlib.nullcontext(upload_session)
+                ) as session:
+                    await _put_file(session, upload_url, file_path, mime_type)
+            except Exception as e:
+                reason = (
+                    f"it did not finish within the client's timeout of "
+                    f"{self.timeout} seconds; raise timeout and upload it again"
+                    if type(e) in (asyncio.TimeoutError, TimeoutError)
+                    else str(e)
+                )
+                error = DatalabFileError(f"Failed to upload file to storage: {reason}")
+                error._retryable = _is_retryable_upload_error(e)
+                raise error from e
 
-        # Step 3: Confirm upload with API
-        try:
-            confirm_response = await self._make_request(
-                "GET",
-                f"/api/v1/files/{file_id}/confirm",
-            )
-        except Exception as e:
-            raise DatalabAPIError(f"Failed to confirm file upload: {str(e)}")
+            # Step 3: Confirm upload with API
+            try:
+                confirm_response = await self._make_request(
+                    "GET",
+                    f"/api/v1/files/{file_id}/confirm",
+                )
+            except DatalabAPIError:
+                raise  # keeps its status code, and so its retryable
+            except Exception as e:
+                raise DatalabAPIError(
+                    f"Failed to confirm file upload: {str(e)}",
+                    connection_error=isinstance(e, DatalabTimeoutError),
+                ) from e
 
         # Return file metadata
         return UploadedFileMetadata(
@@ -1944,6 +2384,27 @@ class AsyncDatalabClient:
             file_size=file_path.stat().st_size,
             created=confirm_response.get("created"),
         )
+
+    @contextlib.asynccontextmanager
+    async def _deleted_on_failure(self, file_id: int, delete: bool = True):
+        """When a DatalabError is raised inside the block, name the file record
+        in undeleted_file_id and, with delete, try to delete it, so the failed
+        upload does not leave it behind. undeleted_file_id is cleared when the
+        API confirms the delete."""
+        try:
+            yield
+        except DatalabError as e:
+            e.undeleted_file_id = file_id
+            if delete:
+                try:
+                    deleted = await asyncio.wait_for(
+                        self.delete_file(file_id), timeout=_UPLOAD_CLEANUP_TIMEOUT
+                    )
+                    if deleted.get("success") is True:
+                        e.undeleted_file_id = None
+                except Exception:
+                    pass
+            raise
 
     async def upload_files(
         self,
@@ -1995,8 +2456,15 @@ class AsyncDatalabClient:
 
             async def upload_worker():
                 for index, file_path in pending:
+                    # No clean-up delete here: waiting for it would let the
+                    # other uploads keep taking files. The error reaches
+                    # gather at once and names the record in
+                    # undeleted_file_id instead.
                     results[index] = await self._upload_single_file(
-                        file_path, processing_location, upload_session=session
+                        file_path,
+                        processing_location,
+                        upload_session=session,
+                        delete_on_failure=False,
                     )
 
             workers = [
@@ -3186,6 +3654,8 @@ class DatalabClient:
         api_key: str | None = None,
         base_url: str = settings.DATALAB_HOST,
         timeout: int = 300,
+        *,
+        user_agent_suffix: Optional[str] = None,
     ):
         """
         Initialize the Datalab client
@@ -3196,8 +3666,13 @@ class DatalabClient:
                 was saved for.
             base_url: Base URL for the API (default: https://www.datalab.to)
             timeout: Default timeout for requests in seconds
+            user_agent_suffix: Identifies an integration built on the SDK,
+                such as "my-app/1.2.0". Requests send the User-Agent
+                "datalab-python-sdk/<version> <suffix>".
         """
-        self._async_client = AsyncDatalabClient(api_key, base_url, timeout)
+        self._async_client = AsyncDatalabClient(
+            api_key, base_url, timeout, user_agent_suffix=user_agent_suffix
+        )
 
     def _run_async(self, coro):
         """Run async coroutine in sync context"""
@@ -3640,6 +4115,154 @@ class DatalabClient:
             )
         )
 
+    def submit_convert(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[ConvertOptions] = None,
+    ) -> SubmittedRequest:
+        """Submit a convert() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_convert().
+        """
+        return self._run_async(
+            self._async_client.submit_convert(
+                file_path=file_path, file_url=file_url, options=options
+            )
+        )
+
+    def submit_extract(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[ExtractOptions] = None,
+    ) -> SubmittedRequest:
+        """Submit an extract() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_extract().
+        """
+        return self._run_async(
+            self._async_client.submit_extract(
+                file_path=file_path, file_url=file_url, options=options
+            )
+        )
+
+    def submit_segment(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[SegmentOptions] = None,
+    ) -> SubmittedRequest:
+        """Submit a segment() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_segment().
+        """
+        return self._run_async(
+            self._async_client.submit_segment(
+                file_path=file_path, file_url=file_url, options=options
+            )
+        )
+
+    def submit_agent(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[AgentOptions] = None,
+    ) -> SubmittedRequest:
+        """Submit a run_agent() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_agent().
+        """
+        return self._run_async(
+            self._async_client.submit_agent(
+                file_path=file_path, file_url=file_url, options=options
+            )
+        )
+
+    def submit_track_changes(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[TrackChangesOptions] = None,
+    ) -> SubmittedRequest:
+        """Submit a track_changes() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_track_changes().
+        """
+        return self._run_async(
+            self._async_client.submit_track_changes(
+                file_path=file_path, file_url=file_url, options=options
+            )
+        )
+
+    def submit_create_document(
+        self,
+        markdown: str,
+        output_format: str = "docx",
+        webhook_url: Optional[str] = None,
+        processing_location: Optional[str] = None,
+    ) -> SubmittedRequest:
+        """Submit a create_document() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_create_document().
+        """
+        return self._run_async(
+            self._async_client.submit_create_document(
+                markdown,
+                output_format=output_format,
+                webhook_url=webhook_url,
+                processing_location=processing_location,
+            )
+        )
+
+    def submit_fill(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[FormFillingOptions] = None,
+    ) -> SubmittedRequest:
+        """Submit a fill() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_fill().
+        """
+        return self._run_async(
+            self._async_client.submit_fill(
+                file_path=file_path, file_url=file_url, options=options
+            )
+        )
+
+    def submit_form_fields(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[FormFieldsOptions] = None,
+    ) -> SubmittedRequest:
+        """Submit a form_fields() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_form_fields().
+        """
+        return self._run_async(
+            self._async_client.submit_form_fields(
+                file_path=file_path, file_url=file_url, options=options
+            )
+        )
+
+    def submit_redact(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        file_url: Optional[str] = None,
+        options: Optional[RedactOptions] = None,
+    ) -> SubmittedRequest:
+        """Submit a redact() request and return without waiting for it (sync version).
+
+        See AsyncDatalabClient.submit_redact().
+        """
+        return self._run_async(
+            self._async_client.submit_redact(
+                file_path=file_path, file_url=file_url, options=options
+            )
+        )
+
     def generate_extraction_schemas(
         self,
         checkpoint_id: str,
@@ -3692,6 +4315,19 @@ class DatalabClient:
                 poll_interval=poll_interval,
                 on_progress=on_progress,
             )
+        )
+
+    def check_status(
+        self,
+        request_id_or_check_url: str,
+        endpoint: Optional[str] = None,
+    ) -> RequestStatus:
+        """Check whether a submitted request has finished, without its result (sync version).
+
+        See AsyncDatalabClient.check_status().
+        """
+        return self._run_async(
+            self._async_client.check_status(request_id_or_check_url, endpoint=endpoint)
         )
 
     def delete_result(self, request_id: str) -> Dict[str, Any]:

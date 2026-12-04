@@ -1681,10 +1681,14 @@ def parseTargetDirect():
     for dbms in SUPPORTED_DBMS:
         details = re.search(r"^(?P<dbms>%s)://(?P<credentials>(?P<user>.*?)\:(?P<pass>.*)\@)?(?P<remote>(?P<hostname>[\w.-]+?)\:(?P<port>[\d]+)\/)?(?P<db>[\w\d\ \:\.\_~\-\/\\]*)$" % dbms, conf.direct, re.I)
 
+        # Note: database file path of a file-based DBMS (e.g. SQLite) can contain (almost) any character (e.g. '/tmp/my dir (old)/t.db')
+        if not details and dbms in DBMS_DICT[DBMS.SQLITE][0] + DBMS_DICT[DBMS.ACCESS][0]:
+            details = re.search(r"^(?P<dbms>%s)://(?P<db>.+)$" % re.escape(dbms), conf.direct, re.I)
+
         if details:
             conf.dbms = details.group("dbms")
 
-            if details.group("credentials"):
+            if details.groupdict().get("credentials"):
                 conf.dbmsUser = details.group("user").strip("'\"")
                 conf.dbmsPass = details.group("pass").strip("'\"")
             else:
@@ -1697,7 +1701,7 @@ def parseTargetDirect():
             if not conf.dbmsPass:
                 conf.dbmsPass = None
 
-            if details.group("remote"):
+            if details.groupdict().get("remote"):
                 remote = True
                 conf.hostname = details.group("hostname").strip()
                 conf.port = int(details.group("port"))
@@ -3236,7 +3240,7 @@ def logHTTPTraffic(requestLogMsg, responseLogMsg, startTime=None, endTime=None):
     """
 
     if conf.harFile:
-        conf.httpCollector.collectRequest(requestLogMsg, responseLogMsg, startTime, endTime)
+        conf.httpCollector.collectRequest(requestLogMsg, responseLogMsg, startTime, endTime, scheme=conf.scheme)
 
     if conf.trafficFile:
         with kb.locks.log:
@@ -3634,7 +3638,7 @@ def isDBMSVersionAtLeast(minimum):
 
     return retVal
 
-def parseSqliteTableSchema(value):
+def parseSqliteTableSchema(value, tbl=None):
     """
     Parses table column names and types from specified SQLite table schema
 
@@ -3643,9 +3647,9 @@ def parseSqliteTableSchema(value):
     True
     >>> tuple(kb.data.cachedColumns[conf.db][conf.tbl].items()) == (('id', 'INTEGER'), ('name', 'TEXT'))
     True
-    >>> parseSqliteTableSchema("CREATE TABLE dummy(`foo bar` BIGINT, \\"foo\\" VARCHAR, 'bar' TEXT)");
+    >>> parseSqliteTableSchema("CREATE TABLE dummy(`foo bar` BIGINT, \\"foo\\" VARCHAR, 'bar' TEXT, [primary] INT)");
     True
-    >>> tuple(kb.data.cachedColumns[conf.db][conf.tbl].items()) == (('foo bar', 'BIGINT'), ('foo', 'VARCHAR'), ('bar', 'TEXT'))
+    >>> tuple(kb.data.cachedColumns[conf.db][conf.tbl].items()) == (('foo bar', 'BIGINT'), ('foo', 'VARCHAR'), ('bar', 'TEXT'), ('primary', 'INT'))
     True
     >>> parseSqliteTableSchema("CREATE TABLE suppliers(\\n\\tsupplier_id INTEGER PRIMARY KEY DESC,\\n\\tname TEXT NOT NULL\\n);");
     True
@@ -3667,15 +3671,15 @@ def parseSqliteTableSchema(value):
 
         value = re.sub(r"\(.+?\)", "", value).strip()
 
-        for match in re.finditer(r"(?:\A|,)\s*(([\"'`]).+?\2|\w+)(?:\s+(INT|INTEGER|TINYINT|SMALLINT|MEDIUMINT|BIGINT|UNSIGNED BIG INT|INT2|INT8|INTEGER|CHARACTER|VARCHAR|VARYING CHARACTER|NCHAR|NATIVE CHARACTER|NVARCHAR|TEXT|CLOB|LONGTEXT|BLOB|NONE|REAL|DOUBLE|DOUBLE PRECISION|FLOAT|REAL|NUMERIC|DECIMAL|BOOLEAN|DATE|DATETIME|NUMERIC)\b)?", decodeStringEscape(value), re.I):
-            column = match.group(1).strip(match.group(2) or "")
-            if re.search(r"(?i)\A(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)\b", column.strip()):
+        for match in re.finditer(r"(?:\A|,)\s*(([\"'`]).+?\2|\[.+?\]|\w+)(?:\s+(INT|INTEGER|TINYINT|SMALLINT|MEDIUMINT|BIGINT|UNSIGNED BIG INT|INT2|INT8|INTEGER|CHARACTER|VARCHAR|VARYING CHARACTER|NCHAR|NATIVE CHARACTER|NVARCHAR|TEXT|CLOB|LONGTEXT|BLOB|NONE|REAL|DOUBLE|DOUBLE PRECISION|FLOAT|REAL|NUMERIC|DECIMAL|BOOLEAN|DATE|DATETIME|NUMERIC)\b)?", decodeStringEscape(value), re.I):
+            column = match.group(1).strip(match.group(2) or "[]")
+            if re.search(r"(?i)\A(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)\b", match.group(1)):    # Note: quoted names (e.g. [primary]) are columns
                 continue
             retVal = True
 
-            columns[column] = match.group(3) or "TEXT"
+            columns[safeSQLIdentificatorNaming(column)] = match.group(3) or "TEXT"  # Note: stored escaped, as by all other column enumeration paths (e.g. 'my col' -> '`my col`')
 
-        table[safeSQLIdentificatorNaming(conf.tbl, True)] = columns
+        table[safeSQLIdentificatorNaming(tbl or conf.tbl, True)] = columns
         if conf.db in kb.data.cachedColumns:
             kb.data.cachedColumns[conf.db].update(table)
         else:
@@ -4066,7 +4070,7 @@ def decodeIntToUnicode(value):
     """
     retVal = value
 
-    if isinstance(value, int):
+    if isinstance(value, six.integer_types):
         try:
             if value > 255:
                 _ = "%x" % value
@@ -4137,6 +4141,29 @@ def pythonBuildInfo():
 
     return ", ".join(retVal)
 
+def getCpuInfo():
+    """
+    Returns CPU identification (e.g. 'Intel(R) Core(TM) i9-13900K (GenuineIntel Family 6 Model 183 Stepping 1, microcode 0x12b)')
+
+    >>> isinstance(getCpuInfo(), str)
+    True
+    """
+
+    retVal = None
+
+    try:
+        if os.path.isfile("/proc/cpuinfo"):
+            with open("/proc/cpuinfo") as f:
+                fields = dict(re.findall(r"(?m)^([^\t:\n]+?)\s*:\s*(.*)$", f.read().split("\n\n")[0]))
+            if "cpu family" in fields:
+                retVal = "%s (%s Family %s Model %s Stepping %s%s)" % (fields.get("model name"), fields.get("vendor_id"), fields["cpu family"], fields.get("model"), fields.get("stepping"), (", microcode %s" % fields["microcode"]) if "microcode" in fields else "")
+            else:
+                retVal = fields.get("model name") or fields.get("Hardware") or fields.get("Processor")
+    except:
+        pass
+
+    return str(retVal or platform.processor() or platform.machine() or "unknown")
+
 def unhandledExceptionMessage():
     """
     Returns detailed message about occurred unhandled exception
@@ -4160,6 +4187,7 @@ def unhandledExceptionMessage():
     errMsg += "Running version: %s%s\n" % (VERSION_STRING[VERSION_STRING.find('/') + 1:], (" (%s)" % revision) if revision else "")
     errMsg += "Python version: %s%s\n" % (PYVERSION, (" (%s)" % buildInfo) if buildInfo else "")
     errMsg += "Operating system: %s\n" % platform.platform()
+    errMsg += "CPU: %s\n" % getCpuInfo()
     errMsg += "Command line: %s\n" % re.sub(r".+?\bsqlmap\.py\b", "sqlmap.py", getUnicode(" ".join(sys.argv), encoding=getattr(sys.stdin, "encoding", None)))
     errMsg += "Technique: %s\n" % (enumValueToNameLookup(PAYLOAD.TECHNIQUE, getTechnique()) if getTechnique() is not None else ("DIRECT" if conf.get("direct") else None))
     errMsg += "Back-end DBMS:"
@@ -5078,6 +5106,9 @@ def findPageForms(content, url, raiseException=False, addToTargets=False):
         data = data.strip("['\"]")
         retVal.add((url, HTTPMETHOD.POST, data, conf.cookie, None))
 
+    # Note: same filtering for forms found inside scripts (e.g. jQuery's $.post(...)) as for regular ones
+    retVal = set(_ for _ in retVal if not (conf.crawlExclude and re.search(conf.crawlExclude, _[0]) or conf.scope and not re.search(conf.scope, _[0], re.I) or not checkSameHost(response.geturl(), _[0])))
+
     if not retVal and not conf.crawlDepth:
         errMsg = "there were no forms found at the given target URL"
         if raiseException:
@@ -5138,12 +5169,12 @@ def getHostHeader(url):
     retVal = url
 
     if url:
-        retVal = _urllib.parse.urlparse(url).netloc
+        parsed = _urllib.parse.urlparse(url)
+        retVal = parsed.netloc
+        defaultPort = {"http": 80, "https": 443, "ws": 80, "wss": 443}.get(parsed.scheme.lower())
 
-        # Note: netloc keeps the IPv6 brackets (and any port), so only the default ports are
-        # stripped here - mirroring the hostname/IPv4 branch and preserving non-default ports
-        # (e.g. '[::1]:8080') as required by RFC 7230
-        if any(retVal.endswith(':%d' % _) for _ in (80, 443)):
+        # Keep non-default ports, including 80 on HTTPS and 443 on HTTP.
+        if defaultPort is not None and retVal.endswith(':%d' % defaultPort):
             retVal = retVal[:retVal.rfind(':')]
 
     if retVal and retVal.count(':') > 1 and not any(_ in retVal for _ in ('[', ']')):
@@ -5386,7 +5417,7 @@ def hashDBWrite(key, value, serialize=False):
     """
 
     if conf.hashDB:
-        _ = '|'.join((str(_) if not isinstance(_, six.string_types) else _) for _ in (conf.hostname, conf.path.strip('/') if conf.path is not None else conf.port, key, HASHDB_MILESTONE_VALUE))
+        _ = '|'.join((str(_) if not isinstance(_, six.string_types) else _) for _ in (conf.hostname, conf.path.strip('/') if conf.path is not None else ("%s:%s" % (conf.port, conf.dbmsDb) if conf.direct else conf.port), key, HASHDB_MILESTONE_VALUE))  # Note: in case of direct connection, database (e.g. SQLite file) is part of the key
         conf.hashDB.write(_, value, serialize)
 
 def hashDBRetrieve(key, unserialize=False, checkConf=False):
@@ -5397,7 +5428,7 @@ def hashDBRetrieve(key, unserialize=False, checkConf=False):
     retVal = None
 
     if conf.hashDB:
-        _ = '|'.join((str(_) if not isinstance(_, six.string_types) else _) for _ in (conf.hostname, conf.path.strip('/') if conf.path is not None else conf.port, key, HASHDB_MILESTONE_VALUE))
+        _ = '|'.join((str(_) if not isinstance(_, six.string_types) else _) for _ in (conf.hostname, conf.path.strip('/') if conf.path is not None else ("%s:%s" % (conf.port, conf.dbmsDb) if conf.direct else conf.port), key, HASHDB_MILESTONE_VALUE))  # Note: in case of direct connection, database (e.g. SQLite file) is part of the key
         retVal = conf.hashDB.retrieve(_, unserialize) if kb.resumeValues and not (checkConf and any((conf.flushSession, conf.freshQueries))) else None
 
         if not kb.inferenceMode and not kb.fileReadMode and isinstance(retVal, six.string_types) and any(_ in retVal for _ in (PARTIAL_VALUE_MARKER, PARTIAL_HEX_VALUE_MARKER)):
@@ -5438,7 +5469,7 @@ def resetCookieJar(cookieJar):
             cookieJar.load(cookieJar.filename, ignore_expires=True)
 
             for cookie in cookieJar:
-                if getattr(cookie, "expires", MAX_INT) < time.time():
+                if (getattr(cookie, "expires", None) or MAX_INT) < time.time():  # Note: session cookies have 'expires' set to None
                     warnMsg = "cookie '%s' has expired" % cookie
                     singleTimeWarnMessage(warnMsg)
 
@@ -5645,7 +5676,7 @@ def pollProcess(process, suppress_errors=False):
 
 def parseRequestFile(reqFile, checkParams=True):
     """
-    Parses WebScarab and Burp logs and adds results to the target URL list
+    Parses WebScarab, Burp and HAR logs and adds results to the target URL list
 
     >>> handle, reqFile = tempfile.mkstemp(suffix=".req")
     >>> content = b"POST / HTTP/1.0\\nUser-agent: foobar\\nHost: www.example.com\\n\\nid=1\\n"
@@ -5689,7 +5720,23 @@ def parseRequestFile(reqFile, checkParams=True):
         Parses Burp logs
         """
 
-        if not re.search(BURP_REQUEST_REGEX, content, re.I | re.S):
+        if re.search(r"\A\s*\{.*\"entries\"", content[:1000], re.S):
+            reqResList = []
+            try:
+                entries = json.loads(content)["log"]["entries"]
+            except (ValueError, KeyError, TypeError):
+                entries = []
+            for entry in entries:  # Note: HAR (HTTP Archive) logs (e.g. ZAP, browsers) - re-serialized into raw requests
+                try:
+                    request = entry["request"]
+                    url = request["url"]
+                    headers = [(_["name"], _["value"]) for _ in request.get("headers", []) if not _["name"].startswith(':')]
+                    if not any(_[0].upper() == HTTP_HEADER.HOST.upper() for _ in headers):
+                        headers.insert(0, (HTTP_HEADER.HOST, _urllib.parse.urlsplit(url).netloc))
+                    reqResList.append("%s %s HTTP/1.1\n%s\n\n%s" % (request["method"], url, "\n".join("%s: %s" % _ for _ in headers), (request.get("postData") or {}).get("text") or ""))
+                except (KeyError, TypeError, AttributeError):
+                    continue
+        elif not re.search(BURP_REQUEST_REGEX, content, re.I | re.S):
             if re.search(BURP_XML_HISTORY_REGEX, content, re.I | re.S):
                 reqResList = []
                 for match in re.finditer(BURP_XML_HISTORY_REGEX, content, re.I | re.S):
@@ -5724,6 +5771,12 @@ def parseRequestFile(reqFile, checkParams=True):
                 request = re.sub(r"\n=+\Z", "", request.split(schemePort.group(0))[-1].lstrip())
             else:
                 scheme, port = None, None
+
+                # Note: Burp's entry header line (e.g. '16:20:47  https://www.target.com:443  [1.2.3.4]') is right above the request's separator
+                if not isinstance(match, six.string_types):
+                    _ = re.search(r"(?P<scheme>https?)://[^\s/]+:(?P<port>\d+)\s+\[[^\]]*\]\s*\Z", content[:match.start()].rstrip("=\r\n\t "), re.I)
+                    if _:
+                        scheme, port = _.group("scheme"), _.group("port")
 
             if "HTTP/" not in request:
                 continue
@@ -5777,6 +5830,10 @@ def parseRequestFile(reqFile, checkParams=True):
                 elif "?" in line and "=" in line and ": " not in line:
                     params = True
 
+                # HTTP/2 pseudo-headers (e.g. ':authority')
+                elif line.startswith(':'):
+                    continue
+
                 # Headers
                 elif re.search(r"\A\S+:", line):
                     key, value = line.split(":", 1)
@@ -5791,16 +5848,17 @@ def parseRequestFile(reqFile, checkParams=True):
 
                     # Cookie and Host headers
                     if key.upper() == HTTP_HEADER.COOKIE.upper():
-                        cookie = value
+                        cookie = "%s; %s" % (cookie, value) if cookie else value  # Note: (e.g. HTTP/2) cookies can be split into multiple headers
                     elif key.upper() == HTTP_HEADER.HOST.upper():
                         if '://' in value:
                             scheme, value = value.split('://')[:2]
 
-                        port = extractRegexResult(r":(?P<result>\d+)\Z", value)
-                        if port:
+                        _ = extractRegexResult(r":(?P<result>\d+)\Z", value)
+                        if _:
+                            port = _
                             host = value[:-(1 + len(port))]
                         else:
-                            host = value
+                            host = value    # Note: keeping port (if any) from e.g. Burp's entry header line
 
                     # Avoid to add a static content length header to
                     # headers and consider the following lines as

@@ -36,6 +36,10 @@ class SubmitJobResponse(BaseModel):
     :type agent_sources: List[AgentSource], optional
     :param session_id: session_id, defaults to None
     :type session_id: str, optional
+    :param relay_url: HTTP origin pinned to this relay job., defaults to None
+    :type relay_url: str, optional
+    :param connector_url: Complete WebSocket URL for the training connector. Authenticate with the session owner's Harbor API key., defaults to None
+    :type connector_url: str, optional
     """
 
     job_id: str
@@ -49,3 +53,10 @@ class SubmitJobResponse(BaseModel):
     selected_secrets: Optional[List[SelectedSecret]] = Field(default=None)
     agent_sources: Optional[List[AgentSource]] = Field(default=None)
     session_id: Optional[str] = Field(default=None)
+    relay_url: Optional[str] = Field(
+        default=None, description="HTTP origin pinned to this relay job."
+    )
+    connector_url: Optional[str] = Field(
+        default=None,
+        description="Complete WebSocket URL for the training connector. Authenticate with the session owner's Harbor API key.",
+    )

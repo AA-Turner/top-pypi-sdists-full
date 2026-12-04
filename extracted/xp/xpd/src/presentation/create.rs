@@ -372,9 +372,12 @@ fn scaffold_template(form: &str) -> Option<&'static str> {
         "histogram" => include_str!("../../rules/xpd/create/histogram.py.tmpl"),
         "line" => include_str!("../../rules/xpd/create/line.py.tmpl"),
         "map" => include_str!("../../rules/xpd/create/map.py.tmpl"),
+        "network" => include_str!("../../rules/xpd/create/network.py.tmpl"),
         "panels" => include_str!("../../rules/xpd/create/panels.py.tmpl"),
+        "pie" => include_str!("../../rules/xpd/create/pie.py.tmpl"),
         "scatter" => include_str!("../../rules/xpd/create/scatter.py.tmpl"),
         "table" => include_str!("../../rules/xpd/create/table.py.tmpl"),
+        "view" => include_str!("../../rules/xpd/create/view.py.tmpl"),
         _ => return None,
     })
 }
@@ -831,6 +834,56 @@ fn scaffold_figure_file(root: &Path, input: &ScaffoldInput) -> Result<String> {
     Ok(input.spec.output.clone())
 }
 
+/// Validates the adapter names and indexes page facts by fact key and component name.
+fn revision_facts(
+    facts: Option<&Value>,
+    name: &str,
+    form: &str,
+    problems: &mut Vec<String>,
+) -> Value {
+    let figures = facts
+        .and_then(|facts| facts["figures"].as_array())
+        .map_or(&[][..], Vec::as_slice);
+    if form == "view" {
+        if figures.len() < 2 {
+            problems.push(format!(
+                "figures() must return at least two figures for view `{name}`"
+            ));
+        }
+        let prefix = format!("{name}_");
+        let mut measured = serde_json::json!({});
+        for figure in figures {
+            let part = figure["name"].as_str().unwrap_or_default();
+            if part != name && part.strip_prefix(&prefix).is_none_or(str::is_empty) {
+                problems.push(format!(
+                    "figure `{part}` must be named `{name}` or `{name}_<part>`"
+                ));
+            }
+            if let Some(fields) = figure["facts"].as_object() {
+                for (key, value) in fields {
+                    if !value.is_null() {
+                        measured[key][part] = value.clone();
+                    }
+                }
+            } else {
+                problems.push(format!("figure `{part}` has no measured facts"));
+            }
+        }
+        return measured;
+    }
+    let measured_count = figures.len();
+    if measured_count != 1 {
+        problems.push(format!(
+            "figures() must return exactly the figure `{name}`, and it returns {measured_count} figures"
+        ));
+    }
+    let measured = facts_of_figure(facts, name).cloned().unwrap_or(Value::Null);
+    if measured.is_null() {
+        problems.push(format!("figures() returns no figure named `{name}`"));
+    }
+    measured
+}
+
 /// Renders and measures the figure file of `input`: static and runtime findings, the measured
 /// facts, the scoped review questions, an HTML page, and a screenshot when a browser exists.
 fn measure_revision(root: &Path, pages: &Path, input: &RenderInput) -> Result<Revision> {
@@ -840,14 +893,18 @@ fn measure_revision(root: &Path, pages: &Path, input: &RenderInput) -> Result<Re
     let survey = survey_created_file(input.workflow, Path::new(&spec.output))?;
 
     let mut problems = Vec::new();
+    let expected_kind = match input.form.as_str() {
+        "pie" => "bar",
+        form => form,
+    };
     if !survey
         .figures
         .iter()
-        .any(|figure| figure.kind == input.form)
+        .any(|figure| figure.kind == expected_kind)
     {
         let found: BTreeSet<&str> = survey.figures.iter().map(|figure| figure.kind).collect();
         problems.push(format!(
-            "the file draws no `{}`, the form this run routed to (found: {})",
+            "the file draws no `{expected_kind}` for the routed form `{}` (found: {})",
             input.form,
             if found.is_empty() {
                 "nothing".to_owned()
@@ -856,21 +913,12 @@ fn measure_revision(root: &Path, pages: &Path, input: &RenderInput) -> Result<Re
             }
         ));
     }
-    let measured_count = (survey.facts.as_ref())
-        .and_then(|facts| facts["figures"].as_array())
-        .map_or(0, Vec::len);
-    if measured_count != 1 {
-        problems.push(format!(
-            "figures() must return exactly the figure `{}`, and it returns {measured_count} figures",
-            spec.name
-        ));
-    }
-    let measured = facts_of_figure(survey.facts.as_ref(), &spec.name)
-        .cloned()
-        .unwrap_or(Value::Null);
-    if measured.is_null() {
-        problems.push(format!("figures() returns no figure named `{}`", spec.name));
-    }
+    let measured = revision_facts(
+        survey.facts.as_ref(),
+        &spec.name,
+        &input.form,
+        &mut problems,
+    );
 
     let findings = (survey.findings.iter())
         .map(|finding| {
@@ -888,7 +936,14 @@ fn measure_revision(root: &Path, pages: &Path, input: &RenderInput) -> Result<Re
 
     let folder = pages.join(format!("rev-{}", input.number));
     let written = runtime::write_figure_pages(&spec.output, root, &folder)?;
-    let page = written.get(&spec.name).cloned();
+    let page = written
+        .get(&spec.name)
+        .or_else(|| {
+            (input.form == "view")
+                .then(|| written.values().next())
+                .flatten()
+        })
+        .cloned();
     let (image, image_note) = match &page {
         Some(page) => {
             let image = folder.join(format!("{}.png", spec.name));

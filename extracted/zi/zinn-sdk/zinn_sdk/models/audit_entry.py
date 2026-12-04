@@ -23,7 +23,9 @@ class AuditEntry:
 
     Attributes:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        actor (str): Who acted — `user:<id>` or `apikey:<id>`. Example: user:0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        actor (str): Who acted — `user:<id>`, `apikey:<id>` or `mcp:<id>`. An organisation's own reader sees every other
+            writer (the platform's agent, a staff tool, an automatic job) as `agent:platform` or `system`, never a staff or
+            tool name; staff read it whole (changed 2026-12-02, P2-102). Example: user:0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str): Machine-readable action code. Example: apikey.created.
         target (str): What was acted on (e.g. a key prefix); may be empty. A customer reads it empty on an action whose
             target names an internal secret path (`ads.grant_retire`); staff read it whole. Example: EXAMPLEPREFIX00.

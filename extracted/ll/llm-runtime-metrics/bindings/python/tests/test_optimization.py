@@ -48,6 +48,7 @@ class TestAutomaticOptimization:
         with tempfile.TemporaryDirectory() as tmpdir:
             factory = RequestMetricsFactory(
                 request_log_enabled=True,
+                request_log_hash_salt="test-salt",
                 request_log_output_dir=tmpdir,
                 block_size=64,  # Small block size to ensure hashing happens
             )
@@ -154,6 +155,7 @@ class TestEdgeCases:
         with tempfile.TemporaryDirectory() as tmpdir:
             factory = RequestMetricsFactory(
                 request_log_enabled=True,
+                request_log_hash_salt="test-salt",
                 request_log_output_dir=tmpdir,
                 block_size=100,  # Small blocks
             )

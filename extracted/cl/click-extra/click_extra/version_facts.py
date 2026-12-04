@@ -597,11 +597,30 @@ def resolve_license(meta: PackageMetadata | None) -> str | None:
 
 
 def platform_label() -> str:
-    """Current platform and CPU architecture, as displayed to the user."""
-    # Deferred import: keeps extra_platforms off the startup path of every CLI.
-    from extra_platforms import current_architecture, current_platform
+    """Current platform and CPU architecture, as displayed to the user.
 
-    return f"{current_platform().name} {current_architecture().name}"
+    From `extra-platforms` `15.0.0` on, the architecture is the one of the
+    interpreter, and the label also names the one of the machine when the two
+    differ, like `Windows x86-64 (AMD64), ARM64 (AArch64) machine` for an x64
+    Python on Windows for ARM. An earlier release detects one architecture,
+    which the label names alone.
+
+    ```{todo}
+    Import `machine_architecture` from `extra_platforms` and drop the `getattr`
+    fallback once the `extra-platforms` floor in `pyproject.toml` reaches
+    `15.0.0`.
+    ```
+    """
+    # Deferred import: keeps extra_platforms off the startup path of every CLI.
+    import extra_platforms
+
+    architecture = extra_platforms.current_architecture()
+    detect_machine = getattr(extra_platforms, "machine_architecture", None)
+    machine = detect_machine() if detect_machine else architecture
+    label = f"{extra_platforms.current_platform().name} {architecture.name}"
+    if machine is not architecture:
+        label += f", {machine.name} machine"
+    return label
 
 
 def env_summary() -> str:

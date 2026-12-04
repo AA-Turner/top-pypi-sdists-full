@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2020-2026, Camptocamp SA
 
 import argparse
 import json
@@ -11,13 +12,13 @@ from typing import Any
 def _check_deployment_status(deployments: Any) -> bool:
     for deployment in deployments["items"]:
         if not deployment["status"]:
-            print(f'Waiting status for {deployment["metadata"]["name"]}')
+            print(f"Waiting status for {deployment['metadata']['name']}")
             return False
 
         for condition in deployment["status"].get("conditions", []):
             if not condition["status"]:
                 print(
-                    f'::group::Deployment {deployment["metadata"]["name"]} not ready: {condition["message"]}'
+                    f"::group::Deployment {deployment['metadata']['name']} not ready: {condition['message']}",
                 )
                 print(json.dumps(condition, indent=4))
                 print("::endgroup::")
@@ -25,8 +26,8 @@ def _check_deployment_status(deployments: Any) -> bool:
 
         if deployment["status"].get("unavailableReplicas", 0) != 0:
             print(
-                f'::group::Deployment {deployment["metadata"]["name"]} not ready there is {deployment["status"].get("unavailableReplicas", 0)} '
-                "unavailable replicas"
+                f"::group::Deployment {deployment['metadata']['name']} not ready there is {deployment['status'].get('unavailableReplicas', 0)} "
+                "unavailable replicas",
             )
             print(json.dumps(deployment["status"], indent=4))
             print("::endgroup::")
@@ -42,7 +43,7 @@ def _check_container_status(pod: Any, status: Any, is_init: bool = False) -> boo
     if not good:
         waiting = status["state"].get("waiting")
         terminated = status["state"].get("terminated")
-        state = waiting if waiting else terminated
+        state = waiting or terminated
         status_message = state.get("message", state.get("reason", "")) if state else ""
         if not status_message:
             state = status.get("lastState", {}).get("terminated", {})
@@ -54,7 +55,7 @@ def _check_container_status(pod: Any, status: Any, is_init: bool = False) -> boo
         status_message = status_message.strip()
         if status_message == "Completed":
             return True
-        print(f'::group::Container not ready in {pod["metadata"]["name"]}: {status_message}')  # noqa: E713
+        print(f"::group::Container not ready in {pod['metadata']['name']}: {status_message}")
         if status_message_long != status_message:
             print(status_message_long)
         print(json.dumps(status, indent=4))
@@ -68,21 +69,21 @@ def _check_pod_status(pods: Any) -> bool:
         for condition in pod["status"].get("conditions", []):
             if not condition["status"]:
                 print(
-                    f'::group::Pod not ready in {pod["metadata"]["name"]}: {condition.get("message", condition["type"])}'  # noqa: E713
+                    f"::group::Pod not ready in {pod['metadata']['name']}: {condition.get('message', condition['type'])}",
                 )
                 print(json.dumps(condition, indent=4))
                 print("::endgroup::")
                 return False
 
         for status in pod["status"].get("initContainerStatuses", []):
-            if not _check_container_status(pod, status, True):
+            if not _check_container_status(pod, status, is_init=True):
                 return False
         for status in pod["status"].get("containerStatuses", []):
             if not _check_container_status(pod, status):
                 return False
 
         if pod["status"].get("phase") not in ("Running", "Succeeded"):
-            print(f'::group::The Pod {pod["metadata"]["name"]} is not ready: {pod["status"].get("phase")}')
+            print(f"::group::The Pod {pod['metadata']['name']} is not ready: {pod['status'].get('phase')}")
             return False
 
     return True
@@ -100,22 +101,25 @@ def main() -> None:
     )
     parser.add_argument("--no-deployments", dest="deployments", action="store_false")
     parser.add_argument(
-        "--nb-try", default=20, type=int, help="Number of try to wait for the application to be ready"
+        "--nb-try",
+        default=20,
+        type=int,
+        help="Number of try to wait for the application to be ready",
     )
     parser.add_argument("--sleep", default=10, type=int, help="Sleep time before each try")
 
     args = parser.parse_args()
 
     if args.namespace:
-        subprocess.run(["kubectl", "config", "set-context", "--current", "--namespace=default"], check=True)
+        subprocess.run(["kubectl", "config", "set-context", "--current", "--namespace=default"], check=True)  # noqa: S607
 
     for _ in range(args.nb_try):
         time.sleep(args.sleep)
         success = True
         deployements_names = []
         if args.deployments:
-            deployments = subprocess.run(
-                ["kubectl", "get", "deployments", "--output=json"],
+            deployments = subprocess.run(  # noqa: S603,S607,RUF100
+                ["kubectl", "get", "deployments", "--output=json"],  # noqa: S607
                 stdout=subprocess.PIPE,
                 check=True,
             )
@@ -125,8 +129,8 @@ def main() -> None:
                 deployment["metadata"]["name"] for deployment in json.loads(deployments.stdout)["items"]
             ]
 
-        pods = subprocess.run(
-            ["kubectl", "get", "pods", "--output=json", f"--selector={args.selector}"],
+        pods = subprocess.run(  # noqa: S603,S607,RUF100
+            ["kubectl", "get", "pods", "--output=json", f"--selector={args.selector}"],  # noqa: S607
             stdout=subprocess.PIPE,
             check=True,
         )

@@ -5332,6 +5332,7 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
     const double r1_cap = (somm_below::R1_CAP_LAMBDA_M * lam_m) * (1.0 + 1e-9);
     const double floor = (0.05 - 2.0 * (0.05 / 3.0)) * (PI_ / 180.0);
     double r1_max = 0.0, th_min = 0.0;
+    bool grazing_clamped = false;
     somm_trans::CrossPlan cross_plan;
     // `plan_buried`'s backoff: the raised pairs halve until the plan's
     // grazing floor serves them (`_halved`), the base fill when none remain
@@ -5391,8 +5392,17 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
         }
         if (!graze) break;
         // `plan_buried` with no raised pairs left to halve: the plan's own
-        // grazing refusal, in Python's words (census 11-17)
-        if (bbI.empty()) refuse_below_grazing(th_min, d_b);
+        // grazing refusal, in Python's words (census 11-17) -- except on a
+        // crossing deck, which serves its sub-floor pairs AT the floor
+        // (`grazing_clamp_rule`, momwire#2209 G1); the projection kernel
+        // already reads theta clamped into the table
+        if (bbI.empty()) {
+            if (crossing && th_min > 0.0) {
+                grazing_clamped = true;
+                break;
+            }
+            refuse_below_grazing(th_min, d_b);
+        }
         std::vector<int64_t> hI, hJ, hQ;
         for (size_t t = 0; t < bbI.size(); t++)
             if (bbQ[t] / 2 > q_bb) {
@@ -5813,6 +5823,7 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
     somm_below::Source *src = somm_below::source();
     if (src == nullptr) throw FrontNotPorted("below-table");
     somm_below::Remainder<BuriedRaise> rem;
+    rem.clamp_grazing = grazing_clamped;
     try {
         rem.grid = &src->get(bm.eps_t, bm.k_p, r1_max, omega, mu, somm_below::SPACING_FILL);
     } catch (const somm_below::TailCapped &e) {
@@ -5939,16 +5950,18 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
             rmax = std::max(rmax, r);
         }
         if (rmax - rmin > 0.0) {
+            // the first node's above member stands for every node's: the
+            // scope refused several nodes whose above members disagree in
+            // radius (momwire#2209)
             int64_t above_member = -1, below_member = -1, n_below = 0;
-            if (b.crossing.size() == 1)
-                for (size_t w = 0; w < b.below_wire.size(); w++) {
-                    if (b.start_status[w] != b.crossing[0] && b.end_status[w] != b.crossing[0]) continue;
-                    if (!b.below_wire[w]) {
-                        if (above_member < 0) above_member = static_cast<int64_t>(w);
-                    } else if (n_below++ == 0) {
-                        below_member = static_cast<int64_t>(w);
-                    }
+            for (size_t w = 0; w < b.below_wire.size() && !b.crossing.empty(); w++) {
+                if (b.start_status[w] != b.crossing[0] && b.end_status[w] != b.crossing[0]) continue;
+                if (!b.below_wire[w]) {
+                    if (above_member < 0) above_member = static_cast<int64_t>(w);
+                } else if (b.crossing.size() == 1 && n_below++ == 0) {
+                    below_member = static_cast<int64_t>(w);
                 }
+            }
             // `crossing_below_member`: the node's below member only when it
             // is the node's ONE below member (momwire#2192)
             if (n_below != 1) below_member = -1;
@@ -5976,8 +5989,6 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
                 // a spread within one side: Python's NotImplementedError
                 if (hi - lo > 0.0) throw FrontNotPorted("buried-two-radius-spread");
             }
-            // several crossing nodes at two radii: refused (plan U9)
-            if (b.crossing.size() > 1) throw FrontNotPorted("buried-two-radius-nodes");
             crossing_serve(Z, g, b, std::min(side_r[0], side_r[1]), bm, gz, omega, mu, eps, a_idx, b_idx, np,
                            stages, side_r[0], side_r[1], &radius_per_wire);
         } else {

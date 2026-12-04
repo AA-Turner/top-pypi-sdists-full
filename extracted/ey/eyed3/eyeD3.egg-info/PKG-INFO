@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: eyeD3
-Version: 0.9.9
+Version: 0.9.10
 Summary: Python audio data toolkit (ID3 and MP3)
 Author-email: Travis Shirk <travis@pobox.com>
 Project-URL: homepage, https://eyed3.readthedocs.io/
@@ -15,12 +15,11 @@ Classifier: Intended Audience :: Developers
 Classifier: Operating System :: POSIX
 Classifier: Natural Language :: English
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: <4.0,>=3.10
+Requires-Python: <4.0,>=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 License-File: AUTHORS.rst
@@ -145,7 +144,7 @@ Features
 Get Started
 -----------
 
-Python >= 3.10 is required.
+Python >= 3.11 is required.
 
 For `installation instructions`_ or more complete `documentation`_ see
 https://eyed3.readthedocs.io/

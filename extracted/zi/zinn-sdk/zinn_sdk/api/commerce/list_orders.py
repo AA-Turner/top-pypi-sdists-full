@@ -18,6 +18,7 @@ def _get_kwargs(
     limit: int | Unset = 50,
     status: OrderStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -36,6 +37,8 @@ def _get_kwargs(
     if not isinstance(org_id, Unset):
         json_org_id = str(org_id)
     params["org_id"] = json_org_id
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -96,6 +99,7 @@ def sync_detailed(
     limit: int | Unset = 50,
     status: OrderStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | OrderPage]:
     """List orders in scope.
 
@@ -107,6 +111,7 @@ def sync_detailed(
         status (OrderStatus | Unset): An order's lifecycle state.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -121,6 +126,7 @@ def sync_detailed(
         limit=limit,
         status=status,
         org_id=org_id,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -137,6 +143,7 @@ def sync(
     limit: int | Unset = 50,
     status: OrderStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | OrderPage | None:
     """List orders in scope.
 
@@ -148,6 +155,7 @@ def sync(
         status (OrderStatus | Unset): An order's lifecycle state.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,6 +171,7 @@ def sync(
         limit=limit,
         status=status,
         org_id=org_id,
+        locale=locale,
     ).parsed
 
 
@@ -173,6 +182,7 @@ async def asyncio_detailed(
     limit: int | Unset = 50,
     status: OrderStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | OrderPage]:
     """List orders in scope.
 
@@ -184,6 +194,7 @@ async def asyncio_detailed(
         status (OrderStatus | Unset): An order's lifecycle state.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -198,6 +209,7 @@ async def asyncio_detailed(
         limit=limit,
         status=status,
         org_id=org_id,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -212,6 +224,7 @@ async def asyncio(
     limit: int | Unset = 50,
     status: OrderStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | OrderPage | None:
     """List orders in scope.
 
@@ -223,6 +236,7 @@ async def asyncio(
         status (OrderStatus | Unset): An order's lifecycle state.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -239,5 +253,6 @@ async def asyncio(
             limit=limit,
             status=status,
             org_id=org_id,
+            locale=locale,
         )
     ).parsed

@@ -221,11 +221,38 @@ def test_hash_b10_request_id_matches_golden_digest() -> None:
     )
 
 
+def test_user_provided_salt_namespaces_the_request_hash_chain(tmp_path: Path) -> None:
+    factory = RequestMetricsFactory(
+        request_log_enabled=True,
+        request_log_hash_salt="test-secret",
+        request_log_output_dir=str(tmp_path),
+    )
+    tokens = list(range(64))
+
+    def hashes(request: llm_runtime_metrics.RequestMetrics) -> list[bytes]:
+        request.record_tokens([65, 66])
+        request.success()
+        return request.total_hashes()
+
+    default = hashes(factory.new_request(tokens))
+    salted = hashes(factory.new_request(tokens, user_provided_salt="one"))
+    assert len(default) == len(salted) == 2
+    assert default == hashes(factory.new_request(tokens, user_provided_salt=None))
+    assert salted == hashes(factory.new_request(tokens, user_provided_salt="one"))
+    for scope in (
+        default,
+        hashes(factory.new_request(tokens, user_provided_salt="two")),
+    ):
+        assert all(left != right for left, right in zip(salted, scope, strict=True))
+    assert default != hashes(factory.new_request(tokens, user_provided_salt=""))
+
+
 def test_request_log_records_hashed_b10_request_id_and_routed_workers(
     tmp_path: Path,
 ) -> None:
     factory = RequestMetricsFactory(
         request_log_enabled=True,
+        request_log_hash_salt="test-salt",
         request_log_batch_size=1,
         local_file=True,
         request_log_output_dir=str(tmp_path),
@@ -283,6 +310,7 @@ def test_anonymize_parquet_defaults_drop_b10_request_id_and_densify_workers(
     records = tmp_path / "records"
     factory = RequestMetricsFactory(
         request_log_enabled=True,
+        request_log_hash_salt="test-salt",
         request_log_batch_size=3,
         local_file=True,
         request_log_output_dir=str(records),

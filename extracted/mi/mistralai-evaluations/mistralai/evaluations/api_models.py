@@ -70,11 +70,31 @@ class GetOrCreateProjectRequest(BaseModel):
     name: Annotated[str, StringConstraints(min_length=1, max_length=100)]
 
 
-class ProjectResponse(BaseModel):
+class ProjectEvaluationSummary(BaseModel):
+    """An evaluation of a project, as embedded in the project: its id, name and slug."""
+
     id: str
     name: str
     slug: str
+
+
+class ProjectResponse(BaseModel):
+    id: str
+    created_at: str | None = None
+    updated_at: str | None = None
+    deleted_at: str | None = None
+    workspace_id: str | None = None
+    creator_id: str | None = None
+    # "user" or "service_account". A plain string: a newer backend may add a kind this SDK does not know.
+    creator_type: str | None = None
+    name: str
+    slug: str
     description: str | None = None
+    # Whether the API key's user starred the project in AI Studio.
+    is_favorite: bool | None = None
+    # A bounded, newest-first preview of the project's evaluations, filled by the listing only:
+    # not necessarily all of them. Use ``evaluation.beta.list(project_slug)`` for the full set.
+    evaluations: list[ProjectEvaluationSummary] = Field(default_factory=list)
 
 
 class GetOrCreateEvaluationRequest(BaseModel):
@@ -118,12 +138,14 @@ class EvaluationResponse(BaseModel):
     deleted_at: str | None = None
     workspace_id: str | None = None
     creator_id: str | None = None
+    creator_type: str | None = None
     project_id: str | None = None
     name: str
     slug: str
     description: str | None = None
     tags: list[str] = Field(default_factory=list)
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
+    is_favorite: bool | None = None
 
 
 class EvaluatorResponse(BaseModel, EvaluatorFormatting):
@@ -274,12 +296,20 @@ class DatasetQuery(BaseModel):
     dataset_record_count: int | None = None
 
 
+class RunOptimizationRef(BaseModel):
+    """The optimization a run belongs to (the run measured one of its trials)."""
+
+    optimization_id: str
+    name: str
+
+
 class EvaluationRunResponse(BaseModel):
     id: str
     created_at: str | None = None
     updated_at: str | None = None
     deleted_at: str | None = None
     creator_id: str | None = None
+    creator_type: str | None = None
     evaluation_id: str | None = None
     name: str
     description: str | None = None
@@ -299,6 +329,13 @@ class EvaluationRunResponse(BaseModel):
     goal_results: dict[str, GoalResult] = Field(default_factory=dict)
     passed: bool | None = None
     run_scores: dict[str, EvaluationRunScoreResponse] = Field(default_factory=dict)
+    # Records whose results were uploaded so far, failed or not, and those whose task or at least one
+    # score failed. Failed tasks and scores are left out of ``statistics``, ``goal_results`` and
+    # ``passed``. None on runs created before the counters existed, or from a backend that predates them.
+    record_count: int | None = None
+    failed_record_count: int | None = None
+    # Set when the run measured a trial of an optimization.
+    optimization: RunOptimizationRef | None = None
 
     def evaluator(self, name: str) -> EvaluatorResponse:
         """The evaluator or run evaluator named ``name``, to read its values as AI Studio shows them."""
@@ -329,8 +366,43 @@ class PaginatedResult[T](BaseModel):
     previous: str | None = None
 
 
+class ListProjectsResponse(BaseModel):
+    projects: PaginatedResult[ProjectResponse]
+
+
+class ListEvaluationsResponse(BaseModel):
+    evaluations: PaginatedResult[EvaluationResponse]
+
+
 class ListEvaluationRunsResponse(BaseModel):
     runs: PaginatedResult[EvaluationRunResponse]
+
+
+class RunEvaluationSummary(BaseModel):
+    id: str
+    name: str
+    slug: str
+
+
+class RunProjectSummary(BaseModel):
+    id: str
+    name: str
+    slug: str
+
+
+class EvaluationRunWithRefsResponse(EvaluationRunResponse):
+    """A run from the cross-evaluation search, with the evaluation and project it belongs to: what a run
+    URL needs when only the run ID is known (``rescore()``)."""
+
+    evaluation: RunEvaluationSummary | None = None
+    project: RunProjectSummary | None = None
+    # The caller's org/workspace, as on the run creation response: the run URL's shareContext needs both.
+    organization_id: str | None = None
+    workspace_id: str | None = None
+
+
+class SearchAllEvaluationRunsResponse(BaseModel):
+    runs: PaginatedResult[EvaluationRunWithRefsResponse]
 
 
 class ListEvaluationRunRecordsResponse(BaseModel):
@@ -584,14 +656,25 @@ class OptimizationTrialResponse(BaseModel):
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
 
 
+class OptimizationRef(BaseModel):
+    """The project or evaluation of an optimization: its id, slug and name."""
+
+    id: str
+    slug: str
+    name: str
+
+
 class OptimizationResponse(BaseModel):
     id: str
     created_at: str | None = None
     updated_at: str | None = None
     deleted_at: str | None = None
     creator_id: str | None = None
+    creator_type: str | None = None
     project_id: str | None = None
     evaluation_id: str | None = None
+    project: OptimizationRef | None = None
+    evaluation: OptimizationRef | None = None
     name: str
     description: str | None = None
     steer: str | None = None

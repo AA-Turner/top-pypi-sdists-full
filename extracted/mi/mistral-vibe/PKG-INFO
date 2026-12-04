@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: mistral-vibe
-Version: 3.2.0
+Version: 3.2.1
 Summary: Minimal CLI coding agent by Mistral
 Keywords: ai,cli,coding-assistant,mistral,llm,developer-tools
 Author: Mistral AI
@@ -16,7 +16,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Utilities
-Requires-Dist: agent-client-protocol==0.11.0
+Requires-Dist: agent-client-protocol==1.0.0
 Requires-Dist: annotated-types==0.7.0
 Requires-Dist: anyio==4.15.1
 Requires-Dist: attrs==26.1.0
@@ -33,6 +33,7 @@ Requires-Dist: colorama==0.4.6 ; sys_platform == 'win32'
 Requires-Dist: croniter==6.2.4
 Requires-Dist: cryptography==50.0.0
 Requires-Dist: eval-type-backport==0.3.1
+Requires-Dist: filelock==4.2.1
 Requires-Dist: gitdb==4.0.12
 Requires-Dist: gitpython==3.2.1
 Requires-Dist: giturlparse==0.15.0
@@ -62,7 +63,8 @@ Requires-Dist: mcp==2.3.0
 Requires-Dist: mcp-types==2.3.0
 Requires-Dist: miniaudio==1.73
 Requires-Dist: mistralai==3.5.0
-Requires-Dist: mistralai-vibe-harness==0.1.28
+Requires-Dist: mistralai-otel-observability==0.5.2
+Requires-Dist: mistralai-vibe-harness==0.1.33
 Requires-Dist: more-itertools==11.0.2
 Requires-Dist: opentelemetry-api==1.45.1
 Requires-Dist: opentelemetry-exporter-http-transport==0.66b1

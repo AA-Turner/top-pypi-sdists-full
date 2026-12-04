@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import textwrap
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 import pandas as pd
 
-from seeq.spy import _common, _shared_definition_constants
+from seeq.spy import _common, _compatibility, _shared_definition_constants
 from seeq.spy._common import docstring_parameter
 from seeq.spy._errors import *
 from seeq.spy.workbooks._context_switchable import ContextSwitchable
@@ -795,12 +795,14 @@ class Capsules(ContextSwitchable):
         # Matches TrendStore.storeName in client/packages/webserver/app/src/trendData/trend.store.ts.
         TREND_STORE_NAME = "sqTrendStore"
         # These match TrendState.trendColorSettings in client/packages/webserver/app/src/trendData/trend.store.ts
-        # and TrendColorSettings.colorMode / .colorByCapsuleProperty in
+        # and TrendColorSettings.colorMode / .capsuleProperties in
         # client/packages/webserver/app/src/trendData/trendData.constants.ts. TypeScript's type checker protects
-        # against a silent rename.
+        # against a silent rename. Worksteps saved before capsuleProperties keep colorByCapsuleProperty instead (see
+        # _compatibility.are_capsule_color_properties_a_list()).
         TREND_COLOR_SETTINGS = "trendColorSettings"
         COLORMODE = "colorMode"
-        CAPSULE_PROPERTY = "colorByCapsuleProperty"
+        CAPSULE_PROPERTIES = "capsuleProperties"
+        LEGACY_CAPSULE_PROPERTY = "colorByCapsuleProperty"
         # Matches TrendCapsuleStoreState.trendCapsulePropertyColors in
         # client/packages/webserver/app/src/trendData/trendCapsule.store.ts.
         # TypeScript's type checker protects against a silent rename.
@@ -826,9 +828,21 @@ class Capsules(ContextSwitchable):
         self._set_color_mode(value)
 
     @property
-    def capsule_property(self) -> str:
+    def capsule_properties(self) -> List[str]:
         """
-        The name of the capsule property
+        The names of the capsule properties to color capsules by, in precedence order. Each capsule takes the color of
+        the first of these properties it has.
+        """
+        return self._get_capsule_properties()
+
+    @capsule_properties.setter
+    def capsule_properties(self, value: List[str]):
+        self._set_capsule_properties(value)
+
+    @property
+    def capsule_property(self) -> Optional[str]:
+        """
+        The name of the first of the capsule properties. Setting it keeps the other capsule properties.
         """
         return self._get_capsule_property()
 
@@ -866,11 +880,40 @@ class Capsules(ContextSwitchable):
             raise SPyValueError(f"'Value' must be one of {self._valid_color_modes}")
         self._set_trend_store_color_settings(self.CONSTANTS.COLORMODE, value)
 
-    def _get_capsule_property(self) -> str:
-        return self._get_trend_store_color_settings(self.CONSTANTS.CAPSULE_PROPERTY)
+    def _get_capsule_properties(self) -> List[str]:
+        workstep = self._getter_workstep
+        settings = self._get_trend_color_settings(workstep)
+        if self._has_capsule_properties_list(workstep, settings):
+            return list(_common.get(settings, self.CONSTANTS.CAPSULE_PROPERTIES, default=[]))
+        capsule_property = _common.get(settings, self.CONSTANTS.LEGACY_CAPSULE_PROPERTY)
+        return [capsule_property] if capsule_property else []
+
+    def _set_capsule_properties(self, value: List[str]):
+        if not isinstance(value, list) or not all(isinstance(p, str) for p in value):
+            raise SPyValueError("'value' must be a list of capsule property names")
+        properties = list(dict.fromkeys(value))
+        workstep = self._setter_workstep
+        settings = self._get_trend_color_settings(workstep, assign_default=True)
+        if len(properties) > 1 or self._has_capsule_properties_list(workstep, settings):
+            # Seeq upgrades an older workstep's colorByCapsuleProperty into capsuleProperties, but keeps a
+            # capsuleProperties the workstep already has
+            settings.pop(self.CONSTANTS.LEGACY_CAPSULE_PROPERTY, None)
+            settings[self.CONSTANTS.CAPSULE_PROPERTIES] = properties
+        elif properties:
+            settings[self.CONSTANTS.LEGACY_CAPSULE_PROPERTY] = properties[0]
+        else:
+            settings.pop(self.CONSTANTS.LEGACY_CAPSULE_PROPERTY, None)
+
+    def _has_capsule_properties_list(self, workstep, settings) -> bool:
+        return (_compatibility.are_capsule_color_properties_a_list(workstep._get_workstep_version()) or
+                self.CONSTANTS.CAPSULE_PROPERTIES in settings)
+
+    def _get_capsule_property(self) -> Optional[str]:
+        return next(iter(self._get_capsule_properties()), None)
 
     def _set_capsule_property(self, value: str):
-        self._set_trend_store_color_settings(self.CONSTANTS.CAPSULE_PROPERTY, value)
+        properties = self._get_capsule_properties()
+        self._set_capsule_properties([value] + [p for p in properties[1:] if p != value])
 
     def _get_capsule_property_color(self) -> Dict[str, str]:
         return self._get_trend_capsule_property_colors(self.capsule_property)
@@ -902,16 +945,16 @@ class Capsules(ContextSwitchable):
         workstep_stores = workstep.get_workstep_stores()
         return _common.get(workstep_stores, store_name, default=dict(), assign_default=True)
 
+    def _get_trend_color_settings(self, workstep, assign_default=False) -> dict:
+        trend_store = self._get_store(workstep, self.CONSTANTS.TREND_STORE_NAME)
+        return _common.get(trend_store, self.CONSTANTS.TREND_COLOR_SETTINGS, default=dict(),
+                           assign_default=assign_default)
+
     def _get_trend_store_color_settings(self, config_name, default=CONSTANTS.ITEM):
-        trend_store = self._get_store(self._getter_workstep, self.CONSTANTS.TREND_STORE_NAME)
-        trend_color_settings = _common.get(trend_store, self.CONSTANTS.TREND_COLOR_SETTINGS, default=dict())
-        return _common.get(trend_color_settings, config_name, default=default)
+        return _common.get(self._get_trend_color_settings(self._getter_workstep), config_name, default=default)
 
     def _set_trend_store_color_settings(self, config_name, value):
-        trend_store = self._get_store(self._setter_workstep, self.CONSTANTS.TREND_STORE_NAME)
-        trend_color_settings = _common.get(trend_store, self.CONSTANTS.TREND_COLOR_SETTINGS, default=dict(),
-                                           assign_default=True)
-        trend_color_settings[config_name] = value
+        self._get_trend_color_settings(self._setter_workstep, assign_default=True)[config_name] = value
 
     def _get_trend_capsule_property_colors(self, capsule_property):
         capsule_store = self._get_store(self._getter_workstep, self.CONSTANTS.CAPSULE_STORE_NAME)
@@ -928,7 +971,7 @@ class Capsules(ContextSwitchable):
         repr_display = f"Capsules:\n" \
                        f"  - Color capsules by: {self.color_capsules_by}\n"
         if self.color_capsules_by == self.CONSTANTS.PROPERTY:
-            repr_display += f"  - Capsule property: {self.capsule_property}\n" \
+            repr_display += f"  - Capsule properties: {self.capsule_properties}\n" \
                             f"  - Capsule property color: {self.capsule_property_color}"
         elif self.color_capsules_by == self.CONSTANTS.GRADIENT:
             repr_display += f"  - Capsule property gradient: {self.capsule_property_gradient}"

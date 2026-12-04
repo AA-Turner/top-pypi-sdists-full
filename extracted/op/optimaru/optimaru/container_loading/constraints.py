@@ -61,18 +61,25 @@ With a selection the solve is single-start: `run.parallel_solver_count` is ignor
 search is the same one, the domain's moves included.
 """
 
-from .._constraint import Constraint, Level, Score, score_costs, select
+from dataclasses import dataclass
+
+from .._constraint import Constraint, EnterpriseConstraint, Level, ListDisruption, Score, score_costs, select
+from .._constraint import enterprise_constraints as _enterprise_constraints
 
 __all__ = [
     "AxleLoadCost",
     "BalanceLimitCost",
+    "CenterOfGravityHeightCost",
     "Constraint",
     "ContainerWeightCost",
+    "DisruptionCost",
     "GroupSplitCost",
+    "HeavyOnTopCost",
     "IncompleteGroupCost",
     "Level",
     "LoadBalanceCost",
     "OptionalItemCost",
+    "PreferredOrientationCost",
     "Score",
     "SegregationCost",
     "ShippingCost",
@@ -86,12 +93,17 @@ __all__ = [
     "UsedLengthCost",
     "axle_load_cost",
     "balance_limit_cost",
+    "center_of_gravity_height_cost",
     "container_weight_cost",
+    "disruption_cost",
+    "enterprise_constraints",
     "get_constraints",
     "group_split_cost",
+    "heavy_on_top_cost",
     "incomplete_group_cost",
     "load_balance_cost",
     "optional_item_cost",
+    "preferred_orientation_cost",
     "score",
     "segregation_cost",
     "shipping_cost",
@@ -506,6 +518,32 @@ class SingleContainerCost(Constraint):
     )
 
 
+class DisruptionCost(ListDisruption):
+    """Items in another container than in a reference plan (minimal-disruption replanning). Default: soft,
+    weight 1; in no default set.
+
+    ``DisruptionCost(reference=earlier)`` with ``earlier`` a solved `ContainerLoadingProblemModel` (or its
+    dict), matched by container and item id (the instances of a type with a quantity by their position,
+    "id#1", "id#2", ...): per container, the items its reference loading order held that left it (to
+    another container, or out of every loading order). ``predecessor_weight`` adds that much per item
+    whose predecessor in its loading order changed (0.0 by default). It counts loading orders, not
+    placements: an item still in its reference container's order counts 0 there even where the
+    decoder finds it no place."""
+
+    description_en = (
+        "Items loaded into another container than in the reference plan, or left out of every container, counted "
+        "at the container they left; with predecessor_weight, also that much per item whose predecessor in its "
+        "container's loading order (the item loaded before it, or the start) changed. Items the reference does "
+        "not load never count; 0 means every container keeps its reference items."
+    )
+    description_ko = (
+        "기준 계획과 다른 컨테이너에 적재되었거나 어느 컨테이너에도 적재되지 않은 물품의 수로, 물품이 "
+        "떠난 컨테이너에서 셉니다. predecessor_weight를 주면 적재 순서에서 바로 앞 "
+        "물품(또는 맨 앞 자리)이 바뀐 물품마다 그만큼 더합니다. 기준 계획에서 적재되지 않은 물품은 "
+        "세지 않으며, 0이면 모든 컨테이너가 기준 계획의 물품을 그대로 유지합니다."
+    )
+
+
 #: Ready-made default instances (``unplaced_item_cost`` is ``UnplacedItemCost()``).
 unplaced_item_cost = UnplacedItemCost()
 container_weight_cost = ContainerWeightCost()
@@ -524,6 +562,8 @@ shipping_cost = ShippingCost()
 group_split_cost = GroupSplitCost()
 incomplete_group_cost = IncompleteGroupCost()
 single_container_cost = SingleContainerCost()
+#: Not a default: pick it with a reference plan, ``DisruptionCost(reference=...)``.
+disruption_cost = DisruptionCost()
 
 # The default set, in list_constraints() order (the unit constraints, then the globals).
 _DEFAULTS = (
@@ -545,6 +585,86 @@ _DEFAULTS = (
     incomplete_group_cost,
     single_container_cost,
 )
+
+
+# ---------------------------------------------------------------------------
+# Enterprise edition constraints
+# ---------------------------------------------------------------------------
+# Declared here so that code can name them, check their parameters and send them to the
+# optimaru API. This engine does not score them: a local solve, constraint_costs() or
+# score() with one of them raises optimaru.EnterpriseOnlyError (EnterpriseConstraint in
+# optimaru/_constraint.py). They are not part of get_constraints().
+
+
+@dataclass(frozen=True)
+class CenterOfGravityHeightCost(EnterpriseConstraint):
+    """Enterprise: how high the load's centre of gravity sits. Default: soft, weight 1."""
+
+    name = "center_of_gravity_height_cost"
+    label_en = "Low centre of gravity"
+    label_ko = "낮은 무게 중심"
+    description_en = (
+        "Per used container, the height of the load's centre of gravity above max_height_ratio of the "
+        "container's height (0 = count every millimetre), so that heavy items ride low. One unit of cost is "
+        "one millimetre; 0 means every load's centre of gravity is low enough."
+    )
+    description_ko = (
+        "사용한 컨테이너마다 짐의 무게 중심 높이가 컨테이너 높이의 max_height_ratio를 넘는 만큼(0이면 전부)을 "
+        "밀리미터로 셉니다. 무거운 물품을 아래에 싣게 합니다. 1밀리미터가 비용 1이며, 0이면 모든 짐의 무게 중심이 충분히 낮습니다."
+    )
+    kinds = {"max_height_ratio": "ratio"}
+    max_height_ratio: float = 0.0
+
+
+@dataclass(frozen=True)
+class HeavyOnTopCost(EnterpriseConstraint):
+    """Enterprise: items resting on a lighter item. Default: soft, weight 1."""
+
+    name = "heavy_on_top_cost"
+    label_en = "Heavy items below"
+    label_ko = "무거운 물품 아래"
+    description_en = (
+        "Weight by which an item outweighs the lightest item it rests on, for loads that should go heaviest "
+        "first even where the stacking limits allow otherwise. One unit of cost is one unit of weight; 0 means "
+        "no item rests on a lighter one."
+    )
+    description_ko = (
+        "물품이 받치고 있는 가장 가벼운 물품보다 무거운 만큼의 무게입니다. 적재 한도가 허락해도 무거운 것부터 싣게 합니다. "
+        "무게 1이 비용 1이며, 0이면 어떤 물품도 더 가벼운 물품 위에 있지 않습니다."
+    )
+
+
+@dataclass(frozen=True)
+class PreferredOrientationCost(EnterpriseConstraint):
+    """Enterprise: items placed in another orientation than the preferred one. Default: soft, weight 1."""
+
+    name = "preferred_orientation_cost"
+    label_en = "Preferred orientation"
+    label_ko = "선호 방향"
+    description_en = (
+        "Items in items placed rotated from their given orientation, for goods that may be turned but are "
+        "better shipped as they are (labels facing out, upright). One unit of cost is one turned item; 0 means "
+        "every listed item keeps its orientation."
+    )
+    description_ko = (
+        "items에 적은 물품 가운데 주어진 방향에서 돌려 놓인 것을 셉니다. 돌려도 되지만 그대로 싣는 편이 나은 화물에 "
+        "씁니다(라벨이 바깥, 세워서). 돌린 물품 하나가 비용 1이며, 0이면 적은 물품이 모두 방향을 지킵니다."
+    )
+    kinds = {"items": "indices"}
+    items: tuple[int, ...] = ()  # positions in problem.items; empty = every item
+
+
+center_of_gravity_height_cost = CenterOfGravityHeightCost()
+heavy_on_top_cost = HeavyOnTopCost()
+preferred_orientation_cost = PreferredOrientationCost()
+
+
+def enterprise_constraints() -> list[Constraint]:
+    """The Enterprise edition's constraints of this use case: one ready-made instance each.
+
+    They are named and checked here and solved on the optimaru API by an account with the
+    Enterprise edition; this engine raises `optimaru.EnterpriseOnlyError` for them."""
+    return _enterprise_constraints(globals())
 
 
 def get_constraints(constraints: list[Constraint] | None = None) -> list[Constraint]:

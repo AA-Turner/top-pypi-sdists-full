@@ -18,15 +18,19 @@ class PipelineRunResourceResponse:
     Attributes:
         resource_name (str): Name of the dlt resource.
         bytes_extracted (int | None | Unset): Size of the intermediate files the extract step wrote for this resource.
+        is_rows_extracted_unknown (bool | Unset): True when the resource reported no row count, or is a transformation
+            that is not materialized, which dlt counts as one SQL model rather than rows. `rows_extracted` then does not
+            count the rows it read. Default: False.
         parent_resource_name (None | str | Unset): Resource this transformer reads from; `null` for a top-level
             resource.
-        rows_extracted (int | None | Unset): Rows the extract step wrote for this resource.
+        rows_extracted (int | None | Unset): Rows the extract step wrote for this resource; `null` when unknown.
         schema_name (str | Unset): dlt schema of the resource's load package; empty when not reported. Default: ''.
         write_disposition (None | str | Unset | WriteDisposition): From the resource hints.
     """
 
     resource_name: str
     bytes_extracted: int | None | Unset = UNSET
+    is_rows_extracted_unknown: bool | Unset = False
     parent_resource_name: None | str | Unset = UNSET
     rows_extracted: int | None | Unset = UNSET
     schema_name: str | Unset = ""
@@ -41,6 +45,8 @@ class PipelineRunResourceResponse:
             bytes_extracted = UNSET
         else:
             bytes_extracted = self.bytes_extracted
+
+        is_rows_extracted_unknown = self.is_rows_extracted_unknown
 
         parent_resource_name: None | str | Unset
         if isinstance(self.parent_resource_name, Unset):
@@ -73,6 +79,8 @@ class PipelineRunResourceResponse:
         )
         if bytes_extracted is not UNSET:
             field_dict["bytes_extracted"] = bytes_extracted
+        if is_rows_extracted_unknown is not UNSET:
+            field_dict["is_rows_extracted_unknown"] = is_rows_extracted_unknown
         if parent_resource_name is not UNSET:
             field_dict["parent_resource_name"] = parent_resource_name
         if rows_extracted is not UNSET:
@@ -97,6 +105,8 @@ class PipelineRunResourceResponse:
             return cast(int | None | Unset, data)
 
         bytes_extracted = _parse_bytes_extracted(d.pop("bytes_extracted", UNSET))
+
+        is_rows_extracted_unknown = d.pop("is_rows_extracted_unknown", UNSET)
 
         def _parse_parent_resource_name(data: object) -> None | str | Unset:
             if data is None:
@@ -142,6 +152,7 @@ class PipelineRunResourceResponse:
         pipeline_run_resource_response = cls(
             resource_name=resource_name,
             bytes_extracted=bytes_extracted,
+            is_rows_extracted_unknown=is_rows_extracted_unknown,
             parent_resource_name=parent_resource_name,
             rows_extracted=rows_extracted,
             schema_name=schema_name,

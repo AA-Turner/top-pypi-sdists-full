@@ -57,6 +57,8 @@ from probe.sdk.run.metrics.pending import PendingRowsMixin, _PendingRow
 from probe.sdk.run.metrics.resume import ResumeGuardMixin
 from probe.sdk.run.metrics.spans import SpansMixin
 from probe.sdk.run.samples.mixin import SamplesMixin
+from probe.sdk.run.losses import RunLosses, count_superseded_write
+from probe.sdk.delivery.outbox.drain.settle import listen_superseded
 
 
 @compose
@@ -149,6 +151,8 @@ class Run(
         # execution wrote. Explicit steps at or below it are refused, and
         # auto-steps start above it.
         self._resume_from_step: int | None = None
+        # C-4: sample keys the guard dropped, so their later parts (an end, a score) are dropped too.
+        self._resumed_sample_keys: set[str] = set()
         # (kind, key) -> that key's last step on the server (#364); None = one floor for every key.
         self._resume_key_floors: dict[tuple[str, str], int] | None = None
         self._auto_step_floor = 0
@@ -166,6 +170,10 @@ class Run(
         # row (`_warn_not_uploaded`): a checkpoint saved every N steps must
         # not print the same line N times.
         self._uploads_warned: set[str] = set()
+        #: Everything this process lost, cut or kept on disk (D34): every loss counts here; close reads it.
+        self.losses = RunLosses()
+        #: The loss total a close with no `probe_finish` of its own posted onto the run (PR19): posted once per count.
+        self._posted_loss_total = 0
         # Cleared by `fluent.init` for a non-zero rank attached to a shared run
         # (interim until per-writer leases, plan 2.8), and by `fluent`'s exit
         # hook when a finalizing launcher holds the real exit code: such a
@@ -397,4 +405,6 @@ class Run(
             "research-os backend predates project-direct runs (0054). Upgrade the "
             "backend, or open the child under an experiment."
         )
+# B-2: a write the outbox sets aside because a newer attempt owns its run is counted on the open run's `losses`.
+listen_superseded(count_superseded_write)
 from probe.sdk.run.handle import _UNSET  # noqa: E402 -- pieces need each other; the front door loads this one first

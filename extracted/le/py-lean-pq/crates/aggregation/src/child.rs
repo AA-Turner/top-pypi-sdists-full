@@ -189,6 +189,9 @@ fn merkle_hints(queries: &[usize], depth: &[usize], proof: &verifier::Proof) -> 
                 if height < path_depth {
                     path_siblings.extend(hash_to_scalars::<F128>(sibling));
                 } else {
+                    // Several paths write the same cap node, and the last write wins. Nothing is lost: the paths
+                    // hold identical copies, as the wire format stores each shared node once and decoding gives
+                    // every path that one value (`verifier::wire`).
                     nodes[index] = node;
                     nodes[index ^ 1] = *sibling;
                     active[index >> 1] = F128::ONE;
@@ -207,6 +210,7 @@ fn merkle_hints(queries: &[usize], depth: &[usize], proof: &verifier::Proof) -> 
 
 /// The guest's baked buffer caps, which `placeholder_map` compiles in and
 /// `gen_verify` admits against: one definition, so a hinted shape can never
-/// outgrow the buffer the guest was compiled with.
+/// outgrow the buffer the guest was compiled with. They bound the buffers, not acceptance: the guest refuses a bus
+/// depth of `SIZE_BITS` (34) or more, below `MU_CAP`.
 pub(super) const MU_CAP: usize = 40;
 pub(super) const STREAM_CAP: usize = 8192;

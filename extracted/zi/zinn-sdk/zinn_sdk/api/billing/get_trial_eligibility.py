@@ -17,6 +17,7 @@ def _get_kwargs(
     plan_code: str,
     campaign: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -31,6 +32,8 @@ def _get_kwargs(
     if not isinstance(org_id, Unset):
         json_org_id = str(org_id)
     params["org_id"] = json_org_id
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -85,6 +88,7 @@ def sync_detailed(
     plan_code: str,
     campaign: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | TrialEligibility]:
     """Can this organization start a trial on this plan, and on what terms?
 
@@ -102,6 +106,7 @@ def sync_detailed(
         plan_code (str):
         campaign (str | Unset):
         org_id (UUID | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -116,6 +121,7 @@ def sync_detailed(
         plan_code=plan_code,
         campaign=campaign,
         org_id=org_id,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -132,6 +138,7 @@ def sync(
     plan_code: str,
     campaign: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | TrialEligibility | None:
     """Can this organization start a trial on this plan, and on what terms?
 
@@ -149,6 +156,7 @@ def sync(
         plan_code (str):
         campaign (str | Unset):
         org_id (UUID | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,6 +172,7 @@ def sync(
         plan_code=plan_code,
         campaign=campaign,
         org_id=org_id,
+        locale=locale,
     ).parsed
 
 
@@ -174,6 +183,7 @@ async def asyncio_detailed(
     plan_code: str,
     campaign: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | TrialEligibility]:
     """Can this organization start a trial on this plan, and on what terms?
 
@@ -191,6 +201,7 @@ async def asyncio_detailed(
         plan_code (str):
         campaign (str | Unset):
         org_id (UUID | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -205,6 +216,7 @@ async def asyncio_detailed(
         plan_code=plan_code,
         campaign=campaign,
         org_id=org_id,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -219,6 +231,7 @@ async def asyncio(
     plan_code: str,
     campaign: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | TrialEligibility | None:
     """Can this organization start a trial on this plan, and on what terms?
 
@@ -236,6 +249,7 @@ async def asyncio(
         plan_code (str):
         campaign (str | Unset):
         org_id (UUID | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -252,5 +266,6 @@ async def asyncio(
             plan_code=plan_code,
             campaign=campaign,
             org_id=org_id,
+            locale=locale,
         )
     ).parsed

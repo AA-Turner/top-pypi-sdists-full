@@ -237,7 +237,7 @@ class PersonEnrichmentProspeoInput(TypedDict, total=False):
     email: NotRequired[str]
     """Known email address, used as the sole identity seed for a reverse lookup."""
     enrichMobile: NotRequired[bool]
-    """Reveal the mobile number. Without it the number comes back masked. Adds $0.5892 to the call, charged to your balance only when a mobile number is found; a call paid on its own with x402 pays it either way."""
+    """Reveal the mobile number. Without it the number comes back masked. Adds an extra charge to the call, charged to your balance only when a mobile number is found; a call paid on its own with x402 pays it either way."""
     firstName: NotRequired[str]
     """First name. Send with lastName plus companyWebsite for the best hit rate."""
     fullName: NotRequired[str]

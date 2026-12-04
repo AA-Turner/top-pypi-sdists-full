@@ -7,7 +7,7 @@ from __future__ import annotations
 from dreamscale_transport import _catalog_client as catalog
 
 from dreamscale.model_names import public_model
-from dreamscale.policy.runtime.contract import _optional_attr
+from dreamscale.policy.runtime.contract import optional_attr
 
 
 def check(model, resolved_config, *, execution_horizon, action_hz_override, chunk_size_override,
@@ -19,7 +19,7 @@ def check(model, resolved_config, *, execution_horizon, action_hz_override, chun
         "action_dim": contract.action_dim, "action_space": contract.action_space,
         "hold_behavior": contract.hold_behavior, "rtc": entry.defaults.rtc,
     }
-    if any(_optional_attr(resolved_config, key) != value for key, value in expected.items()):
+    if any(optional_attr(resolved_config, key) != value for key, value in expected.items()):
         raise ValueError(f"{name} server returned an incomplete or incompatible contract")
     if execution_horizon is not None and execution_horizon != contract.execution_horizon:
         raise ValueError(f"{name} server returned an incompatible execution_horizon")

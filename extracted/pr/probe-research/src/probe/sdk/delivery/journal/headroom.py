@@ -60,6 +60,9 @@ def _min_free_bytes() -> int | None:
 _FLOOR_CEILING = 2 * 1024 * 1024 * 1024
 _FLOOR_MINIMUM = 256 * 1024 * 1024
 _FLOOR_FRACTION = 0.05
+#: The floor for small ops (metrics, samples, spans: ~1 KB each) without an override (B-4). The volume-scaled floor
+#: above prices blob staging; applied to every write it dropped data that fit a million times over.
+DATA_FLOOR_BYTES = 16 * 1024 * 1024
 
 
 def free_floor(directory: str | Path) -> int:
@@ -199,12 +202,12 @@ class HeadroomMixin:
         return self.below_floor()
 
     def below_floor(self) -> str | None:
-        """Why the queue's volume is under its free-space floor, or None. Sampled, not per call
+        """Why the queue's volume is under the small-op floor (`_get_data_floor`), or None. Sampled, not per call
         (disk pressure builds over thousands of writes): the statvfs runs every
         `_STATVFS_EVERY` calls, and on every call while the last sample was low, so recovery is
         seen at once. `Client` asks before it queues (plan 1.5: below the floor it may send
         directly) and every append asks again."""
-        floor = self._free_floor()
+        floor = self._get_data_floor()
         if floor <= 0:
             return None
         self._appends_since_statvfs += 1
@@ -251,6 +254,13 @@ class HeadroomMixin:
             floor = self._floor_cached = free_floor(where)
         return floor
 
+    def _get_data_floor(self) -> int:
+        """The free bytes a small op must leave: `PROBE_OUTBOX_MIN_FREE_BYTES` when set (an explicit choice wins),
+        else `DATA_FLOOR_BYTES`, never above the staging floor (a small tmpfs)."""
+        if MIN_FREE_BYTES is not None:
+            return MIN_FREE_BYTES
+        return min(DATA_FLOOR_BYTES, self._free_floor())
+
     def _sibling_pending_count(self, *, fresh: bool = False) -> int:
         """The other namespace's (`delivery-v1` <-> the root) pending count, which the op ceiling
         counts too. Re-read every `_STATVFS_EVERY` appends and before any refusal (``fresh``), not
@@ -271,13 +281,13 @@ class HeadroomMixin:
                 self._sibling_pending = 0
         return self._sibling_pending
 
-    def _staging_headroom(self, src_path: str | Path, *, copies: int = 1) -> str | None:
+    def _staging_headroom(self, src_path: str | Path, *, copies: int = 1, floor: int | None = None) -> str | None:
         """``None`` when there is room to stage ``src_path``, else WHY not. Two stat-class
         syscalls, no read of the file: this runs on every upload enqueue beside a training loop
         and must not scale with the bytes queued. Unmeasurable is NOT a breach (no evidence to
-        degrade on; enqueue is fail-open).
+        degrade on; enqueue is fail-open). ``floor``: in place of the staging floor (a fenced caller's, B-8).
         """
-        floor = self._free_floor()
+        floor = self._free_floor() if floor is None else floor
         if floor <= 0:
             return None
         try:

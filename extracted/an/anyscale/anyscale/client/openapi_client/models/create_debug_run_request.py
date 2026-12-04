@@ -36,17 +36,21 @@ class CreateDebugRunRequest(object):
         'entity_type': 'ObsAgentEntityType',
         'entity_id': 'str',
         'request_id': 'str',
-        'rerun_of_run_id': 'str'
+        'rerun_of_run_id': 'str',
+        'follow_up_of_run_id': 'str',
+        'app_log_access': 'bool'
     }
 
     attribute_map = {
         'entity_type': 'entity_type',
         'entity_id': 'entity_id',
         'request_id': 'request_id',
-        'rerun_of_run_id': 'rerun_of_run_id'
+        'rerun_of_run_id': 'rerun_of_run_id',
+        'follow_up_of_run_id': 'follow_up_of_run_id',
+        'app_log_access': 'app_log_access'
     }
 
-    def __init__(self, entity_type=None, entity_id=None, request_id=None, rerun_of_run_id=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, entity_type=None, entity_id=None, request_id=None, rerun_of_run_id=None, follow_up_of_run_id=None, app_log_access=False, local_vars_configuration=None):  # noqa: E501
         """CreateDebugRunRequest - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -56,6 +60,8 @@ class CreateDebugRunRequest(object):
         self._entity_id = None
         self._request_id = None
         self._rerun_of_run_id = None
+        self._follow_up_of_run_id = None
+        self._app_log_access = None
         self.discriminator = None
 
         self.entity_type = entity_type
@@ -63,6 +69,10 @@ class CreateDebugRunRequest(object):
         self.request_id = request_id
         if rerun_of_run_id is not None:
             self.rerun_of_run_id = rerun_of_run_id
+        if follow_up_of_run_id is not None:
+            self.follow_up_of_run_id = follow_up_of_run_id
+        if app_log_access is not None:
+            self.app_log_access = app_log_access
 
     @property
     def entity_type(self):
@@ -124,7 +134,7 @@ class CreateDebugRunRequest(object):
     def request_id(self):
         """Gets the request_id of this CreateDebugRunRequest.  # noqa: E501
 
-        Client-generated ID, one per click. A repeat returns the first run.  # noqa: E501
+        Client-generated ID, one per click. A repeat returns the first run; send a new one for a new run.  # noqa: E501
 
         :return: The request_id of this CreateDebugRunRequest.  # noqa: E501
         :rtype: str
@@ -135,7 +145,7 @@ class CreateDebugRunRequest(object):
     def request_id(self, request_id):
         """Sets the request_id of this CreateDebugRunRequest.
 
-        Client-generated ID, one per click. A repeat returns the first run.  # noqa: E501
+        Client-generated ID, one per click. A repeat returns the first run; send a new one for a new run.  # noqa: E501
 
         :param request_id: The request_id of this CreateDebugRunRequest.  # noqa: E501
         :type: str
@@ -155,7 +165,7 @@ class CreateDebugRunRequest(object):
     def rerun_of_run_id(self):
         """Gets the rerun_of_run_id of this CreateDebugRunRequest.  # noqa: E501
 
-        The run this one replaces.  # noqa: E501
+        A full new analysis that replaces this run. Not with follow_up_of_run_id.  # noqa: E501
 
         :return: The rerun_of_run_id of this CreateDebugRunRequest.  # noqa: E501
         :rtype: str
@@ -166,7 +176,7 @@ class CreateDebugRunRequest(object):
     def rerun_of_run_id(self, rerun_of_run_id):
         """Sets the rerun_of_run_id of this CreateDebugRunRequest.
 
-        The run this one replaces.  # noqa: E501
+        A full new analysis that replaces this run. Not with follow_up_of_run_id.  # noqa: E501
 
         :param rerun_of_run_id: The rerun_of_run_id of this CreateDebugRunRequest.  # noqa: E501
         :type: str
@@ -176,6 +186,55 @@ class CreateDebugRunRequest(object):
             raise ValueError("Invalid value for `rerun_of_run_id`, length must be less than or equal to `64`")  # noqa: E501
 
         self._rerun_of_run_id = rerun_of_run_id
+
+    @property
+    def follow_up_of_run_id(self):
+        """Gets the follow_up_of_run_id of this CreateDebugRunRequest.  # noqa: E501
+
+        Continue this finished run on the same workload: the agent reads the job's driver log and updates that analysis, in the same session when it is still live, else as a full new analysis. Not with rerun_of_run_id.  # noqa: E501
+
+        :return: The follow_up_of_run_id of this CreateDebugRunRequest.  # noqa: E501
+        :rtype: str
+        """
+        return self._follow_up_of_run_id
+
+    @follow_up_of_run_id.setter
+    def follow_up_of_run_id(self, follow_up_of_run_id):
+        """Sets the follow_up_of_run_id of this CreateDebugRunRequest.
+
+        Continue this finished run on the same workload: the agent reads the job's driver log and updates that analysis, in the same session when it is still live, else as a full new analysis. Not with rerun_of_run_id.  # noqa: E501
+
+        :param follow_up_of_run_id: The follow_up_of_run_id of this CreateDebugRunRequest.  # noqa: E501
+        :type: str
+        """
+        if (self.local_vars_configuration.client_side_validation and
+                follow_up_of_run_id is not None and len(follow_up_of_run_id) > 64):
+            raise ValueError("Invalid value for `follow_up_of_run_id`, length must be less than or equal to `64`")  # noqa: E501
+
+        self._follow_up_of_run_id = follow_up_of_run_id
+
+    @property
+    def app_log_access(self):
+        """Gets the app_log_access of this CreateDebugRunRequest.  # noqa: E501
+
+        Jobs only. Consent for the run this request starts to read the job's driver log from the customer's bucket. Only the job's creator or an org admin may give it, from a console session or their own API key, including a service account's (403 otherwise, and for a token Anyscale minted internally for a service). It covers this one run and is recorded with who gave it and whether it came from the console (CONSOLE) or an API key (API).  # noqa: E501
+
+        :return: The app_log_access of this CreateDebugRunRequest.  # noqa: E501
+        :rtype: bool
+        """
+        return self._app_log_access
+
+    @app_log_access.setter
+    def app_log_access(self, app_log_access):
+        """Sets the app_log_access of this CreateDebugRunRequest.
+
+        Jobs only. Consent for the run this request starts to read the job's driver log from the customer's bucket. Only the job's creator or an org admin may give it, from a console session or their own API key, including a service account's (403 otherwise, and for a token Anyscale minted internally for a service). It covers this one run and is recorded with who gave it and whether it came from the console (CONSOLE) or an API key (API).  # noqa: E501
+
+        :param app_log_access: The app_log_access of this CreateDebugRunRequest.  # noqa: E501
+        :type: bool
+        """
+
+        self._app_log_access = app_log_access
 
     def to_dict(self):
         """Returns the model properties as a dict"""

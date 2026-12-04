@@ -329,6 +329,7 @@ class QueueManager:
             (self.queries.qbe.settings.queue_table, "headers"),
             (self.queries.qbe.settings.queue_table, "attempts"),
             (self.queries.qbe.settings.queue_table, "slot"),
+            (self.queries.qbe.settings.queue_table, "cancel_requested"),
             (self.queries.qbe.settings.queue_table_log, "traceback"),
         ):
             if not (await self.queries.table_has_column(table, column)):
@@ -537,7 +538,8 @@ class QueueManager:
             listener_cleanup.push_async_callback(listener.remove_listener, self.channel, callback)
             self.listening.set()
 
-            while not self.shutdown.is_set():
+            async def poll() -> timedelta:
+                """Start the jobs that are ready. Return the wait before the next poll."""
                 async for job in self.fetch_jobs(
                     batch_size, max_concurrent_tasks, heartbeat_timeout
                 ):
@@ -548,6 +550,9 @@ class QueueManager:
                         cancellation=anyio.CancelScope(),
                         resources=self.resources,
                     )
+                    # A cancel that found the job picked is kept in its row (ADR-0029).
+                    if job.cancel_requested is not None:
+                        context.cancellation.cancel()
                     self.job_context[job.id] = context
                     task = asyncio.create_task(self._dispatch(job, jbuff, hbuff, heartbeat_timeout))
                     task.add_done_callback(functools.partial(self.forget_job, job.id, context))
@@ -557,6 +562,26 @@ class QueueManager:
                 while not notice_event_listener.empty():
                     notice_event_listener.get_nowait()
                 await self._maybe_drain_shutdown(mode, task_manager)
+                return await self._effective_dequeue_timeout(
+                    dequeue_timeout,
+                    max_concurrent_tasks,
+                    len(task_manager.tasks),
+                    heartbeat_timeout,
+                )
+
+            poll_failures = 0
+            while not self.shutdown.is_set():
+                try:
+                    timeout = await poll()
+                except Exception:
+                    # One failed query is not a dead connection: three in a row end the run.
+                    poll_failures += 1
+                    if poll_failures >= 3:
+                        raise
+                    logconfig.logger.warning("Poll %d/3 failed.", poll_failures, exc_info=True)
+                    timeout = min(dequeue_timeout, timedelta(seconds=poll_failures))
+                else:
+                    poll_failures = 0
                 await self._maybe_health_shutdown(
                     periodic_health_check_task, mode, shutdown_on_listener_failure
                 )
@@ -566,12 +591,6 @@ class QueueManager:
                 # would otherwise wake every wait and spin the loop.
                 wake_on_listener_failure = (
                     shutdown_on_listener_failure and mode is not types.QueueExecutionMode.drain
-                )
-                timeout = await self._effective_dequeue_timeout(
-                    dequeue_timeout,
-                    max_concurrent_tasks,
-                    len(task_manager.tasks),
-                    heartbeat_timeout,
                 )
                 async with tm.cancel_on_exit(
                     listeners.wait_for_notice_event(notice_event_listener, timeout)
@@ -589,7 +608,7 @@ class QueueManager:
         self,
         job: models.Job,
         executor: executors.AbstractEntrypointExecutor,
-        exc: Exception,
+        exc: BaseException,
         jbuff: buffers.JobStatusLogBuffer,
     ) -> None:
         """Log *exc* and record *job* as failed, honouring the entrypoint's on_failure."""
@@ -662,25 +681,24 @@ class QueueManager:
 
         active_tracer = self.tracer or tracing.TRACER.tracer
         trace_context = active_tracer.trace_process(job) if active_tracer else nullcontext()
-        async with (
-            trace_context,
-            heartbeat.Heartbeat(
-                job.id,
-                heartbeat_timeout / 2,
-                hbuff,
-            ),
-        ):
+        async with heartbeat.Heartbeat(job.id, heartbeat_timeout / 2, hbuff):
+            ctx = self.get_context(job.id)
             try:
-                ctx = self.get_context(job.id)
                 if not ctx.cancellation.cancel_called:
                     try:
-                        await executor.execute(job, ctx)
+                        # The span must see the handler error before the except branches catch it.
+                        async with trace_context:
+                            await executor.execute(job, ctx)
                     except Exception as e:
                         # A TaskGroup wraps a child's RetryRequested in an ExceptionGroup.
                         if (retry := errors.retry_request(e)) is not None and retry is not e:
                             raise retry from e
                         raise
             except errors.RetryRequested as retry_exc:
+                if ctx.cancellation.cancel_called:
+                    # The worker saw a cancel, so a retry must not run the job again.
+                    await jbuff.add((job, "canceled", None))
+                    return
                 logconfig.logger.info(
                     "Retry requested for entrypoint/job-id: %s/%s (attempt=%d, delay=%s)",
                     job.entrypoint,
@@ -702,7 +720,17 @@ class QueueManager:
                 # Release before re-queueing, or our own dequeue skips the re-picked row.
                 self.job_context.pop(job.id, None)
                 await self.write_retry(job, retry_exc.delay, tbr)
-            except asyncio.CancelledError:
+            except asyncio.CancelledError as e:
+                # No cancel is pending on this task, so the job code raised it.
+                # After a cancel request, the job stops this way. Else it is a failure.
+                task = asyncio.current_task()
+                raised_by_job = task is not None and task.cancelling() == 0
+                if raised_by_job:
+                    if ctx.cancellation.cancel_called:
+                        await jbuff.add((job, "canceled", None))
+                    else:
+                        await self.log_failure(job, executor, e, jbuff)
+                    return
                 logconfig.logger.debug(
                     "Job canceled mid-flight for entrypoint/id: %s/%s",
                     job.entrypoint,

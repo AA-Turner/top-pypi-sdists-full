@@ -674,6 +674,7 @@ class TraceState(TypedDict, total=False):
     endedAt: str
     experimentId: str
     inputSourceTraceId: str
+    replayScenarioId: str
     replayAttempt: int
     dbSnapshotRef: DbSnapshotRef
     dropped: bool
@@ -2425,6 +2426,81 @@ class Bitfab:
             "previous_run_trace_id": adopted["previousRunTraceId"],
         }
 
+    def seed_scenario(
+        self,
+        trace_function_key: str,
+        *,
+        args: Sequence[Any] | None = None,
+        kwargs: Mapping[str, Any] | None = None,
+        name: str,
+        description: str,
+        sandboxes: Mapping[str, Any] | None = None,
+        trigger: Any = None,
+        data: Any = None,
+        category_ids: Sequence[str] | None = None,
+    ) -> str:
+        """Save a scenario from an input alone, with no trace behind it.
+
+        Nothing runs: the input is recorded exactly as a traced call to the
+        function would record it, and ``replay(scenario_ids=[...])`` later
+        calls the function with it. Use it for a case that never happened in
+        production, where ``seed_trace`` would need a real run.
+
+        Args:
+            trace_function_key: The function the scenario replays through.
+            args: Positional arguments for the call. Omitted means none.
+            kwargs: Keyword arguments for the call. Omitted means none.
+            name: The scenario's title. Must not be blank.
+            description: What the scenario covers. Must not be blank.
+            sandboxes: The state each sandbox starts from when the scenario
+                is replayed, by sandbox name, in the shape that sandbox's
+                ``start`` returns. It must be JSON. Omitted means sandboxes
+                start as they would for any input.
+            trigger: What sets the case off, stored on the scenario.
+            data: Any further facts the case depends on, stored on the
+                scenario.
+            category_ids: Categories to file the scenario under.
+
+        Returns:
+            The scenario ID, usable with ``replay(scenario_ids=[...])``.
+
+        Raises:
+            ValueError: When ``name`` or ``description`` is blank, or the
+                input is too large to record, before any request.
+        """
+        if not name.strip():
+            raise ValueError("seed_scenario needs a name.")
+        if not description.strip():
+            raise ValueError("seed_scenario needs a description.")
+        call_args = tuple(args or ())
+        call_kwargs = dict(kwargs or {})
+        readable, too_large, _ = self._readable_inputs(call_args, call_kwargs)
+        if too_large or not isinstance(readable, list):
+            raise ValueError(
+                f"The input for '{trace_function_key}' is too large to record "
+                f"({too_large_reason(_MAX_HUMAN_PAYLOAD_BYTES)}), so it cannot "
+                "be saved as a scenario."
+            )
+        body: dict[str, Any] = {
+            "traceFunctionKey": trace_function_key,
+            "name": name,
+            "description": description,
+            "input": readable,
+            "sdkLanguage": "python",
+        }
+        input_meta = self._input_meta(call_args, call_kwargs, readable)
+        if input_meta is not None:
+            body["inputMeta"] = input_meta
+        if sandboxes:
+            body["sandboxes"] = dict(sandboxes)
+        if trigger is not None:
+            body["trigger"] = trigger
+        if data is not None:
+            body["data"] = data
+        if category_ids:
+            body["categoryIds"] = list(category_ids)
+        return self.http_client.seed_scenario(body)["scenario"]["id"]
+
     def replay(
         self,
         fn_or_key: Union[Callable, str] | None = None,
@@ -2432,6 +2508,7 @@ class Bitfab:
         *,
         limit: int | None = None,
         trace_ids: list[str] | None = None,
+        scenario_ids: list[str] | None = None,
         name: str | None = None,
         notes: str | None = None,
         metadata: dict[str, str] | None = None,
@@ -2505,6 +2582,14 @@ class Bitfab:
                 because either source already determines how many traces
                 replay. Supplying ``trace_ids`` also emits a warning.
             trace_ids: Optional list of trace IDs to replay (max 100)
+            scenario_ids: Optional list of scenario IDs to replay (max 100).
+                A scenario replays its trace, or, when it was saved with an
+                input of its own, calls ``fn`` with that input as positional
+                arguments; a scenario with no trace behind it runs with
+                ``mock="marked"`` or ``mock="none"`` only. Cannot be combined
+                with ``trace_ids``, ``dataset_id`` or ``dataset_ids``.
+                Scenarios this SDK cannot replay are left out with a warning
+                and listed on the result's ``skipped_scenarios``.
             name: What this run changes, in a few words, such as
                 'baseline' or 'shorter system prompt'. Bitfab records the
                 commit, branch, tree state, datasets, and who ran it with every
@@ -2696,8 +2781,8 @@ class Bitfab:
                 finished. Runs only the traces and attempts that did not
                 finish, in the same experiment, and returns the finished ones
                 with ``carried_over=True`` and no payloads. Passing
-                ``trace_ids``, ``limit``, ``dataset_id``, ``dataset_ids``,
-                ``attempts``, ``grader_ids``, ``only_with_assertions``,
+                ``trace_ids``, ``scenario_ids``, ``limit``, ``dataset_id``,
+                ``dataset_ids``, ``attempts``, ``grader_ids``, ``only_with_assertions``,
                 ``only_drafts``, ``category_ids`` or ``dry_run`` with it is
                 an error, because the experiment already fixed them. Database
                 branching and its settings also come from the experiment, so
@@ -2758,6 +2843,7 @@ class Bitfab:
             trace_function_key=trace_function_key,
             limit=limit,
             trace_ids=trace_ids,
+            scenario_ids=scenario_ids,
             name=name,
             notes=notes,
             metadata=metadata,
@@ -2799,6 +2885,8 @@ class Bitfab:
             retry_errored=retry_errored,
             on_interrupt=on_interrupt,
         )
+
+    run_scenarios = replay
 
     def span(
         self,
@@ -3119,6 +3207,9 @@ class Bitfab:
                 replay_attempt = (
                     replay_ctx.get("replay_attempt") if replay_ctx else None
                 )
+                replay_scenario_id = (
+                    replay_ctx.get("replay_scenario_id") if replay_ctx else None
+                )
 
                 started_at = now_iso_timestamp()
                 if is_root_span:
@@ -3136,6 +3227,8 @@ class Bitfab:
                         new_state["inputSourceTraceId"] = input_source_trace_id
                     if replay_attempt is not None:
                         new_state["replayAttempt"] = replay_attempt
+                    if replay_scenario_id is not None:
+                        new_state["replayScenarioId"] = replay_scenario_id
                     _active_trace_states[trace_id] = new_state
 
                 # Strip self/cls from recorded args for methods
@@ -6172,6 +6265,7 @@ class Bitfab:
         ingestion_type: str | None = None,
         name: str | None = None,
         replay_attempt: int | None = None,
+        replay_scenario_id: str | None = None,
     ) -> None:
         """Send trace completion when a root span ends.
 
@@ -6193,6 +6287,7 @@ class Bitfab:
                 attached; None omits the object entirely so the server can
                 distinguish "no branch" from "branch ignored".
             replay_attempt: 0-based attempt index of this replay trace within its experiment, or None outside replay.
+            replay_scenario_id: The scenario this replay trace replayed, or None when it replayed a trace or ran outside replay.
         """
         raw_trace: dict[str, Any] = {
             "id": trace_id,
@@ -6210,6 +6305,8 @@ class Bitfab:
             raw_trace["input_source_trace_id"] = input_source_trace_id
         if replay_attempt is not None:
             raw_trace["replay_attempt"] = replay_attempt
+        if replay_scenario_id is not None:
+            raw_trace["replay_scenario_id"] = replay_scenario_id
         if db_snapshot_ref is not None:
             raw_trace["db_snapshot_ref"] = db_snapshot_ref
         if db_snapshot_usage is not None:
@@ -6581,6 +6678,9 @@ class Bitfab:
                 if trace_state
                 else None,
                 replay_attempt=trace_state.get("replayAttempt")
+                if trace_state
+                else None,
+                replay_scenario_id=trace_state.get("replayScenarioId")
                 if trace_state
                 else None,
             )

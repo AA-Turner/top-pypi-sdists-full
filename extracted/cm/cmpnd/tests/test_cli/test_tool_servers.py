@@ -141,6 +141,20 @@ class TestShow:
         tool_servers.handle_show(mock_client, _args("show", "ts_abc123", "--text", "--schemas"))
         assert "properties" in capsys.readouterr().out
 
+    def test_the_credential_line_names_the_variable_a_local_run_reads(self, mock_client, capsys):
+        mock_client.get.return_value = _SERVER
+        tool_servers.handle_show(mock_client, _args("show", "ts_abc123", "--text"))
+        credential_line = next(line for line in capsys.readouterr().out.splitlines() if "credential" in line)
+        assert "exa-prod" in credential_line
+        assert "EXA_PROD" in credential_line
+
+    def test_a_server_with_no_credential_names_no_variable(self, mock_client, capsys):
+        mock_client.get.return_value = {"server": {**_SERVER["server"], "credential_name": ""}, "tools": []}
+        tool_servers.handle_show(mock_client, _args("show", "ts_abc123", "--text"))
+        credential_line = next(line for line in capsys.readouterr().out.splitlines() if "credential" in line)
+        assert "(none)" in credential_line
+        assert "$" not in credential_line
+
 
 class TestAllowAndDeny:
     """The verbs a person grants with — the only thing that makes a tool callable.

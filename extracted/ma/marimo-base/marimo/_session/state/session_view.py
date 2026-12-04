@@ -33,6 +33,7 @@ from marimo._messaging.notification import (
     NotificationMessage,
     PdbInputNotification,
     PdbOutputNotification,
+    RemoveUIElementsNotification,
     SQLSchemaListPreviewNotification,
     SQLTableListPreviewNotification,
     SQLTablePreviewNotification,
@@ -55,6 +56,7 @@ from marimo._runtime.commands import (
     ModelUpdateMessage,
     SetBreakpointsCommand,
     SyncGraphCommand,
+    UpdateAgentAttachmentsCommand,
     UpdateUIElementCommand,
 )
 from marimo._runtime.layout.layout import LayoutConfig
@@ -255,6 +257,7 @@ class SessionView:
         self.ui_element_messages: dict[
             UIElementId, list[UIElementMessageNotification]
         ] = {}
+        self._ui_message_ids_by_cell: dict[CellId_t, list[UIElementId]] = {}
 
         # Startup logs for startup command - only one at a time
         self.startup_logs: StartupLogsNotification | None = None
@@ -298,6 +301,8 @@ class SessionView:
         self.add_notification(deserialize_kernel_message(raw_notification))  # type: ignore[arg-type]
 
     def add_control_request(self, request: CommandMessage) -> None:
+        if isinstance(request, UpdateAgentAttachmentsCommand):
+            return
         self._touch()
 
         if isinstance(request, UpdateUIElementCommand):
@@ -377,6 +382,8 @@ class SessionView:
         if isinstance(notification, ExecutionNotification):
             self._observe_execution(notification)
         elif isinstance(notification, CellNotification):
+            # Retained output is mutable; consumers share the incoming notification.
+            notification = copy.deepcopy(notification)
             owner = self.current_execution_id(notification.cell_id)
             if (
                 owner is not None
@@ -545,8 +552,9 @@ class SessionView:
             prev_connections = self.data_connectors.connections
             connections = {c.name: c for c in prev_connections}
 
+            # SQL previews mutate this tree; queued notifications must keep their snapshot.
             for c in notification.connections:
-                connections[c.name] = c
+                connections[c.name] = copy.deepcopy(c)
 
             self.data_connectors = DataSourceConnectionsNotification(
                 connections=list(connections.values())
@@ -570,7 +578,7 @@ class SessionView:
                 update_table_in_connection(
                     table_preview_connections,
                     sql_metadata,
-                    sql_table_preview.table,
+                    copy.deepcopy(sql_table_preview.table),
                 )
 
         elif isinstance(notification, SQLSchemaListPreviewNotification):
@@ -581,7 +589,7 @@ class SessionView:
                 update_schema_list_in_connection(
                     schema_list_connections,
                     sql_db_metadata,
-                    sql_schema_list_preview.schemas,
+                    copy.deepcopy(sql_schema_list_preview.schemas),
                 )
 
         elif isinstance(notification, SQLTableListPreviewNotification):
@@ -591,7 +599,7 @@ class SessionView:
             update_table_list_in_connection(
                 table_list_connections,
                 sql_metadata,
-                sql_table_list_preview.tables,
+                copy.deepcopy(sql_table_list_preview.tables),
             )
 
         elif isinstance(notification, UIElementMessageNotification):
@@ -603,7 +611,22 @@ class SessionView:
             ui_element_id = notification.ui_element
             if ui_element_id not in self.ui_element_messages:
                 self.ui_element_messages[ui_element_id] = []
+                # IDs end in "-<counter>"; cell IDs can contain hyphens.
+                cell_id, separator, _ = ui_element_id.rpartition("-")
+                if separator:
+                    self._ui_message_ids_by_cell.setdefault(
+                        CellId_t(cell_id), []
+                    ).append(ui_element_id)
             self.ui_element_messages[ui_element_id].append(notification)
+
+        elif isinstance(notification, RemoveUIElementsNotification):
+            # Reruns reuse element IDs, so drop the previous run's messages.
+            element_ids = self._ui_message_ids_by_cell.pop(
+                notification.cell_id, None
+            )
+            if element_ids is not None:
+                for ui_element_id in element_ids:
+                    del self.ui_element_messages[ui_element_id]
 
         elif isinstance(notification, ModelLifecycleNotification):
             model_id = notification.model_id
@@ -971,7 +994,7 @@ class SessionView:
         """Copy retained notifications for a connecting client.
 
         The editor snapshot carries command transcripts and debugger state.
-        Only a full session snapshot includes kernel cell updates.
+        Only a full session snapshot includes kernel cell and variable updates.
         """
         notifications: list[NotificationMessage] = [
             EnvironmentStateNotification(source=source, state=state)
@@ -986,9 +1009,9 @@ class SessionView:
         self, scope: SnapshotScope
     ) -> list[NotificationMessage]:
         all_notifications: list[NotificationMessage] = [self.breakpoints]
-        if self.variable_notifications.variables:
+        if scope == "full" and self.variable_notifications.variables:
             all_notifications.append(self.variable_notifications)
-        if self.variable_values:
+        if scope == "full" and self.variable_values:
             all_notifications.append(
                 VariableValuesNotification(
                     variables=list(self.variable_values.values())

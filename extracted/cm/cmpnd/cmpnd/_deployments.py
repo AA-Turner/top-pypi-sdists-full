@@ -147,11 +147,12 @@ class _BytesReader(Protocol):
 
 
 def read_download(client: _BytesReader, deployment_id: str) -> bytes:
-    """Read a deployment's download: one ZIP that runs the version with DSPy alone.
+    """Read a deployment's download: one ZIP that runs the version outside cmpnd.
 
-    It holds the version's source as uploaded, ``program.json`` (the version's state as
-    DSPy's ``Module.save`` writes it), a ``main.py`` that configures the model as cmpnd's
-    hosted runs send it, ``requirements.txt`` and ``README.md``.
+    It holds the version's source files as deployed, ``program.json`` (the version's
+    state as DSPy's ``Module.save`` writes it), a ``main.py`` that configures the model
+    as cmpnd's hosted runs send it, ``.env.example``, ``requirements.txt``, ``README.md``,
+    and ``mcp_servers.json`` for a program with MCP tools.
     """
     return client.get_bytes(f"/api/v1/deployments/{deployment_id}/source.zip")
 

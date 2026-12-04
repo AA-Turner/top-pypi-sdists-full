@@ -40,6 +40,7 @@ from render.sandbox.types import (
     SandboxList,
     SandboxPlan,
     SandboxWaitOptions,
+    SharedFilesystemMount,
     Snapshot,
     SnapshotList,
 )
@@ -105,6 +106,7 @@ class SyncSandboxClient:
         build_name: str | None = None,
         sandbox_group_id: str | None = None,
         expose_ports: Sequence[int] | None = None,
+        shared_filesystems: Sequence[SharedFilesystemMount] | None = None,
         wait: bool | SandboxWaitOptions = False,
     ) -> Sandbox:
         """Creates a sandbox and returns its initial state.
@@ -142,6 +144,12 @@ class SyncSandboxClient:
         the sandbox starts, at most 10. Each port gets a public URL, which the
         returned sandbox lists in exposed_ports. Use ports to change them
         later.
+
+        shared_filesystems mounts workspace shared filesystems by name, like
+        ``[SharedFilesystemMount(name="data", mount_path="/data")]``. The first
+        sandbox to use a name creates the filesystem, and later sandboxes in the
+        workspace that use the same name share it. The API accepts at most one.
+        Shared filesystems are currently in alpha and the API is subject to change.
 
         wait returns the sandbox only once it is running, as wait_until_running
         does. True uses the default wait; a SandboxWaitOptions sets its timeout
@@ -206,6 +214,7 @@ class SyncSandboxClient:
             sandbox_group_id=sandbox_group_id,
             name=name,
             expose_ports=expose_ports,
+            shared_filesystems=shared_filesystems,
         )
         if wait_settings is None:
             return sandbox
@@ -240,8 +249,9 @@ class SyncSandboxClient:
     ) -> Sandbox:
         """Waits until the sandbox is running, so it can run commands, and returns it.
 
-        Checks the status every interval_seconds, doubling the delay after each
-        check up to 2 seconds. timeout_seconds bounds the whole wait, including
+        Checks the status every interval_seconds for the first 2 seconds, then
+        doubles the delay after each check, up to 2 seconds or interval_seconds,
+        whichever is longer. timeout_seconds bounds the whole wait, including
         status checks. Neither SandboxNotRunningError nor SandboxWaitTimeoutError
         terminates the sandbox.
 
@@ -269,6 +279,7 @@ class SyncSandboxClient:
             timeout_seconds=timeout_seconds,
             interval_seconds=interval_seconds,
             timeout_error=timeout_error,
+            fixed_interval_seconds=_wait.SANDBOX_FIXED_PERIOD_SECONDS,
         )
 
     def from_id(self, sandbox_id: str, *, owner_id: str | None = None) -> Sandbox:

@@ -15,6 +15,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from probe.sdk.run.losses import LossKind
 from probe.sdk.run.samples.rollout import RolloutCapture
 
 from .._live import LiveAttempts
@@ -28,9 +29,14 @@ COMMAND_REFUSAL = ("a cancelled rollout raises in your gather, and ART's default
 #: Where a trajectory carries its live sample's key (a string `MetadataValue`, `trajectories.py:46`).
 ATTEMPT_KEY = "probe_attempt_key"
 KEY_PREFIX = "art:"
+#: Who graded a live sample: the rollout's own code set `Trajectory.reward`.
+LIVE_SCORER = {"name": "art rollout reward", "kind": "verifier"}
 #: Rollouts whose files wait for their trajectory's sample (`apply_files`); past it the oldest are forgotten (a
 #: trajectory never logged nor trained).
 MAX_WAITING_ROLLOUTS = 4096
+#: What a forgotten rollout's sample leaves out (counted on `run.losses`).
+FORGOTTEN_EXPORT = (f"rollout files and span left unlinked: over {MAX_WAITING_ROLLOUTS} rollouts waited for their "
+                    "trajectory to be logged or trained")
 
 #: The live sample the current rollout task is (for `ArtTracker.send_progress`).
 _CURRENT: contextvars.ContextVar[str | None] = contextvars.ContextVar("probe_art_rollout", default=None)
@@ -122,13 +128,16 @@ class ArtLive:
         attempts = self.attempts
         reward = max(rewards) if rewards else None
         attempts.end([{"key": key, "outcome": attempts.get_outcome(reward)}])
+        if reward is not None:  # the grade at once (I1): an `attempt` part may not carry it, and a trajectory never
+            attempts.samples.score(key, scorer=LIVE_SCORER, reward=reward)  # logged nor trained has no other part
 
     def _keep_export(self, key: str, exported: Mapping[str, Any] | None) -> None:
         if not exported:
             return
         self._exports[key] = dict(exported)
-        while len(self._exports) > MAX_WAITING_ROLLOUTS:
+        while len(self._exports) > MAX_WAITING_ROLLOUTS:  # D-17: the files stay on the run, linked to no sample
             self._exports.popitem(last=False)
+            self._tracker.guard.losses.add(LossKind.SAMPLE_FIELDS, 1, FORGOTTEN_EXPORT)
 
     def _end_error(self, key: str, error: BaseException) -> None:
         self.attempts.end_error([key], error)

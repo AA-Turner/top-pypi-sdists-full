@@ -33,14 +33,18 @@ class Trainer:
 #: to a run that logs its score key, so a custom trainer's own key of the same name is left alone.
 #: Keys match case-insensitively; one key has one role and one title across the list.
 TRAINERS: tuple[Trainer, ...] = (
-    # Miles (slime). Look-alikes are group-normalized (score minus its task's group mean): they
-    # average 0 by construction.
+    # Miles (slime). `rollout/rewards` and `rollout/advantages` are group-normalized (score minus
+    # its task's group mean): they average 0 by construction. The other two look-alikes are raw
+    # rewards averaged over another set of samples.
     Trainer(
         name="miles",
         score=TrainerKey(
             "rollout/raw_reward",
             "Reward",
-            "Mean grader score of the step's answers.",
+            (
+                "Mean grader score of the train batch sent to the trainer this step, loss-masked "
+                "samples included; eval is logged apart."
+            ),
         ),
         look_alikes=(
             TrainerKey(
@@ -52,6 +56,24 @@ TRAINERS: tuple[Trainer, ...] = (
                 "rollout/advantages",
                 "Advantage",
                 "Group-normalized advantage; averages 0.",
+            ),
+            TrainerKey(
+                "rollout/episode_raw_reward",
+                "Reward per rollout",
+                (
+                    "Mean grader score of the same train batch with each rollout counted once "
+                    "(rows session compaction split from one rollout are averaged first); not the "
+                    "trainer's reward curve."
+                ),
+            ),
+            TrainerKey(
+                "rollout/raw_reward_unfiltered",
+                "Reward before filter",
+                (
+                    "Mean reward of every scored sample generated for the step, including groups "
+                    "the dynamic filter or over-sampling dropped, so it counts samples the update "
+                    "never sees; not the trainer's reward curve."
+                ),
             ),
         ),
     ),
@@ -136,7 +158,11 @@ TRAINERS: tuple[Trainer, ...] = (
         score=TrainerKey(
             "reward/avg_raw_reward",
             "Reward",
-            "Mean trajectory reward of the step's generations.",
+            (
+                "Mean trajectory reward of the step's training generations, which can include "
+                "groups the update leaves out (zero-variance, fully async drops); eval is logged "
+                "apart."
+            ),
         ),
         look_alikes=(
             TrainerKey(

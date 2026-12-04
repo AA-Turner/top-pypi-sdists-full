@@ -39,6 +39,8 @@ __all__ = [
     'TwingateKubernetesResourceAccessGroupAccessPolicyArgsDict',
     'TwingateKubernetesResourceAccessPolicyArgs',
     'TwingateKubernetesResourceAccessPolicyArgsDict',
+    'TwingateKubernetesResourceAccessServiceArgs',
+    'TwingateKubernetesResourceAccessServiceArgsDict',
     'TwingateResourceAccessGroupArgs',
     'TwingateResourceAccessGroupArgsDict',
     'TwingateResourceAccessGroupAccessPolicyArgs',
@@ -59,6 +61,8 @@ __all__ = [
     'TwingateSSHResourceAccessGroupAccessPolicyArgsDict',
     'TwingateSSHResourceAccessPolicyArgs',
     'TwingateSSHResourceAccessPolicyArgsDict',
+    'TwingateSSHResourceAccessServiceArgs',
+    'TwingateSSHResourceAccessServiceArgsDict',
     'TwingateSSHResourceDownstreamArgs',
     'TwingateSSHResourceDownstreamArgsDict',
     'TwingateSSHResourceUpstreamArgs',
@@ -69,6 +73,8 @@ __all__ = [
     'TwingateWebAppResourceAccessGroupAccessPolicyArgsDict',
     'TwingateWebAppResourceAccessPolicyArgs',
     'TwingateWebAppResourceAccessPolicyArgsDict',
+    'TwingateWebAppResourceAccessServiceArgs',
+    'TwingateWebAppResourceAccessServiceArgsDict',
     'TwingateWebAppResourceDownstreamArgs',
     'TwingateWebAppResourceDownstreamArgsDict',
     'TwingateWebAppResourceUpstreamArgs',
@@ -1358,6 +1364,38 @@ class TwingateKubernetesResourceAccessPolicyArgs:
 
 
 if not MYPY:
+    class TwingateKubernetesResourceAccessServiceArgsDict(TypedDict):
+        service_account_id: NotRequired[pulumi.Input[_builtins.str]]
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+elif False:
+    TwingateKubernetesResourceAccessServiceArgsDict: TypeAlias = Mapping[str, Any]
+
+@pulumi.input_type
+class TwingateKubernetesResourceAccessServiceArgs:
+    def __init__(__self__, *,
+                 service_account_id: Optional[pulumi.Input[_builtins.str]] = None):
+        """
+        :param pulumi.Input[_builtins.str] service_account_id: The ID of the service account that should have access to this Resource.
+        """
+        if service_account_id is not None:
+            pulumi.set(__self__, "service_account_id", service_account_id)
+
+    @_builtins.property
+    @pulumi.getter(name="serviceAccountId")
+    def service_account_id(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+        return pulumi.get(self, "service_account_id")
+
+    @service_account_id.setter
+    def service_account_id(self, value: Optional[pulumi.Input[_builtins.str]]):
+        pulumi.set(self, "service_account_id", value)
+
+
+if not MYPY:
     class TwingateResourceAccessGroupArgsDict(TypedDict):
         access_policies: NotRequired[pulumi.Input[Sequence[pulumi.Input['TwingateResourceAccessGroupAccessPolicyArgsDict']]]]
         """
@@ -1984,6 +2022,38 @@ class TwingateSSHResourceAccessPolicyArgs:
 
 
 if not MYPY:
+    class TwingateSSHResourceAccessServiceArgsDict(TypedDict):
+        service_account_id: NotRequired[pulumi.Input[_builtins.str]]
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+elif False:
+    TwingateSSHResourceAccessServiceArgsDict: TypeAlias = Mapping[str, Any]
+
+@pulumi.input_type
+class TwingateSSHResourceAccessServiceArgs:
+    def __init__(__self__, *,
+                 service_account_id: Optional[pulumi.Input[_builtins.str]] = None):
+        """
+        :param pulumi.Input[_builtins.str] service_account_id: The ID of the service account that should have access to this Resource.
+        """
+        if service_account_id is not None:
+            pulumi.set(__self__, "service_account_id", service_account_id)
+
+    @_builtins.property
+    @pulumi.getter(name="serviceAccountId")
+    def service_account_id(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+        return pulumi.get(self, "service_account_id")
+
+    @service_account_id.setter
+    def service_account_id(self, value: Optional[pulumi.Input[_builtins.str]]):
+        pulumi.set(self, "service_account_id", value)
+
+
+if not MYPY:
     class TwingateSSHResourceDownstreamArgsDict(TypedDict):
         port: NotRequired[pulumi.Input[_builtins.int]]
         """
@@ -2264,6 +2334,38 @@ class TwingateWebAppResourceAccessPolicyArgs:
 
 
 if not MYPY:
+    class TwingateWebAppResourceAccessServiceArgsDict(TypedDict):
+        service_account_id: NotRequired[pulumi.Input[_builtins.str]]
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+elif False:
+    TwingateWebAppResourceAccessServiceArgsDict: TypeAlias = Mapping[str, Any]
+
+@pulumi.input_type
+class TwingateWebAppResourceAccessServiceArgs:
+    def __init__(__self__, *,
+                 service_account_id: Optional[pulumi.Input[_builtins.str]] = None):
+        """
+        :param pulumi.Input[_builtins.str] service_account_id: The ID of the service account that should have access to this Resource.
+        """
+        if service_account_id is not None:
+            pulumi.set(__self__, "service_account_id", service_account_id)
+
+    @_builtins.property
+    @pulumi.getter(name="serviceAccountId")
+    def service_account_id(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+        return pulumi.get(self, "service_account_id")
+
+    @service_account_id.setter
+    def service_account_id(self, value: Optional[pulumi.Input[_builtins.str]]):
+        pulumi.set(self, "service_account_id", value)
+
+
+if not MYPY:
     class TwingateWebAppResourceDownstreamArgsDict(TypedDict):
         port: pulumi.Input[_builtins.int]
         """
@@ -2322,7 +2424,7 @@ if not MYPY:
         """
         tls_mode: NotRequired[pulumi.Input[_builtins.str]]
         """
-        How the Gateway verifies TLS on the upstream connection. One of "VERIFY*FULL", "VERIFY*CA", "INSECURE" or "NONE". Defaults to "NONE".
+        How the Gateway verifies TLS on the upstream connection. One of "VERIFY_FULL", "VERIFY_CA", "INSECURE" or "NONE". Defaults to "NONE".
         """
 elif False:
     TwingateWebAppResourceUpstreamArgsDict: TypeAlias = Mapping[str, Any]
@@ -2334,7 +2436,7 @@ class TwingateWebAppResourceUpstreamArgs:
                  tls_mode: Optional[pulumi.Input[_builtins.str]] = None):
         """
         :param pulumi.Input[_builtins.int] port: The port number. Must be between 1 and 65535 inclusive.
-        :param pulumi.Input[_builtins.str] tls_mode: How the Gateway verifies TLS on the upstream connection. One of "VERIFY*FULL", "VERIFY*CA", "INSECURE" or "NONE". Defaults to "NONE".
+        :param pulumi.Input[_builtins.str] tls_mode: How the Gateway verifies TLS on the upstream connection. One of "VERIFY_FULL", "VERIFY_CA", "INSECURE" or "NONE". Defaults to "NONE".
         """
         pulumi.set(__self__, "port", port)
         if tls_mode is not None:
@@ -2356,7 +2458,7 @@ class TwingateWebAppResourceUpstreamArgs:
     @pulumi.getter(name="tlsMode")
     def tls_mode(self) -> Optional[pulumi.Input[_builtins.str]]:
         """
-        How the Gateway verifies TLS on the upstream connection. One of "VERIFY*FULL", "VERIFY*CA", "INSECURE" or "NONE". Defaults to "NONE".
+        How the Gateway verifies TLS on the upstream connection. One of "VERIFY_FULL", "VERIFY_CA", "INSECURE" or "NONE". Defaults to "NONE".
         """
         return pulumi.get(self, "tls_mode")
 

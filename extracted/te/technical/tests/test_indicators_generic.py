@@ -1,61 +1,67 @@
 import pytest
 from pandas import DataFrame, Series
 
-import technical.indicators as ti
+import technical.indicators as ftt
+from tests.helpers import indicator_case
 
 
 @pytest.mark.parametrize(
-    "function,args,responsetype,new_column_names",
+    "function,responsetype,args,kwargs",
     [
-        (ti.atr_percent, [], "series", None),
-        (ti.atr, [], "series", None),
-        (ti.bollinger_bands, [], "df", ["bb_lower", "bb_middle", "bb_upper"]),
-        (ti.chaikin_money_flow, [], "series", None),
-        (ti.MADR, [], "df", ["rate", "plusdev", "minusdev", "stdcenter"]),
-        (ti.PMAX, [], "df", ["ATR_10", "pm_10_3_12_1", "pmX_10_3_12_1"]),
-        (ti.RMI, [], "series", None),
-        (ti.SSLChannels, [], "tuple", None),
-        (ti.TKE, [], "tuple", None),
-        (ti.VIDYA, [], "series", None),
-        (ti.atr_percent, [], "series", None),
-        (ti.chaikin_money_flow, [], "series", None),
-        (ti.chopiness, [], "series", None),
-        (ti.cmf, [], "series", None),
-        (ti.ema, [10], "series", None),
-        (ti.fibonacci_retracements, [], "series", None),
-        (ti.fibonacci_retracements, ["close", 15], "series", None),
-        (ti.hull_moving_average, [10], "series", None),
-        (ti.ichimoku, [], "dict", None),
-        (ti.laguerre, [], "series", None),
-        (ti.madrid_sqz, [], "tuple", None),
-        (ti.mmar, [], "tuple", None),
-        (ti.osc, [], "series", None),
-        # (ti.return_on_investment, [], 'series', None),
-        (ti.sma, [10], "series", None),
-        # (ti.stc, [], "series", None),  # disabled for slightly different results on ARM
-        (ti.td_sequential, [], "df", ["TD_count"]),
-        (ti.dema, [10], "series", None),
-        (ti.tema, [10], "series", None),
-        (ti.tv_hma, [10], "series", None),
-        (ti.tv_wma, [10], "series", None),
-        (ti.tv_alma, [], "series", None),
-        (ti.vfi, [], "tuple", None),
-        (ti.vpci, [], "series", None),
-        (ti.vpcii, [], "series", None),
-        (ti.vwma, [10], "series", None),
-        (ti.vwmacd, [], "df", ["vwmacd", "signal", "hist"]),
-        (ti.williams_percent, [], "series", None),
-        (ti.supertrend, [], "tuple", None),
-        (ti.rma, [14], "series", None),
+        indicator_case(ftt.atr_percent, "series"),
+        indicator_case(ftt.atr, "series"),
+        indicator_case(ftt.bollinger_bands, "df"),
+        indicator_case(ftt.chaikin_money_flow, "series"),
+        indicator_case(ftt.MADR, "df"),
+        indicator_case(ftt.PMAX, "df"),
+        indicator_case(ftt.RMI, "series"),
+        indicator_case(ftt.SSLChannels, "tuple"),
+        indicator_case(ftt.TKE, "tuple"),
+        indicator_case(ftt.VIDYA, "series"),
+        indicator_case(ftt.chopiness, "series"),
+        indicator_case(ftt.cmf, "series", id_suffix="cmf"),  # alias of chaikin_money_flow
+        indicator_case(ftt.ema, "series", 10),
+        indicator_case(ftt.fibonacci_retracements, "series"),
+        indicator_case(ftt.fibonacci_retracements, "series", "close", 15, id_suffix="close-15"),
+        indicator_case(
+            ftt.hull_moving_average,
+            "series",
+            10,
+            marks=pytest.mark.filterwarnings(
+                "ignore:technical.indicators.hull_moving_average is deprecated:FutureWarning"
+            ),
+        ),
+        indicator_case(ftt.ichimoku, "dict"),
+        indicator_case(ftt.laguerre, "series"),
+        indicator_case(ftt.madrid_sqz, "tuple"),
+        indicator_case(ftt.mmar, "tuple"),
+        indicator_case(ftt.osc, "series"),
+        # indicator_case(ftt.return_on_investment, "series"),
+        indicator_case(ftt.sma, "series", 10),
+        # indicator_case(ftt.stc, "series"),  # disabled for slightly different results on ARM
+        indicator_case(ftt.td_sequential, "df"),
+        indicator_case(ftt.dema, "series", 10),
+        indicator_case(ftt.tema, "series", 10),
+        indicator_case(ftt.tv_hma, "series", 10),
+        indicator_case(ftt.tv_wma, "series", 10),
+        indicator_case(ftt.tv_alma, "series"),
+        indicator_case(ftt.vfi, "tuple"),
+        indicator_case(ftt.vpci, "series"),
+        indicator_case(ftt.vpcii, "series"),
+        indicator_case(ftt.vwma, "series", 10),
+        indicator_case(ftt.vwmacd, "df"),
+        indicator_case(ftt.williams_percent, "series"),
+        indicator_case(ftt.supertrend, "tuple"),
+        indicator_case(ftt.rma, "series", 14),
     ],
 )
 def test_indicators_generic_interface(
-    function, args, responsetype, new_column_names, testdata_1m_btc, snapshot
+    function, responsetype, args, kwargs, testdata_1m_btc, snapshot
 ):
     assert 13680 == len(testdata_1m_btc)
     # Ensure all builtin indicators have the same interface
     input_df = testdata_1m_btc.iloc[-1000:].copy()
-    res = function(input_df, *args)
+    res = function(input_df, *args, **kwargs)
 
     final_result = None
     if responsetype == "tuple":
@@ -83,13 +89,9 @@ def test_indicators_generic_interface(
         assert isinstance(res, DataFrame)
         assert len(res) == 1000
         final_result = res
-        if len(new_column_names) > 0:
-            assert len(res.columns) == len(new_column_names) + 6
-            default_columns = ["date", "open", "high", "low", "close", "volume"]
-            cols = set(res.columns)
-            assert cols == set(new_column_names + default_columns)
-            # assert set()
-            assert all([x in res.columns for x in new_column_names])
+        # Indicator columns are added to the input - the snapshot pins the exact column names.
+        default_columns = ["date", "open", "high", "low", "close", "volume"]
+        assert all(x in res.columns for x in default_columns)
     else:
         assert False
 

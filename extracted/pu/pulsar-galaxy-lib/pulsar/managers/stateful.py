@@ -28,7 +28,10 @@ except ImportError:
 import logging
 
 from pulsar.client.transport.transient import is_transient_http_error
-from pulsar.client.util import filter_destination_params
+from pulsar.client.util import (
+    DEFAULT_OUTPUT_COLLECTION_RETRIES,
+    filter_destination_params,
+)
 from pulsar.managers import (
     ManagerProxy,
     status,
@@ -40,11 +43,13 @@ from pulsar.managers.live_output import (
     LiveOutputReporter,
     load_state as load_live_output_state,
 )
+from pulsar.managers.util import runner_states
 from pulsar.managers.util.retry import RetryActionExecutor
 from .staging import (
     postprocess,
     preprocess,
 )
+from .staging.failure import StagingFailure
 
 if TYPE_CHECKING:
     from pulsar.managers.base import (
@@ -124,6 +129,7 @@ class StatefulManagerProxy(ManagerProxy):
         self.__slot_poll_interval = float(
             manager_options.get("staging_slot_poll_interval", DEFAULT_STAGING_SLOT_POLL_INTERVAL)
         )
+        self.__output_collection_retries = _output_collection_retries(manager_options)
         self.min_polling_interval = dt.timedelta(0, min_polling_interval)
         self.active_jobs = ActiveJobs.from_manager(manager)
         self.__state_change_callback = self._default_status_change_callback
@@ -295,12 +301,46 @@ class StatefulManagerProxy(ManagerProxy):
             # Must not launch, and stays indexed so recovery stages it after the restart.
             log.info("Pulsar is shutting down, leaving job %s to preprocess on restart", job_id)
         except Exception as e:
+            staging_failure = isinstance(e, StagingFailure)
+            if staging_failure:
+                # Galaxy shows the user why from the runner state. The original error, which can
+                # name the staging URL and its job key, stays chained to it, for Pulsar's log.
+                self.__record_staging_failure(job_id, runner_states.INPUT_STAGING_FAILED, str(e))
             with job_directory.lock("status"):
                 job_directory.store_metadata(JOB_FILE_PREPROCESSING_FAILED, True)
                 job_directory.store_metadata("return_code", 1)
-                job_directory.write_file("stderr", str(e))
+                if not staging_failure:
+                    # Output of what runs the job, so the job's stderr, not the tool's.
+                    with self._proxied_manager._open_job_standard_error(job_id) as job_stderr:
+                        job_stderr.write(str(e))
+            # Before Galaxy hears of the failure: a job still listed as preprocessing looks
+            # like a duplicate setup message, so its resubmission would be dropped.
+            self.active_jobs.deactivate_job(job_id, active_status=ACTIVE_STATUS_PREPROCESSING)
             self.__state_change_callback(status.FAILED, job_id)
             log.exception("Failed job preprocessing for job %s:", job_id)
+
+    def __record_staging_failure(self, job_id: str, runner_state: str, message: str) -> None:
+        """Tell Galaxy why the job failed, unless the job already recorded another reason.
+
+        Only a retried postprocessing attempt finds a state already recorded today, and
+        that is the same state, so its message is replaced with the latest attempt's.
+        No manager records a reason for a job that completed, but one that did would
+        know more about the failure than a staging error, so a different state is kept.
+        """
+        try:
+            recorded = self._proxied_manager.runner_state(job_id)
+            if not recorded or recorded == runner_state:
+                self._proxied_manager._record_runner_state(job_id, runner_state, message)
+        except Exception:
+            log.exception("Failed to record runner state %s for job %s", runner_state, job_id)
+
+    def __clear_output_staging_failure(self, job_id: str) -> None:
+        """Forget an earlier attempt's failure to stage outputs, once a later attempt staged them."""
+        try:
+            if self._proxied_manager.runner_state(job_id) == runner_states.OUTPUT_STAGING_FAILED:
+                self._proxied_manager._clear_runner_state(job_id)
+        except Exception:
+            log.exception("Failed to clear runner state for job %s", job_id)
 
     def handle_failure_before_launch(self, job_id: str) -> None:
         self.__state_change_callback(status.FAILED, job_id)
@@ -433,6 +473,7 @@ class StatefulManagerProxy(ManagerProxy):
     ) -> None:
         def do_postprocess():
             postprocess_success = False
+            failure: Optional[Exception] = None
             job_directory = self._proxied_manager.job_directory(job_id)
             was_cancelled = partial(self._proxied_manager._was_cancelled, job_id)
             try:
@@ -440,19 +481,36 @@ class StatefulManagerProxy(ManagerProxy):
                 with _staging_slot(
                     self.__postprocess_slots, "postprocess", job_id, self.__shutting_down, was_cancelled, self.__slot_poll_interval
                 ):
-                    postprocess_success = postprocess(
-                        job_directory, self.__postprocess_action_executor, was_cancelled
+                    output_collection_retries = self.__output_collection_retries
+                    if _tool_failed(self._proxied_manager, job_id):
+                        # Missing outputs are expected; don't wait for NFS to show them.
+                        output_collection_retries = 0
+                    postprocess(
+                        job_directory,
+                        self.__postprocess_action_executor,
+                        was_cancelled,
+                        output_collection_retries=output_collection_retries,
                     )
+                postprocess_success = True
             except _StagingInterrupted:
                 # No outcome to record: the job stays indexed and recovery stages it after the restart.
                 log.info("Pulsar is shutting down, leaving job %s to postprocess on restart", job_id)
                 return
-            except Exception:
+            except Exception as e:
+                failure = e
                 log.exception("Failed to postprocess results for job id %s" % job_id)
+            if postprocess_success:
+                self.__clear_output_staging_failure(job_id)
+            elif terminal_status == status.COMPLETE:
+                # A job that failed to run failed for that reason, whether or not its outputs staged.
+                # Never another error's text, which can name a staging URL and its job key.
+                message = str(failure) if isinstance(failure, StagingFailure) else "Failed to transfer job outputs"
+                self.__record_staging_failure(job_id, runner_states.OUTPUT_STAGING_FAILED, message)
             outcome_persisted = False
             try:
-                # Recorded before postprocessing is marked done, so a client polling for
-                # status never sees the job complete when its outputs could not be staged.
+                # Recorded, like the runner state above, before postprocessing is marked done, so
+                # a client polling for status never sees the job complete when its outputs could
+                # not be staged.
                 if postprocess_success:
                     job_directory.remove_metadata(JOB_FILE_POSTPROCESSING_FAILED)
                 else:
@@ -737,6 +795,23 @@ class ManagerMonitor:
 
 class _StagingInterrupted(Exception):
     """Pulsar started shutting down while a job was queued for a staging slot."""
+
+
+def _tool_failed(manager, job_id: str) -> bool:
+    """True only for a recorded non-zero exit code; a missing one may just be NFS lag."""
+    try:
+        return_code = manager.return_code(job_id)
+    except Exception:
+        return False
+    return isinstance(return_code, int) and return_code != 0
+
+
+def _output_collection_retries(manager_options: Dict[str, Any]) -> int:
+    value = manager_options.get("output_collection_retries", DEFAULT_OUTPUT_COLLECTION_RETRIES)
+    retries = int(value)
+    if retries < 0:
+        raise ValueError(f"output_collection_retries must be 0 or more, not {value!r}")
+    return retries
 
 
 def _staging_slots(

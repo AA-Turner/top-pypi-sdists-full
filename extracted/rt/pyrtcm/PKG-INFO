@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyrtcm
-Version: 1.2.1
+Version: 1.2.2
 Summary: RTCM3 protocol parser
 Author: Steve Smith
 Author-email: semuadmin@semuconsulting.com
@@ -21,7 +21,6 @@ Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Science/Research
 Classifier: Intended Audience :: End Users/Desktop
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -33,7 +32,7 @@ Classifier: Topic :: Scientific/Engineering :: GIS
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: pynmeagps>=1.1.8
+Requires-Dist: pynmeagps>=1.2.0
 Dynamic: license-file
 
 # pyrtcm

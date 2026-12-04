@@ -314,7 +314,16 @@ class TokenUsage(TypedDict):
 
 
 class ReplayItem(TypedDict):
-    """A single item from a replay execution."""
+    """A single item from a replay execution.
+
+    Attributes:
+        original_trace_id: Bitfab trace ID of the original trace this item
+            replayed. None for a scenario with no trace behind it.
+        original_span_id: Bitfab span ID the recorded inputs were read from.
+            None for a scenario with no trace behind it.
+        scenario_id: The scenario this item replayed, when the replay selected
+            scenarios or the replayed trace belongs to one. None otherwise.
+    """
 
     input: list[Any]
     result: Any
@@ -350,6 +359,7 @@ class ReplayItem(TypedDict):
     # Deprecated aliases for original_trace_id/original_span_id.
     source_trace_id: str | None
     source_span_id: str | None
+    scenario_id: str | None
     db_snapshot_ref: dict[str, Any] | None
     attempt: int
     # How long this item's DB branch took to provision, per phase, measured
@@ -360,6 +370,21 @@ class ReplayItem(TypedDict):
     db_branch_timings: dict[str, Any] | None
     carried_over: bool
     selective_replay: NotRequired[dict[str, Any]]
+
+
+class SkippedScenario(TypedDict):
+    """A selected scenario the replay left out, and why.
+
+    Attributes:
+        scenario_id: The scenario that was left out.
+        reason: ``"sdk_cannot_read_scenario_input"``,
+            ``"scenario_input_for_other_sdk"``, or ``"scenario_has_no_input"``.
+        message: What happened and what to do about it, as the server words it.
+    """
+
+    scenario_id: str
+    reason: str
+    message: str
 
 
 class ReplayResult(TypedDict):
@@ -374,6 +399,9 @@ class ReplayResult(TypedDict):
         test_run_id: Deprecated alias for ``experiment_id``.
         test_run_url: Deprecated alias for ``experiment_url``.
         attempts: How many times each source trace was replayed.
+        skipped_scenarios: Selected scenarios this SDK could not replay, such
+            as one with no trace and no input. Each is also logged as a
+            warning. Empty when nothing was left out.
     """
 
     items: list[ReplayItem]
@@ -383,6 +411,7 @@ class ReplayResult(TypedDict):
     test_run_id: str | None
     test_run_url: str | None
     attempts: int
+    skipped_scenarios: list[SkippedScenario]
 
 
 def _replay_result(
@@ -390,6 +419,7 @@ def _replay_result(
     experiment_id: str | None,
     experiment_url: str | None,
     attempts: int,
+    skipped_scenarios: list[SkippedScenario] | None = None,
 ) -> ReplayResult:
     return ReplayResult(
         items=items,
@@ -398,7 +428,40 @@ def _replay_result(
         test_run_id=experiment_id,
         test_run_url=experiment_url,
         attempts=attempts,
+        skipped_scenarios=skipped_scenarios or [],
     )
+
+
+def _skipped_scenarios(replay_data: dict[str, Any]) -> list[SkippedScenario]:
+    return [
+        SkippedScenario(
+            scenario_id=str(entry.get("scenarioId")),
+            reason=str(entry.get("reason")),
+            message=str(entry.get("message")),
+        )
+        for entry in replay_data.get("skippedScenarios") or []
+        if isinstance(entry, dict)
+    ]
+
+
+def _warn_skipped_scenarios(skipped: list[SkippedScenario]) -> None:
+    for entry in skipped:
+        logger.warning("Bitfab: replay left out a scenario: %s", entry["message"])
+
+
+def _original_trace_id(server_item: Mapping[str, Any]) -> str | None:
+    return server_item.get("originalTraceId") or server_item.get("sourceTraceId")
+
+
+def _original_span_id(server_item: Mapping[str, Any]) -> str | None:
+    return server_item.get("originalSpanId") or server_item.get("sourceSpanId")
+
+
+def replay_item_key(server_item: Mapping[str, Any]) -> str | None:
+    """The ID that names a start-replay work item: its original trace, or its
+    scenario when it has no trace behind it.
+    """
+    return _original_trace_id(server_item) or server_item.get("scenarioId")
 
 
 class ReplayExperimentStart(TypedDict):
@@ -477,7 +540,7 @@ class DbBranchReplayError(RuntimeError):
         self,
         code: str,
         message: str,
-        original_trace_id: str,
+        original_trace_id: str | None,
         *,
         cause: BaseException | None = None,
     ) -> None:
@@ -501,6 +564,8 @@ class ReplayProgressItem(TypedDict):
         original_span_id: The original root span the inputs were read from; the
             key verdict persistence is scoped by. ``source_span_id`` is kept as
             a deprecated alias.
+        scenario_id: The scenario this item replayed, or None when it
+            replayed a trace that belongs to no scenario.
         input: Deserialized inputs from the original trace.
         result: The result returned by the replayed function.
         original_output: The original output from the historical trace.
@@ -514,6 +579,7 @@ class ReplayProgressItem(TypedDict):
     # Deprecated aliases for original_trace_id/original_span_id.
     source_trace_id: str | None
     source_span_id: str | None
+    scenario_id: str | None
     input: list[Any]
     result: Any
     original_output: Any
@@ -670,12 +736,8 @@ def failed_replay_item(
     entry: silently returning N-1 items for N work items reads as a smaller
     run rather than a failed one.
     """
-    original_trace_id = server_item.get("originalTraceId") or server_item.get(
-        "sourceTraceId"
-    )
-    original_span_id = server_item.get("originalSpanId") or server_item.get(
-        "sourceSpanId"
-    )
+    original_trace_id = _original_trace_id(server_item)
+    original_span_id = _original_span_id(server_item)
     return ReplayItem(
         input=[],
         result=None,
@@ -695,6 +757,7 @@ def failed_replay_item(
         original_span_id=original_span_id,
         source_trace_id=original_trace_id,
         source_span_id=original_span_id,
+        scenario_id=server_item.get("scenarioId"),
         db_snapshot_ref=server_item.get("dbSnapshotRef"),
         db_branch_timings=None,
         attempt=attempt,
@@ -703,6 +766,11 @@ def failed_replay_item(
 
 
 def _replay_item_error_message(error: BaseException) -> str:
+    if isinstance(error, DbBranchReplayError) and error.original_trace_id is None:
+        return (
+            f"Replay requested a database branch but it could not be resolved "
+            f"({error.code}): {error}. The function was not run."
+        )
     if isinstance(error, DbBranchReplayError):
         return (
             "Replay requested a database branch for trace "
@@ -720,9 +788,13 @@ class AdaptContext(TypedDict):
     Attributes:
         original_trace_id: Bitfab trace ID of the original (historical) trace
             being replayed. Lets a table-driven adapter look up adapted inputs
-            per trace. ``source_trace_id`` is kept as a deprecated alias.
+            per trace. ``source_trace_id`` is kept as a deprecated alias. None
+            for a scenario with no trace behind it.
         original_span_id: Bitfab span ID the recorded inputs were read from.
-            ``source_span_id`` is kept as a deprecated alias.
+            ``source_span_id`` is kept as a deprecated alias. None for a
+            scenario with no trace behind it.
+        scenario_id: The scenario being replayed, or None when the replayed
+            trace belongs to no scenario.
         metadata: The original trace's stored metadata (what ``seed_trace`` or
             ``get_current_trace().set_metadata`` recorded on it), so an adapter
             can read a seeded case's provenance without smuggling it through
@@ -730,11 +802,12 @@ class AdaptContext(TypedDict):
     """
 
     original_trace_id: str | None
-    original_span_id: str
+    original_span_id: str | None
+    scenario_id: str | None
     metadata: dict[str, Any]
     # Deprecated aliases for original_trace_id/original_span_id.
     source_trace_id: str | None
-    source_span_id: str
+    source_span_id: str | None
 
 
 class CodeChangeFile(TypedDict):
@@ -1024,6 +1097,7 @@ def replay(
     trace_function_key: str | None = None,
     limit: int | None = None,
     trace_ids: list[str] | None = None,
+    scenario_ids: list[str] | None = None,
     name: str | None = None,
     notes: str | None = None,
     metadata: dict[str, str] | None = None,
@@ -1107,6 +1181,16 @@ def replay(
             that selection replay, and the server rejects any ID none of those
             datasets contains. On its own it selects by ID with no dataset
             attribution.
+        scenario_ids: Optional list of scenario IDs to replay (max 100). A
+            scenario replays its trace, or calls ``fn`` with its own input
+            when it was saved with one: a list is passed as positional
+            arguments and a dict as keyword arguments.
+            A scenario with no trace behind it has nothing recorded to mock
+            from, so it fails under ``mock="all"`` or mock overrides; replay it
+            with ``mock="marked"`` or ``mock="none"``. Cannot be combined with
+            ``trace_ids``, ``dataset_id`` or ``dataset_ids``. Scenarios this
+            SDK cannot replay are left out, logged as warnings, and listed on
+            the result's ``skipped_scenarios``.
         name: What this run changes, in a few words, such as
             'baseline' or 'shorter system prompt'. Bitfab records the
             commit, branch, tree state, datasets, and who ran it with every
@@ -1317,7 +1401,7 @@ def replay(
             in the same experiment, and returns the finished ones with
             ``carried_over=True`` and no payloads. The traces, attempts and
             graders come from that experiment, so passing ``trace_ids``,
-            ``limit``, ``dataset_id``, ``dataset_ids``, ``attempts``,
+            ``scenario_ids``, ``limit``, ``dataset_id``, ``dataset_ids``, ``attempts``,
             ``grader_ids``, ``only_with_assertions``, ``only_drafts``,
             ``category_ids`` or ``dry_run`` with it is an error. Database branching and its
             settings also come from the experiment, so ``db_branch`` is
@@ -1361,6 +1445,18 @@ def replay(
             raise ValueError(
                 f"trace_ids supports at most 100 trace IDs per replay (got {len(trace_ids)})."
             )
+    if scenario_ids is not None:
+        if not scenario_ids:
+            raise ValueError("scenario_ids must contain at least one scenario ID.")
+        if len(scenario_ids) > 100:
+            raise ValueError(
+                f"scenario_ids supports at most 100 scenario IDs per replay (got {len(scenario_ids)})."
+            )
+        if trace_ids is not None or dataset_id is not None or dataset_ids is not None:
+            raise ValueError(
+                "scenario_ids picks what to replay on its own, so it cannot be "
+                "combined with trace_ids, dataset_id or dataset_ids."
+            )
     if force and resume is None:
         raise ValueError("force only applies to resume: pass resume=<experiment ID>.")
     if retry_errored and resume is None:
@@ -1387,6 +1483,7 @@ def replay(
             resume,
             limit=limit,
             trace_ids=trace_ids,
+            scenario_ids=scenario_ids,
             dataset_id=dataset_id,
             dataset_ids=dataset_ids,
             attempts=attempts,
@@ -1401,10 +1498,10 @@ def replay(
     if category_ids is not None:
         if not category_ids:
             raise ValueError("category_ids must contain at least one category ID.")
-        if trace_ids is None and resolved_dataset_ids is None:
+        if trace_ids is None and scenario_ids is None and resolved_dataset_ids is None:
             raise ValueError(
-                "category_ids narrows a trace ID or dataset selection. "
-                "Pass it with trace_ids, dataset_id or dataset_ids."
+                "category_ids narrows a trace ID, scenario or dataset selection. "
+                "Pass it with trace_ids, scenario_ids, dataset_id or dataset_ids."
             )
     resolved_concurrency = _resolve_concurrency(concurrency, attempts, max_concurrency)
     resolved_attempts = resolved_concurrency.attempts
@@ -1420,6 +1517,10 @@ def replay(
     if limit is not None and trace_ids is not None:
         logger.warning(
             "limit is ignored when trace_ids is passed: the explicit trace ID list already determines how many traces replay."
+        )
+    if limit is not None and scenario_ids is not None:
+        logger.warning(
+            "limit is ignored when scenario_ids is passed: the explicit scenario ID list already determines how many scenarios replay."
         )
     fn, trace_function_key, auto_wrapped = _resolve_replay_fn(
         client, fn, trace_function_key
@@ -1448,7 +1549,9 @@ def replay(
     # limit is meaningless with explicit trace_ids (the ID list determines
     # the count), so it's omitted from the request entirely.
     effective_limit = (
-        None if trace_ids is not None else (limit if limit is not None else 5)
+        None
+        if trace_ids is not None or scenario_ids is not None
+        else (limit if limit is not None else 5)
     )
 
     # A dry run executes nothing, so a branch would be provisioned (and billed)
@@ -1506,6 +1609,7 @@ def replay(
             trace_function_key,
             effective_limit,
             trace_ids=trace_ids,
+            scenario_ids=scenario_ids,
             name=name,
             notes=notes,
             metadata=metadata,
@@ -1560,6 +1664,8 @@ def replay(
             explicit_agent_session_id=agent_session_id,
         )
     server_items = replay_data["items"]
+    skipped_scenarios = _skipped_scenarios(replay_data)
+    _warn_skipped_scenarios(skipped_scenarios)
     carried_over_items: list[ReplayItem] = []
     if resume is not None:
         resolved_attempts = int(replay_data.get("attempts") or resolved_attempts)
@@ -1680,7 +1786,11 @@ def replay(
                 with contextlib.suppress(Exception):
                     client.http_client.complete_replay(experiment_id)
             dry_result = _replay_result(
-                reported_items, experiment_id, full_experiment_url, resolved_attempts
+                reported_items,
+                experiment_id,
+                full_experiment_url,
+                resolved_attempts,
+                skipped_scenarios,
             )
             _write_replay_result_file(dry_result)
             return dry_result
@@ -1792,7 +1902,11 @@ def replay(
             )
 
     result = _replay_result(
-        reported_items, experiment_id, full_experiment_url, resolved_attempts
+        reported_items,
+        experiment_id,
+        full_experiment_url,
+        resolved_attempts,
+        skipped_scenarios,
     )
     # Persist the enriched result so the Bitfab plugin never has to parse the
     # replay's stdout, which a dependency's logging can corrupt.
@@ -2265,10 +2379,7 @@ def _unconfirmed_replay_warning(label: str, seconds: float, flushed: bool) -> st
 
 
 def _replay_label(server_item: dict[str, Any], attempt: int) -> str:
-    original_trace_id = server_item.get("originalTraceId") or server_item.get(
-        "sourceTraceId"
-    )
-    return f"{original_trace_id}#{attempt}"
+    return f"{replay_item_key(server_item)}#{attempt}"
 
 
 def execute_replay_item(
@@ -2460,6 +2571,7 @@ def _carried_over_item(finished: dict[str, Any]) -> ReplayItem:
         original_span_id=None,
         source_trace_id=original_trace_id,
         source_span_id=None,
+        scenario_id=finished.get("scenarioId"),
         db_snapshot_ref=None,
         db_branch_timings=None,
         attempt=int(finished.get("attempt") or 0),
@@ -2485,6 +2597,7 @@ def _refuse_selection_with_resume(
     *,
     limit: int | None,
     trace_ids: list[str] | None,
+    scenario_ids: list[str] | None,
     dataset_id: str | None,
     dataset_ids: list[str] | None,
     attempts: int | _ConcurrencyUnset,
@@ -2499,6 +2612,7 @@ def _refuse_selection_with_resume(
         name
         for name, given in (
             ("trace_ids", trace_ids is not None),
+            ("scenario_ids", scenario_ids is not None),
             ("limit", limit is not None),
             ("dataset_id", dataset_id is not None),
             ("dataset_ids", dataset_ids is not None),
@@ -2574,12 +2688,8 @@ async def _run_replay_async(
         counts["started"] += 1
         if on_item_start is None:
             return
-        original_trace_id = server_item.get("originalTraceId") or server_item.get(
-            "sourceTraceId"
-        )
-        original_span_id = server_item.get("originalSpanId") or server_item.get(
-            "sourceSpanId"
-        )
+        original_trace_id = _original_trace_id(server_item)
+        original_span_id = _original_span_id(server_item)
         try:
             on_item_start(
                 ReplayItemStartProgress(
@@ -2596,6 +2706,7 @@ async def _run_replay_async(
                         "original_span_id": original_span_id,
                         "source_trace_id": original_trace_id,
                         "source_span_id": original_span_id,
+                        "scenario_id": server_item.get("scenarioId"),
                         "attempt": attempt,
                     },
                 )
@@ -2679,6 +2790,7 @@ async def _run_replay_async(
                             original_span_id=settled_item.get("original_span_id"),
                             source_trace_id=settled_item.get("original_trace_id"),
                             source_span_id=settled_item.get("original_span_id"),
+                            scenario_id=settled_item.get("scenario_id"),
                             input=settled_item["input"],
                             result=settled_item.get("result"),
                             original_output=settled_item["original_output"],
@@ -2806,15 +2918,9 @@ async def _process_item_async(
     db_branch_timings = (
         server_item.get("dbBranchTimings") if include_db_branch_lease else None
     )
-    # The ORIGINAL (historical) trace/span this item replays. Canonical server
-    # keys are originalTraceId/originalSpanId; older servers only send the
-    # deprecated sourceTraceId/sourceSpanId aliases.
-    original_trace_id = server_item.get("originalTraceId") or server_item.get(
-        "sourceTraceId"
-    )
-    original_span_id = server_item.get("originalSpanId") or server_item.get(
-        "sourceSpanId"
-    )
+    original_trace_id = _original_trace_id(server_item)
+    original_span_id = _original_span_id(server_item)
+    scenario_id = server_item.get("scenarioId")
     try:
         selective = (
             SelectiveReplayRuntime(
@@ -2824,6 +2930,13 @@ async def _process_item_async(
             else None
         )
         if include_db_branch_lease and not lease and not lease_error:
+            if original_trace_id is None:
+                raise DbBranchReplayError(
+                    "scenario_has_no_snapshot",
+                    f"Scenario {scenario_id} has no trace, so there is no "
+                    "database state to restore. Replay it without db_branch.",
+                    None,
+                )
             try:
                 resolved = await asyncio.to_thread(
                     client.http_client.resolve_db_branch_lease,
@@ -2852,12 +2965,34 @@ async def _process_item_async(
             )
 
         metrics = _extract_server_item_metrics(server_item)
+        has_overrides = bool(mock_overrides)
+        if original_span_id is None:
+            return await _execute_traceless_item_async(
+                client,
+                server_item,
+                fn,
+                experiment_id,
+                mock,
+                metrics,
+                scenario_id=scenario_id,
+                adapt_inputs=adapt_inputs,
+                has_overrides=has_overrides,
+                mock_overrides=mock_overrides,
+                db_snapshot_ref=db_snapshot_ref,
+                db_branch_lease=lease,
+                db_branch_timings=db_branch_timings,
+                dict_input_as_positional=dict_input_as_positional,
+                replayed_trace_id=replayed_trace_id,
+                dry_run=dry_run,
+                attempt=attempt,
+                sandboxes=sandboxes,
+            )
         span = await asyncio.to_thread(
             client.http_client.get_span_raw,
             original_span_id,
             replay_view=True,
         )
-        item_data = _extract_span_data(span)
+        item_data = _with_inline_input(_extract_span_data(span), server_item)
 
         # Fetch the span tree whenever it's needed: the "all"/"marked" base
         # strategies read recorded outputs from it, and overrides need it both
@@ -2868,7 +3003,6 @@ async def _process_item_async(
         # bulk tree is cheaper than N lazy fetches, even when overrides exist.
         # Non-"all" runs that need a tree ("marked", or "none" with overrides)
         # fetch it payload-free and pull only the few outputs they mock, lazily.
-        has_overrides = bool(mock_overrides)
         include_outputs = mock == "all"
         mock_tree: dict[str, dict[str, Any]] | None = None
         tree_root: dict[str, Any] | None = None
@@ -2900,17 +3034,7 @@ async def _process_item_async(
             if mock_tree is not None and not include_outputs:
                 fetch_span_output = _make_span_output_fetcher(client)
 
-        original_metadata = server_item.get("originalMetadata")
-        adapt_ctx: AdaptContext = {
-            "original_trace_id": original_trace_id,
-            "original_span_id": original_span_id,
-            # Deprecated aliases for original_trace_id/original_span_id.
-            "source_trace_id": original_trace_id,
-            "source_span_id": original_span_id,
-            "metadata": dict(original_metadata)
-            if isinstance(original_metadata, dict)
-            else {},
-        }
+        adapt_ctx = _adapt_context(server_item)
 
         return await _execute_item_async(
             item_data,
@@ -2928,6 +3052,7 @@ async def _process_item_async(
             db_branch_lease=lease,
             db_branch_timings=db_branch_timings,
             source_bitfab_trace_id=original_trace_id,
+            replay_scenario_id=scenario_id,
             dict_input_as_positional=dict_input_as_positional,
             mock_overrides=mock_overrides,
             fetch_span_output=fetch_span_output,
@@ -2944,7 +3069,7 @@ async def _process_item_async(
         )
     except Exception as e:
         logger.warning(
-            f"Replay item for span {original_span_id} failed before execution: {e}"
+            f"Replay item for {_item_subject(server_item)} failed before execution: {e}"
         )
         failed_item = ReplayItem(
             input=[],
@@ -2968,6 +3093,7 @@ async def _process_item_async(
             # Deprecated aliases for original_trace_id/original_span_id.
             source_trace_id=original_trace_id,
             source_span_id=original_span_id,
+            scenario_id=scenario_id,
             db_snapshot_ref=db_snapshot_ref,
             db_branch_timings=db_branch_timings,
             attempt=attempt,
@@ -2977,6 +3103,105 @@ async def _process_item_async(
     finally:
         if lease:
             await _release_lease(client, lease)
+
+
+def _item_subject(server_item: dict[str, Any]) -> str:
+    original_span_id = _original_span_id(server_item)
+    if original_span_id is not None:
+        return f"span {original_span_id}"
+    return f"scenario {server_item.get('scenarioId')}"
+
+
+def _adapt_context(server_item: dict[str, Any]) -> AdaptContext:
+    original_trace_id = _original_trace_id(server_item)
+    original_span_id = _original_span_id(server_item)
+    original_metadata = server_item.get("originalMetadata")
+    return {
+        "original_trace_id": original_trace_id,
+        "original_span_id": original_span_id,
+        "scenario_id": server_item.get("scenarioId"),
+        "source_trace_id": original_trace_id,
+        "source_span_id": original_span_id,
+        "metadata": dict(original_metadata)
+        if isinstance(original_metadata, dict)
+        else {},
+    }
+
+
+def _with_inline_input(
+    item_data: dict[str, Any], server_item: dict[str, Any]
+) -> dict[str, Any]:
+    if "input" not in server_item:
+        return item_data
+    return {
+        **item_data,
+        "input": server_item["input"],
+        "inputMeta": server_item.get("inputMeta"),
+        "inputSerialized": None,
+    }
+
+
+def _traceless_mock_error(scenario_id: str | None) -> ValueError:
+    return ValueError(
+        f"Scenario {scenario_id} has no recorded trace to mock from, so it "
+        'cannot replay with mock="all" or mock overrides. Replay it with '
+        'mock="marked" or mock="none".'
+    )
+
+
+async def _execute_traceless_item_async(
+    client: Bitfab,
+    server_item: dict[str, Any],
+    fn: Callable,
+    experiment_id: str | None,
+    mock: MockStrategy,
+    metrics: dict[str, Any],
+    *,
+    scenario_id: str | None,
+    adapt_inputs: (
+        Callable[
+            [list[Any], dict[str, Any], AdaptContext], tuple[list[Any], dict[str, Any]]
+        ]
+        | None
+    ),
+    has_overrides: bool,
+    mock_overrides: list[MockOverride] | None,
+    db_snapshot_ref: dict[str, Any] | None,
+    db_branch_lease: dict[str, Any] | None,
+    db_branch_timings: dict[str, Any] | None,
+    dict_input_as_positional: bool,
+    replayed_trace_id: str | None,
+    dry_run: bool,
+    attempt: int,
+    sandboxes: list[Sandbox] | None,
+) -> tuple[ReplayItem, bool]:
+    if mock == "all" or has_overrides:
+        raise _traceless_mock_error(scenario_id)
+    item_data = _with_inline_input(
+        {"input": None, "output": None, "integrationFixtures": {}}, server_item
+    )
+    return await _execute_item_async(
+        item_data,
+        fn,
+        experiment_id,
+        None,
+        metrics,
+        mock_strategy=mock,
+        mock_tree={} if mock == "marked" else None,
+        adapt_inputs=adapt_inputs,
+        adapt_ctx=_adapt_context(server_item),
+        db_snapshot_ref=db_snapshot_ref,
+        db_branch_lease=db_branch_lease,
+        db_branch_timings=db_branch_timings,
+        replay_scenario_id=scenario_id,
+        dict_input_as_positional=dict_input_as_positional,
+        mock_overrides=mock_overrides,
+        replayed_trace_id=replayed_trace_id,
+        dry_run=dry_run,
+        attempt=attempt,
+        sandboxes=sandboxes,
+        client=client,
+    )
 
 
 async def _release_lease(client: Bitfab, lease: dict[str, Any]) -> None:
@@ -3151,13 +3376,15 @@ def _with_postgres_live_sandbox(
 
 
 def _sandbox_store_binding(
-    client: Any, start_from: str | None, save_to: str
+    client: Any, start_from: str | None, scenario_id: str | None, save_to: str
 ) -> SandboxStoreBinding | None:
-    if client is None or start_from is None:
+    if client is None or (start_from is None and scenario_id is None):
         return None
 
     def read(sandbox: str) -> dict[str, Any] | None:
-        return read_sandbox_store_state(client.http_client, sandbox, start_from)
+        return read_sandbox_store_state(
+            client.http_client, sandbox, start_from, scenario_id=scenario_id
+        )
 
     def write(states: dict[str, Any]) -> Any:
         return write_sandbox_stores(client.http_client, save_to, states)
@@ -3259,6 +3486,7 @@ async def _execute_item_async(
     db_branch_lease: dict[str, Any] | None = None,
     db_branch_timings: dict[str, Any] | None = None,
     source_bitfab_trace_id: str | None = None,
+    replay_scenario_id: str | None = None,
     dict_input_as_positional: bool = False,
     mock_overrides: list[MockOverride] | None = None,
     fetch_span_output: Callable[[str], Any] | None = None,
@@ -3309,6 +3537,8 @@ async def _execute_item_async(
         replay_ctx["input_source_span_id"] = input_source_span_id
     if input_source_trace_id is not None:
         replay_ctx["input_source_trace_id"] = input_source_trace_id
+    if replay_scenario_id is not None:
+        replay_ctx["replay_scenario_id"] = replay_scenario_id
     if item.get("integrationFixtures"):
         replay_ctx[INTEGRATION_FIXTURES_KEY] = item["integrationFixtures"]
     # The mock context is active when either the base strategy needs a tree
@@ -3360,7 +3590,9 @@ async def _execute_item_async(
             trace_started_at,
             attempt,
             load_recorded_spans or (lambda _name: []),
-            _sandbox_store_binding(client, source_bitfab_trace_id, replayed_trace_id),
+            _sandbox_store_binding(
+                client, source_bitfab_trace_id, replay_scenario_id, replayed_trace_id
+            ),
         )
     token = _replay_context.set(replay_ctx)
     running = contextlib.ExitStack()
@@ -3374,6 +3606,7 @@ async def _execute_item_async(
                 ctx: AdaptContext = adapt_ctx or {
                     "original_trace_id": None,
                     "original_span_id": input_source_span_id or "",
+                    "scenario_id": replay_scenario_id,
                     # Deprecated aliases for original_trace_id/original_span_id.
                     "source_trace_id": None,
                     "source_span_id": input_source_span_id or "",
@@ -3450,6 +3683,7 @@ async def _execute_item_async(
         # Deprecated aliases for original_trace_id/original_span_id.
         source_trace_id=source_bitfab_trace_id,
         source_span_id=input_source_span_id,
+        scenario_id=replay_scenario_id,
         db_snapshot_ref=db_snapshot_ref,
         db_branch_timings=db_branch_timings,
         attempt=attempt,

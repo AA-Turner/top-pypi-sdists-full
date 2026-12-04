@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="RetryPolicyResponse")
 
 
@@ -17,12 +19,15 @@ class RetryPolicyResponse:
         initial_delay_seconds (float): Seconds before the first retry.
         max_delay_seconds (float): The longest a retry waits, in seconds.
         max_retry_count (int): How many further attempts a failed run may start.
+        has_jitter (bool | Unset): Whether the wait is spread across the second half of the computed delay. Default:
+            True.
     """
 
     backoff_factor: float
     initial_delay_seconds: float
     max_delay_seconds: float
     max_retry_count: int
+    has_jitter: bool | Unset = True
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -34,6 +39,8 @@ class RetryPolicyResponse:
 
         max_retry_count = self.max_retry_count
 
+        has_jitter = self.has_jitter
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -44,6 +51,8 @@ class RetryPolicyResponse:
                 "max_retry_count": max_retry_count,
             }
         )
+        if has_jitter is not UNSET:
+            field_dict["has_jitter"] = has_jitter
 
         return field_dict
 
@@ -58,11 +67,14 @@ class RetryPolicyResponse:
 
         max_retry_count = d.pop("max_retry_count")
 
+        has_jitter = d.pop("has_jitter", UNSET)
+
         retry_policy_response = cls(
             backoff_factor=backoff_factor,
             initial_delay_seconds=initial_delay_seconds,
             max_delay_seconds=max_delay_seconds,
             max_retry_count=max_retry_count,
+            has_jitter=has_jitter,
         )
 
         retry_policy_response.additional_properties = d

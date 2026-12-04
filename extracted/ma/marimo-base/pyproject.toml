@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "marimo-base"
-version = "0.26.0"
+version = "0.26.1"
 description = "A library for making reactive notebooks and apps"
 dependencies = [
     "click>=8.0,<9; sys_platform != 'emscripten'",
@@ -14,7 +14,7 @@ dependencies = [
     "pygments>=2.19,<3",
     "tomlkit>=0.12.0",
     "pyyaml>=6.0.1",
-    "uvicorn>=0.23.0; sys_platform != 'emscripten'",
+    "uvicorn>=0.50.0; sys_platform != 'emscripten'",
     "starlette>=0.37.2; sys_platform != 'emscripten'",
     "python-multipart>=0.0.18",
     "websockets >= 14.2.0; sys_platform != 'emscripten'",
@@ -235,9 +235,11 @@ docs = [
 ]
 
 [tool.uv]
+constraint-dependencies = ["sqlglot!=30.34.0"]
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version >= '3.11' and python_version < '3.16'",
     "sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.11'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version == '3.11'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.11'",
 ]
 exclude-newer = "7 days"
@@ -269,31 +271,31 @@ source-include = [
 wheel-exclude = [
     "marimo/_smoke_tests/**",
     "marimo/_lsp",
-    "marimo/_static/favicon-32x32.png",
-    "marimo/_static/apple-touch-icon.png",
-    "marimo/_static/site.webmanifest",
-    "marimo/_static/assets",
-    "marimo/_static/android-chrome-512x512.png",
-    "marimo/_static/CLAUDE.md",
     "marimo/_static/favicon.ico",
-    "marimo/_static/favicon-16x16.png",
-    "marimo/_static/manifest.json",
-    "marimo/_static/android-chrome-192x192.png",
     "marimo/_static/logo.png",
+    "marimo/_static/android-chrome-192x192.png",
+    "marimo/_static/assets",
+    "marimo/_static/favicon-16x16.png",
+    "marimo/_static/CLAUDE.md",
+    "marimo/_static/apple-touch-icon.png",
+    "marimo/_static/favicon-32x32.png",
+    "marimo/_static/android-chrome-512x512.png",
+    "marimo/_static/manifest.json",
+    "marimo/_static/site.webmanifest",
 ]
 source-exclude = [
     "marimo/_lsp",
-    "marimo/_static/favicon-32x32.png",
-    "marimo/_static/apple-touch-icon.png",
-    "marimo/_static/site.webmanifest",
-    "marimo/_static/assets",
-    "marimo/_static/android-chrome-512x512.png",
-    "marimo/_static/CLAUDE.md",
     "marimo/_static/favicon.ico",
-    "marimo/_static/favicon-16x16.png",
-    "marimo/_static/manifest.json",
-    "marimo/_static/android-chrome-192x192.png",
     "marimo/_static/logo.png",
+    "marimo/_static/android-chrome-192x192.png",
+    "marimo/_static/assets",
+    "marimo/_static/favicon-16x16.png",
+    "marimo/_static/CLAUDE.md",
+    "marimo/_static/apple-touch-icon.png",
+    "marimo/_static/favicon-32x32.png",
+    "marimo/_static/android-chrome-512x512.png",
+    "marimo/_static/manifest.json",
+    "marimo/_static/site.webmanifest",
 ]
 
 [tool.ruff]
@@ -419,7 +421,6 @@ convention = "google"
     "PLW1514",
 ]
 "dagger/*" = ["TID252"]
-"protocols/host/generate.py" = ["T201"]
 "protocols/host/conformance/test_*.py" = [
     "ANN201",
     "ANN202",

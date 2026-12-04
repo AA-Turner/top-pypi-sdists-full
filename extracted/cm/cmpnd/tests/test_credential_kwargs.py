@@ -294,7 +294,8 @@ class TestGeneratedBundle:
             api_base="https://gw.example.test/v1",
         )
         with dspy.context(lm=lm):
-            source = packaging.generate_program_source(dspy.Predict("question -> answer"))
+            files = packaging.generate_program_files(dspy.Predict("question -> answer"))
+        source = files.entrypoint + files.program + files.state
         assert SECRET not in source
         for field in helpers.CREDENTIAL_LM_KWARGS:
             assert f"{field}=" not in source

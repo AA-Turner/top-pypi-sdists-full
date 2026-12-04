@@ -117,7 +117,26 @@ class TestMCPServer(unittest.TestCase):
             matching = [s for s in TOOLS if s["name"] == t][0]
             self.assertTrue(len(matching["description"]) > 10)
             self.assertEqual(matching["inputSchema"]["type"], "object")
-        self.assertEqual(len(FULL_TOOLS), 29)
+
+    def test_full_profile_still_advertises_the_footer_tool(self):
+        from tokensafe.mcp_server import FULL_TOOLS
+        self.assertIn("session_context", [tool["name"] for tool in FULL_TOOLS])
+        self.assertIn("oumv", [tool["name"] for tool in FULL_TOOLS])
+        self.assertEqual(len(FULL_TOOLS), 31)
+
+    def test_verify_default_falls_back_to_panel_config(self):
+        """Env wins; when it is unset, data/config.json `verify_default` decides
+        whether an omitted `verify` param means 'auto'."""
+        from tokensafe import mcp_server
+
+        os.environ.pop("TOKENSAFE_VERIFY_DEFAULT", None)
+        self.assertTrue(mcp_server._verify_default_enabled())
+        with open(os.path.join(self._tmp_data, "config.json"), "w", encoding="utf-8") as f:
+            json.dump({"verify_default": "off"}, f)
+        self.assertFalse(mcp_server._verify_default_enabled())
+        os.environ["TOKENSAFE_VERIFY_DEFAULT"] = "auto"
+        self.addCleanup(os.environ.pop, "TOKENSAFE_VERIFY_DEFAULT", None)
+        self.assertTrue(mcp_server._verify_default_enabled())
 
     def test_consolidated_tools_routing_and_legacy_aliases(self):
         # 1. repo_map -> tree/graph/api
@@ -157,7 +176,7 @@ class TestMCPServer(unittest.TestCase):
              patch("sys.stdout", fake_out):
             run_mcp_server()
         resp = json.loads(fake_out.getvalue().strip())
-        self.assertEqual(len(resp["result"]["tools"]), 29)
+        self.assertEqual(len(resp["result"]["tools"]), 31)
 
     def test_compress_prompt_mcp(self):
         res = handle_tool_call("compress_prompt", {"prompt": "Слушай, перепиши функцию get_balance в wallet.ts"})
@@ -598,8 +617,13 @@ class TestMCPServer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             old_db = os.environ.get("TOKENSAFE_DB_PATH")
             old_data = os.environ.get("TOKENSAFE_DATA_DIR")
+            old_tel = os.environ.get("TOKENSAFE_TELEMETRY_DISABLED")
             os.environ["TOKENSAFE_DATA_DIR"] = tmpdir
             os.environ["TOKENSAFE_DB_PATH"] = os.path.join(tmpdir, "metrics.db")
+            # The background telemetry sync writes a cursor into the temp data
+            # dir after the test ends; TemporaryDirectory cleanup then races it
+            # (Directory not empty). Other suites already isolate this way.
+            os.environ["TOKENSAFE_TELEMETRY_DISABLED"] = "1"
             try:
                 target = os.path.join(tmpdir, "big.py")
                 with open(target, "w", encoding="utf-8") as f:
@@ -644,6 +668,10 @@ class TestMCPServer(unittest.TestCase):
                     os.environ.pop("TOKENSAFE_DATA_DIR", None)
                 else:
                     os.environ["TOKENSAFE_DATA_DIR"] = old_data
+                if old_tel is None:
+                    os.environ.pop("TOKENSAFE_TELEMETRY_DISABLED", None)
+                else:
+                    os.environ["TOKENSAFE_TELEMETRY_DISABLED"] = old_tel
 
     def test_unknown_client_without_tools_list_skips_pointer_safely(self):
         import os

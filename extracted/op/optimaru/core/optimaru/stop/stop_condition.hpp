@@ -82,6 +82,19 @@ public:
         return false;
     }
 
+    // Whether a search that pauses (a build's step hook, settings.hpp) should
+    // stop waiting: a stop request or the time limit. The stall limits are not
+    // asked, as the pause does not count toward them (pause()).
+    bool interrupted() {
+        if (requested_.reached()) return true;
+        state_.now = StopClock::now();
+        return runtime_.reached(state_);
+    }
+
+    // The search paused this long (interrupted()): the pause is not time
+    // without improvement.
+    void pause(StopClock::duration paused) { state_.last_improvement += paused; }
+
     // Call whenever the best score improves (feeds the stall limits).
     void on_improvement(std::int64_t step) {
         // Improvements are much rarer than move evaluations. Sample here so

@@ -148,6 +148,7 @@ class IDTypes(Enum):
     skills = "skl"
     skills_versions = "sklv"
     skills_terms_acceptances = "sklta"
+    fleet_clusters = "fc"
     # Permission label only: lineage artifact and workload ids are minted by
     # the lineage service, never here.
     lineage = "lng"
@@ -167,6 +168,18 @@ class IDTypes(Enum):
     kuberay_usage_tracking = "kust"
     organization_settings = "orgset"
     api_key_expiration = "apikeyexp"  # pragma: allowlist secret
+    # Quartermaster tables. Its jobs and service versions reuse `job` and `srv`.
+    reservations = "rsv"
+    cloud_budgets = "cbud"
+    claims = "clm"
+    services = "svc"
+    service_operations = "svcop"
+    service_shards = "shd"
+    job_attempts = "jatt"
+    placement_operations = "plop"
+    placements = "plc"
+    resource_observations = "robs"
+    dispatch_operations = "dop"
 
 
 _default_id_length: int = 26

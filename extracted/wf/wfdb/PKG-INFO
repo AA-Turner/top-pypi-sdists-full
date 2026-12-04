@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: wfdb
-Version: 5.16.0
+Version: 5.17.0
 Summary: Read, write, plot, and process physiologic waveforms and annotations.
 Author: The Laboratory for Computational Physiology
 Author-email: The Laboratory for Computational Physiology <contact@physionet.org>

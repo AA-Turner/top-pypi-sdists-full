@@ -99,7 +99,7 @@ class DeliveryWaiter:
                 return self._loop(root)
             except KeyboardInterrupt:
                 self._kick_holding()
-                return self._result(WaitOutcome.STOPPED_WAITING, self._view)
+                return self._result(WaitOutcome.STOPPED_WAITING, self._count_after_interrupt())
 
     def _loop(self, root) -> WaitResult:
         self.holding = queues_holding(self.queues, self.run_ref, min_epoch=self.min_epoch)
@@ -148,6 +148,16 @@ class DeliveryWaiter:
 
     def _count(self) -> RunView:
         return count_run(self.queues, self.run_ref, self._tallies, min_epoch=self.min_epoch)
+
+    def _count_after_interrupt(self) -> RunView:
+        """What a Ctrl-C leaves queued: the folders' count. Before a worker's first record the records say nothing
+        is left, and a close on a throwaway disk then skipped its direct close (PR16). A second Ctrl-C keeps them."""
+        view = self._view
+        try:
+            full = self._count()
+        except (Exception, KeyboardInterrupt):  # noqa: BLE001 -- the records' view, as before
+            return view
+        return _with_counts_of(view, full) if view.updated_at is not None else full
 
     def _is_stale(self, view: RunView) -> bool:
         """The records may be behind the folders: none yet, none newer than a few polls (a

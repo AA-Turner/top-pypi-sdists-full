@@ -135,6 +135,47 @@ def _non_terminal_work(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _darwin_resolves_like_posix_for_tests(request, monkeypatch):
+    """#4312: a test's own ``monkeypatch.setenv("HOME", tmp_path)`` must
+    isolate the coordinator state root on macOS exactly the way it already
+    does on Linux.
+
+    ``coord.platform_paths.default_coord_dir`` resolves darwin through
+    ``platformdirs`` -> ``~/Library/Application Support/coord`` rather than
+    ``$HOME/.coord`` — correct for the *product*, but a test that isolates
+    state by pointing ``$HOME`` at a private ``tmp_path`` and then reading
+    back ``$HOME / ".coord" / ...`` directly never sees that write on a
+    real macOS Test leg: the write lands in the sandboxed ``$HOME`` while
+    production code reads the real, unmocked, OS-native location.
+
+    Excluding darwin from ``_NATIVE_DIR_PLATFORMS`` for the DURATION OF THE
+    TEST SUITE — never in production, only here — makes
+    ``default_coord_dir()`` fall through to the same ``Path.home() /
+    ".coord"`` branch POSIX already uses, computed fresh on every call (the
+    function is not memoised, see its own docstring), so a test's `$HOME`
+    monkeypatch reaches it exactly like it does on Linux today, regardless
+    of which real platform happens to run this process.
+
+    ``tests/test_platform_paths.py`` itself needs the REAL darwin ->
+    ``platformdirs`` behaviour intact to test it — those specific cases
+    request the ``real_native_dir_platforms`` marker to opt back out of
+    this fixture; see that module's own tests for the one case this
+    matters for (a test that sets ``sys.platform = "darwin"`` and asserts
+    the result is NOT ``~/.coord``).
+    """
+    if request.node.get_closest_marker("real_native_dir_platforms") is not None:
+        return
+
+    import coord.platform_paths as platform_paths_mod
+
+    monkeypatch.setattr(
+        platform_paths_mod,
+        "_NATIVE_DIR_PLATFORMS",
+        tuple(p for p in platform_paths_mod._NATIVE_DIR_PLATFORMS if p != "darwin"),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_board_service(monkeypatch, tmp_path):
     """#584/#590: keep board-service resolution UNSET by default so tests never
     pick up the dev machine's real ``~/.coord/client.toml`` or
@@ -1046,6 +1087,31 @@ def _no_real_machine_fault_store(monkeypatch, tmp_path):
     """
     monkeypatch.setenv(
         "COORD_MACHINE_FAULT_STATE", str(tmp_path / "machine-fault-state.json")
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_machine_unreachable_store(monkeypatch, tmp_path):
+    """#4303: never let a test write the OPERATOR'S real
+    ``~/.coord/machine_unreachable.json``.
+
+    Same hazard as ``_no_real_machine_fault_store`` immediately above, one
+    file over: this one is ``coord.reconcile``'s per-machine continuous-
+    unreachable-streak tracker, which both ``reconcile_completed_
+    assignments`` (reaping a `running` row to `lost`) and
+    ``coord.smoke._report_unroutable_smoke`` (parking a Test-stage row
+    instead of leaving it re-dispatchable) read on every pass. A leaked
+    test write could plant a stale streak that makes a real fleet machine
+    read as durably unreachable the next time any test — or a developer's
+    own local run — happens to exercise either path.
+
+    ``coord.reconcile._machine_unreachable_state_path`` reads
+    ``$COORD_MACHINE_UNREACHABLE_STATE`` first for exactly this redirect,
+    the same env-var seam ``_no_real_machine_fault_store`` uses.
+    """
+    monkeypatch.setenv(
+        "COORD_MACHINE_UNREACHABLE_STATE",
+        str(tmp_path / "machine-unreachable-state.json"),
     )
 
 

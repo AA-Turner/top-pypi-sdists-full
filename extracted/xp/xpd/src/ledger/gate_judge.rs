@@ -1,8 +1,9 @@
 //! Pure gate judgment rules and gate/finish measurement aggregation for recorded ledger runs.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 use super::ChecklistOwners;
@@ -11,7 +12,9 @@ use super::feature_evidence::{FeatureEvidence, plan_invalidation};
 use super::model_evidence::{self, ModelEvidence};
 use super::run_journal::{AnswerRecord, Goal, RunJournal, Timing, format_speedup};
 use super::run_probes::{
-    RunWorkspace, SurveyProbe, broken_checks, count_lines, diff_changed_files, measure_bench,
+    GateMode, RunWorkspace, SurveyProbe, broken_checks_in, commit_tree_oid, count_lines,
+    count_lines_at_commit, diff_changed_files, measure_bench_in, snapshot_staged,
+    snapshot_working_tree,
 };
 use super::workflow_registry::{BenchmarkPolicy, FeatureEvidencePolicy, WorkflowId};
 
@@ -157,10 +160,20 @@ fn check_design_questions(evidence: &GateEvidence<'_>) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JudgeScope {
+    StaticPrecheck,
+    Full,
+}
+
 /// Whether a fix is kept. `before` and `after` hold the ids of the findings at the commit
 /// before the fix and after it, and `broken` the checks that passed at the start and fail now.
 pub(super) fn judge_fix(evidence: &GateEvidence<'_>) -> Result<Compared, String> {
-    if !evidence.broken.is_empty() {
+    judge_fix_scoped(evidence, JudgeScope::Full)
+}
+
+fn judge_fix_scoped(evidence: &GateEvidence<'_>, scope: JudgeScope) -> Result<Compared, String> {
+    if scope == JudgeScope::Full && !evidence.broken.is_empty() {
         return Err(format!(
             "These checks passed at the start and fail now: {}.",
             evidence.broken.join("; ")
@@ -211,7 +224,7 @@ pub(super) fn judge_fix(evidence: &GateEvidence<'_>) -> Result<Compared, String>
                 "The goal is shorter code, but lines went from {lines_before} to {lines_after}."
             ));
         }
-        if matches!(goal, Goal::Faster | Goal::Both) {
+        if scope == JudgeScope::Full && matches!(goal, Goal::Faster | Goal::Both) {
             let Some((tb, ta)) = evidence.timing else {
                 return Err("The goal is faster code, which needs `--bench` on `start`.".to_owned());
             };
@@ -223,7 +236,8 @@ pub(super) fn judge_fix(evidence: &GateEvidence<'_>) -> Result<Compared, String>
             }
         }
     }
-    if let Some((tb, ta)) = evidence.timing
+    if scope == JudgeScope::Full
+        && let Some((tb, ta)) = evidence.timing
         && tb.median_ms > 0.0
         && ta.median_ms > tb.median_ms * MAX_SLOWDOWN
         && (spec.benchmark == BenchmarkPolicy::StrictSlowdown
@@ -296,39 +310,135 @@ pub(super) struct MeasuredGate {
     pub(super) chart_after: Option<ChartEvidence>,
 }
 
-/// Measures the commit that is checked out against the commit the run stands at.
+#[derive(Default)]
+struct GateChecks {
+    broken: Vec<String>,
+    timing: Option<(Timing, Timing)>,
+}
+
+fn measure_gate_checks(
+    journal: &RunJournal,
+    workflow: WorkflowId,
+    top: &Path,
+    staged: Option<&str>,
+) -> Result<GateChecks> {
+    if journal.checks.is_empty() && journal.bench.is_none() {
+        return Ok(GateChecks::default());
+    }
+    let probe = |folder: &Path| -> Result<_> {
+        let broken = broken_checks_in(
+            folder,
+            workflow,
+            journal
+                .checks
+                .iter()
+                .map(|check| (check.command.as_str(), check.passed)),
+        );
+        let timing = if broken.is_empty()
+            && let Some(bench) = &journal.bench
+        {
+            Some((
+                bench.current,
+                measure_bench_in(folder, &bench.command, bench.runs)?,
+            ))
+        } else {
+            None
+        };
+        Ok(GateChecks { broken, timing })
+    };
+    if let Some(commit) = staged {
+        super::at_commit(&[top.to_path_buf()], top, commit, |_, tree, _| {
+            probe(tree.top.context("staged checkout has no root")?)
+        })?
+        .context("staged checkout is missing")
+    } else {
+        probe(top)
+    }
+}
+
+/// Measures the selected tree against the commit the run stands at.
 pub(super) fn measure_gate(
     journal: &RunJournal,
     workspace: &RunWorkspace,
     found: SurveyProbe<'_>,
     workflow: WorkflowId,
+    mode: GateMode,
 ) -> Result<MeasuredGate> {
-    workspace.clean()?;
-    let commit = workspace.head()?;
-    ensure!(
-        commit != journal.current,
-        "no commit was made since {}",
-        journal.current
-    );
-    let broken = broken_checks(
-        workflow,
-        journal
-            .checks
-            .iter()
-            .map(|check| (check.command.as_str(), check.passed)),
-    );
-    let (before, checklist_before, evidence_before) = found(journal, Some(&journal.current))?;
-    let (after, checklist_after, evidence_after) = found(journal, None)?;
-    let changed = diff_changed_files(&workspace.top, &journal.current, &commit)?;
+    let current = &journal.current;
+    let top = &workspace.top;
+    let commit = match mode {
+        GateMode::Committed => {
+            workspace.clean()?;
+            let head = workspace.head()?;
+            ensure!(&head != current, "no commit was made since {current}");
+            head
+        }
+        GateMode::WorkingTree | GateMode::Staged => {
+            let (snapshot, label) = if mode == GateMode::WorkingTree {
+                (
+                    snapshot_working_tree(top, current, &journal.paths)?,
+                    "working-tree",
+                )
+            } else {
+                (snapshot_staged(top, current)?, "staged")
+            };
+            ensure!(
+                commit_tree_oid(top, &snapshot)? != commit_tree_oid(top, current)?,
+                "no {label} changes were made since {current}"
+            );
+            snapshot
+        }
+    };
+    let staged = (mode == GateMode::Staged).then_some(commit.as_str());
+    let mut changed = diff_changed_files(top, current, &commit)?;
+    if let Some(commit) = staged {
+        let staged_files = diff_changed_files(top, &workspace.head()?, commit)?;
+        changed.retain(|file| staged_files.contains(file));
+        ensure!(
+            !changed.is_empty(),
+            "no staged changes were made since {current}"
+        );
+    }
+    let (before, checklist_before, evidence_before) = found(journal, Some(current))?;
+    let (after, checklist_after, evidence_after) = found(journal, staged)?;
     let lines_before = journal.current_lines;
-    let lines_after = count_lines(&journal.paths);
-    let timing = if broken.is_empty()
-        && let Some(bench) = &journal.bench
-    {
-        let after_timing = measure_bench(&bench.command, bench.runs)?;
-        Some((bench.current, after_timing))
+    let lines_after = if let Some(commit) = staged {
+        count_lines_at_commit(top, commit, &journal.paths)?
     } else {
-        None
+        count_lines(&journal.paths)
+    };
+    let gate_checklist =
+        gate_checklist_files(workflow, checklist_before, &checklist_after, &changed);
+    let static_failed = journal.open().is_some_and(|open| {
+        let paths: Vec<String> = journal
+            .paths
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        judge_fix_scoped(
+            &GateEvidence {
+                workflow,
+                paths: &paths,
+                outside: &open.outside,
+                findings: &open.findings,
+                questions: &open.questions,
+                goal: open.goal,
+                before: &before,
+                after: &after,
+                broken: &[],
+                lines: (lines_before, lines_after),
+                timing: None,
+                changed_files: &changed,
+                checklist_before: &gate_checklist,
+            },
+            JudgeScope::StaticPrecheck,
+        )
+        .is_err()
+    });
+    let GateChecks { broken, timing } = if static_failed {
+        GateChecks::default()
+    } else {
+        measure_gate_checks(journal, workflow, top, staged)?
     };
     Ok(MeasuredGate {
         commit,
@@ -338,12 +448,7 @@ pub(super) fn measure_gate(
         lines_before,
         lines_after,
         timing,
-        checklist_before: gate_checklist_files(
-            workflow,
-            checklist_before,
-            &checklist_after,
-            &changed,
-        ),
+        checklist_before: gate_checklist,
         changed_files: changed,
         feature_before: evidence_before.feature,
         feature_after: evidence_after.feature,
@@ -398,7 +503,9 @@ pub(super) fn measure_finish(
     if let Some(open) = journal.open() {
         bail!("the fix {} is still open", open.id);
     }
-    workspace.clean()?;
+    if !journal.working_tree {
+        workspace.clean()?;
+    }
     let (before, _, _) = found(journal, Some(&journal.base))?;
     let (after, checklist, evidence) = found(journal, None)?;
     let mut stale = plan_invalidation(

@@ -92,6 +92,14 @@ impl Listing {
         })
     }
 
+    /// The git blob object id of `path` when reading from a commit snapshot, or `None` on disk.
+    pub(crate) fn blob_oid(&self, path: &Path) -> Option<&str> {
+        match &self.origin {
+            Origin::Disk { .. } => None,
+            Origin::Commit { blobs, .. } => blobs.get(path).map(|(_, blob)| blob.as_str()),
+        }
+    }
+
     /// The text of the file at `path`. `None` for a file that cannot be read or is not UTF-8.
     pub(crate) fn text(&self, path: &Path) -> Option<Arc<str>> {
         match &self.origin {
@@ -220,6 +228,20 @@ mod commit {
                 let (_, repo) = opened.as_ref().context("the repository was just opened")?;
                 read(repo)
             })
+        }
+
+        /// Whether any tree entry (file or folder) exists at `rel_path` in `commit`.
+        pub(crate) fn has_entry_at(&self, commit: &str, rel_path: &Path) -> bool {
+            let rel = below_top(rel_path);
+            if rel.is_empty() {
+                return true;
+            }
+            self.with(|repo| {
+                let id = ObjectId::from_hex(commit.as_bytes())?;
+                let tree = repo.find_commit(id)?.tree()?;
+                Ok(tree.lookup_entry_by_path(&rel)?.is_some())
+            })
+            .unwrap_or(false)
         }
 
         /// Whether a regular file exists at `rel_path` in `commit`.

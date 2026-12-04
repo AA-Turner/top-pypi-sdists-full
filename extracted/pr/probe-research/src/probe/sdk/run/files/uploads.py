@@ -2,9 +2,12 @@
 now -- and record a refused upload as a pointer row."""
 
 from __future__ import annotations
+import contextlib
+import contextvars
 import os
 import socket
 import time
+from collections.abc import Iterator
 from typing import Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -14,11 +17,13 @@ from ...secret_gate import (
     freeze_upload,
     original_upload_path)
 from ...artifact.storage_handlers import multipart as _multipart
+from ...artifact.storage_handlers import r2 as _upload_many
 from ...artifact.filetype import kind_to_send
 from ...artifact.hashing import fingerprint, local_file_uri, reference_fields
 from ....models import (
     ArtifactCreate,
     UploadRequest)
+from ..losses import LossKind
 
 
 def _env_async_uploads(*, default: bool) -> bool:
@@ -47,6 +52,28 @@ SPAN_NOT_FOUND = "span_id not found for this run"
 #: Seconds between the retries of such a presign (7.75 s in all): long enough for a queued span another drain is
 #: sending, or a backed-off lane's next try, to land; a file is lost only after the last one.
 SPAN_PRESIGN_RETRY_DELAYS = (0.25, 0.5, 1.0, 2.0, 4.0)
+#: The `run.losses` line for a file the team's storage refused (402: over its cap, or locked; D21).
+WAITING_FOR_STORAGE = ("waiting for storage: the team's storage is full or locked; kept in the outbox, which sends "
+                       "them once there is room")
+#: `_uploads_warned`'s key for a file whose confirm got no answer and that nothing could queue.
+MAY_BE_STORED = "may be stored"
+#: `_uploads_warned`'s key for a queued file whose span nothing queued will send (U3).
+SPAN_NEVER_SENT = "span never sent"
+#: Names of uploads that ended as a pointer row (neither stored nor queued) while `collect_unstored` listens.
+_UNSTORED: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("probe_unstored_uploads", default=None)
+
+
+@contextlib.contextmanager
+def collect_unstored() -> Iterator[list[str]]:
+    """The names of the uploads in this block whose bytes were neither stored nor queued: a caller that owns the
+    only copy (a sample bundle, a spilled text) keeps it then. `log_artifact` answers None for both a queued upload
+    and a journaled pointer row, so its result cannot tell them apart."""
+    names: list[str] = []
+    token = _UNSTORED.set(names)
+    try:
+        yield names
+    finally:
+        _UNSTORED.reset(token)
 
 
 class UploadsMixin:
@@ -200,6 +227,35 @@ class UploadsMixin:
         try:
             if not os.path.isfile(path):
                 return _NOT_QUEUED
+        except OSError:
+            return _NOT_QUEUED
+        is_staged = self._queue_staged_upload(
+            name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
+            is_verbatim=verbatim,
+        )
+        # None, deliberately: the SDK-wide "this was journaled" answer. A
+        # receipt-shaped dict would be worse than nothing here -- harbor reads
+        # `is_reference` off the returned row to decide whether bytes landed,
+        # so a dict missing that key would mark the capture confirmed with no
+        # artifact id. None degrades pessimistically, which is correct.
+        return None if is_staged else _NOT_QUEUED
+
+    def _queue_staged_upload(
+        self,
+        name: str,
+        path: str,
+        *,
+        kind: str,
+        content_type: str | None,
+        span_id: str | None,
+        step_index: int | None,
+        meta: dict,
+        is_verbatim: bool = False,
+    ) -> bool:
+        """Copy the file into the outbox and queue its upload; True once the outbox holds its own copy (False:
+        nothing was queued: upload it now, or record it)."""
+        client = self._client
+        try:
             from ...delivery.journal.headroom import INLINE_HASH_MAX_BYTES
 
             # `require_staged` asks and appends in ONE step. This used to be a
@@ -232,23 +288,18 @@ class UploadsMixin:
                 # worker, a barrier, this process at exit) scans, redacts and
                 # fingerprints the copy before it can become an op.
                 defer_scan=True,
-                verbatim=verbatim,
+                verbatim=is_verbatim,
             )
         except Exception:  # noqa: BLE001 -- a queue that cannot take it is not
-            return _NOT_QUEUED  # a reason to lose the artifact; upload it now
+            return False  # a reason to lose the artifact; upload it now
         if not queued.get("staged"):
             # Refused for want of headroom, and nothing was appended. Upload it
             # now, while the source is still the only copy we are sure of.
-            return _NOT_QUEUED
+            return False
         if queued.get("waiting"):
             client._promote_waiting_at_exit(self.id)
         client._after_enqueue()
-        # None, deliberately: the SDK-wide "this was journaled" answer. A
-        # receipt-shaped dict would be worse than nothing here -- harbor reads
-        # `is_reference` off the returned row to decide whether bytes landed,
-        # so a dict missing that key would mark the capture confirmed with no
-        # artifact id. None degrades pessimistically, which is correct.
-        return None
+        return True
 
     def _record_refused_upload(
         self,
@@ -337,7 +388,9 @@ class UploadsMixin:
         row still carries its own ``meta.upload``/``meta.upload_error``.
 
         Silent while `_OWN_UPLOAD_WARNING` is set: that caller says what
-        happened in its own words, once."""
+        happened in its own words, once. Named to `collect_unstored` either way."""
+        if (unstored := _UNSTORED.get()) is not None:
+            unstored.append(name)
         if _OWN_UPLOAD_WARNING.get() or reason in self._uploads_warned:
             return
         self._uploads_warned.add(reason)
@@ -392,19 +445,22 @@ class UploadsMixin:
             kind=kind_to_send(kind),  # None preserves labels on restage
             meta=meta or None,
         )
+        presign: Any = None
         try:
             presign = self._presign_citing_span(req.model_dump(mode="json", exclude_none=True), span_id)
             if not presign.get("have"):
                 # Stream the file (model weights fit here); never read it whole into
                 # memory. size_bytes is the fingerprinted length the presign signed.
-                self._client.transport.put_file(
-                    presign["upload_url"],
-                    path,
-                    content_type=content_type or "application/octet-stream",
-                    headers=presign.get("upload_headers") or presign.get("headers"),
-                )
+                with _upload_many.hold_upload_slot():  # one cap per process (D10)
+                    self._client.transport.put_file(
+                        presign["upload_url"],
+                        path,
+                        content_type=content_type or "application/octet-stream",
+                        headers=presign.get("upload_headers") or presign.get("headers"),
+                    )
+            # Idempotent (the server returns a stored row unchanged), so a 429/5xx is retried (U2).
             return self._client.transport.post(
-                f"/v1/artifacts/{presign['artifact_id']}/confirm", None
+                f"/v1/artifacts/{presign['artifact_id']}/confirm", None, idempotent=True
             )
         except (errors.RosError, AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
             # Broader than RosError on purpose. `presign` is None for an empty
@@ -416,6 +472,12 @@ class UploadsMixin:
             # what "fail-open" promised it would not do.
             if strict_resolved:
                 raise
+            kept = self._keep_failed_upload(
+                exc, presign, name, path, kind=kind, content_type=content_type, span_id=span_id,
+                step_index=step_index, meta=meta,
+            )
+            if kept is not _NOT_QUEUED:
+                return kept
             # The recovery runs BEFORE the diagnostic. It used to be the other
             # way round, and under `-W error` the warn raised out of the handler
             # so the fallback row was never written -- the run lost the only
@@ -482,16 +544,91 @@ class UploadsMixin:
             )
             return recorded
 
+    def _keep_failed_upload(
+        self,
+        exc: BaseException,
+        presign: Any,
+        name: str,
+        path: str,
+        *,
+        kind: str,
+        content_type: str | None,
+        span_id: str | None,
+        step_index: int | None,
+        meta: dict,
+    ) -> Any:
+        """What a failed upload becomes before any pointer row: the stored row when re-reading finds it (D23), or
+        None once the outbox holds a copy -- when its bytes may be stored, its span has not landed (U3), or storage
+        refused it (402, D21). `_NOT_QUEUED`: nothing was stored, so the caller records the pointer.
+
+        A pointer POST over a stored row rewrites its `uri` and every read then refuses the row (F-5), so a file
+        whose bytes may be stored never gets one: when the outbox cannot take it, it is named unstored instead."""
+        artifact_id = presign.get("artifact_id") if isinstance(presign, dict) else None
+        if artifact_id:
+            # The confirm is the row read every credential has (a run token cannot GET an artifact).
+            try:
+                row = self._client.transport.post(f"/v1/artifacts/{artifact_id}/confirm", None, idempotent=True)
+                if isinstance(row, dict) and row.get("id"):
+                    return row
+            except errors.RosError as reread:
+                status = getattr(reread, "status", None)
+                if isinstance(status, int) and 400 <= status < 500 and status not in (408, 429):
+                    return _NOT_QUEUED  # the server answered: no stored row
+            except Exception:  # noqa: BLE001 -- a non-JSON 2xx, a closed client: still unknown, never raised
+                pass
+        elif not (
+            isinstance(exc, errors.LimitReachedError)
+            or (isinstance(exc, errors.ValidationError) and SPAN_NOT_FOUND in str(exc.detail or exc))
+        ):
+            return _NOT_QUEUED
+        if self._queue_staged_upload(
+            name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
+        ):
+            if isinstance(exc, errors.LimitReachedError):
+                self.losses.add(LossKind.FILES, 1, WAITING_FOR_STORAGE)
+            elif not artifact_id and not self._get_queued_span_ops():
+                self._warn_span_never_sent(name, span_id)
+            return None
+        if not artifact_id:
+            return _NOT_QUEUED
+        if (unstored := _UNSTORED.get()) is not None:
+            unstored.append(name)
+        if MAY_BE_STORED not in self._uploads_warned:
+            self._uploads_warned.add(MAY_BE_STORED)
+            _diagnostics.warn(
+                f"probe: artifact {name!r} may not be stored (the server did not answer its confirm) and the outbox "
+                "could not take a copy; no pointer row is written over bytes that may be stored. Log the file again "
+                "to be sure.",
+                stacklevel=4,
+            )
+        return None
+
+    def _warn_span_never_sent(self, name: str, span_id: str | None) -> None:
+        """Once per run: a queued file cites a span the server lacks and nothing queued here sends (it was refused, a
+        dead letter, or never written). The outbox sends the file if the span lands; else the file ends a dead letter,
+        counted with the outbox's, its bytes kept."""
+        if SPAN_NEVER_SENT in self._uploads_warned:
+            return
+        self._uploads_warned.add(SPAN_NEVER_SENT)
+        _diagnostics.warn(
+            f"probe: artifact {name!r} cites span {span_id}, which the server does not have and nothing queued here "
+            "will send; the file waits in the outbox and goes up if the span lands, else it stays there as a dead "
+            "letter with its bytes (`probe outbox status --verbose` lists it). Later files citing a missing span are "
+            "not named again.",
+            stacklevel=5,
+        )
+
     def _presign_citing_span(self, body: dict, span_id: str | None) -> Any:
         """The presign POST. When it cites a span the server has not stored yet (422 "span_id not found for this
         run") while a span write of this run is still queued (another drain is sending it, its lane is backed off),
         flush the run's spans again and retry after each of `SPAN_PRESIGN_RETRY_DELAYS`. With nothing of the run
-        queued the span just landed or never will: one last try at once, then its 422 stands (the caller falls back
-        to a reference). Lost rollout files on the 11-13 verl run: 25 of 72."""
+        queued the span just landed or never will: one last try at once, then its 422 stands (the caller queues the
+        file in the outbox, behind the span: U3). Lost rollout files on the 11-13 verl run: 25 of 72."""
         path = f"/v1/runs/{self.id}/artifacts/uploads"
+        # Idempotent: a re-sent presign re-presigns the same row, so a 429/5xx is retried (U2).
         for delay in SPAN_PRESIGN_RETRY_DELAYS if span_id and self._client.async_writes else ():
             try:
-                return self._client.transport.post(path, body)
+                return self._client.transport.post(path, body, idempotent=True)
             except errors.ValidationError as exc:
                 if SPAN_NOT_FOUND not in str(exc.detail or exc):
                     raise
@@ -499,7 +636,7 @@ class UploadsMixin:
                 break
             time.sleep(delay)
             self._flush_for_span(span_id)
-        return self._client.transport.post(path, body)
+        return self._client.transport.post(path, body, idempotent=True)
 
 
 #: One definition, shared with the anchored-upload path in sdk/client/client.py — the hash

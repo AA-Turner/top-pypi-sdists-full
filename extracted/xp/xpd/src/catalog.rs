@@ -108,7 +108,7 @@ impl Filters {
     }
 }
 
-fn names(selector: &str, package: &str, id: &str) -> bool {
+pub(crate) fn names(selector: &str, package: &str, id: &str) -> bool {
     match selector.split_once('/') {
         Some((in_package, rule)) => in_package == package && rule == id,
         None => selector == package || selector == id,
@@ -170,6 +170,171 @@ impl Catalog {
             None => (Vec::new(), None),
         };
         Self::assemble_filtered(local, project, installed, style, filters)
+    }
+
+    /// Loads the project catalog narrowed to `selection` and active modules in `needed`.
+    pub(crate) fn load_workflow_rules(
+        config: Option<&Path>,
+        installed: Option<&Distributions>,
+        style: Style,
+        languages: LocalRuleLanguages,
+        selection: &pack::WorkflowRuleSelection<'_>,
+        needed: Option<&HashSet<&str>>,
+    ) -> Result<Self> {
+        let (local, project) = match config {
+            Some(config) if languages == LocalRuleLanguages::All => {
+                let (project, packs) = LocalProject::read(config)?;
+                (packs, Some(project))
+            }
+            Some(config) => {
+                let (project, packs) = LocalProject::read_with_languages(config, languages)?;
+                (packs, Some(project))
+            }
+            None => (Vec::new(), None),
+        };
+        let mut packs =
+            pack::workflow_packs(selection, needed).context("invalid embedded rules")?;
+        packs.extend(local.into_iter().map(Arc::new));
+        let versions = installed_pack_versions(&packs, installed);
+        Ok(Self {
+            packs,
+            project,
+            style,
+            versions,
+            filters: Filters::default(),
+        })
+    }
+
+    /// Loads the project catalog narrowed to the rules of `track` and active modules in `needed`.
+    pub(crate) fn load_track_rules(
+        config: Option<&Path>,
+        installed: Option<&Distributions>,
+        style: Style,
+        languages: LocalRuleLanguages,
+        track: pack::TrackRuleSet,
+        needed: Option<&HashSet<&str>>,
+    ) -> Result<Self> {
+        let (local, project) = match config {
+            Some(config) if languages == LocalRuleLanguages::All => {
+                let (project, packs) = LocalProject::read(config)?;
+                (packs, Some(project))
+            }
+            Some(config) => {
+                let (project, packs) = LocalProject::read_with_languages(config, languages)?;
+                (packs, Some(project))
+            }
+            None => (Vec::new(), None),
+        };
+        let mut packs = pack::track_packs(track, needed).context("invalid embedded rules")?;
+        packs.extend(local.into_iter().map(Arc::new));
+        let versions = installed_pack_versions(&packs, installed);
+        Ok(Self {
+            packs,
+            project,
+            style,
+            versions,
+            filters: Filters::default(),
+        })
+    }
+
+    /// Reads local packs and validates selectors before discovering target files.
+    pub(crate) fn check_local(
+        config: Option<&Path>,
+        installed: Option<&Distributions>,
+        style: Style,
+        filters: &Filters,
+    ) -> Result<(Self, Option<HashSet<&'static str>>)> {
+        let (project, local) = match config {
+            Some(path) => {
+                let (project, packs) = LocalProject::read(path)?;
+                (Some(project), packs)
+            }
+            None => (None, Vec::new()),
+        };
+        let mut sources = DeclaredSources::default();
+        for rule in local.iter().flat_map(|pack| &pack.rules) {
+            if let Some(first) = pack::declared_source(&rule.declared_id)
+                .filter(|first| *first != rule.source())
+                .or_else(|| sources.record(rule))
+            {
+                bail!(
+                    "the rule {} is in {} and in {}",
+                    rule.id,
+                    first.display(),
+                    rule.source().display()
+                );
+            }
+        }
+        let packs: Vec<_> = local.into_iter().map(Arc::new).collect();
+        let versions = installed_pack_versions(&packs, installed);
+        let catalog = Self {
+            packs,
+            project,
+            versions,
+            style,
+            filters: filters.clone(),
+        };
+        let mut selected = HashSet::new();
+        for selector in &filters.rules {
+            let modules = pack::selector_modules(selector, installed)?;
+            if modules.is_empty() && !catalog.knows_selector(selector) {
+                bail!("no rule or package is named {selector}. `xpd rules` lists them");
+            }
+            selected.extend(modules);
+        }
+        Ok((catalog, (!filters.rules.is_empty()).then_some(selected)))
+    }
+
+    pub(crate) fn add_manifest_package_checks(
+        &mut self,
+        selected: Option<&HashSet<&str>>,
+        installed: Option<&Distributions>,
+    ) -> Result<()> {
+        let packs =
+            pack::manifest_package_checks(selected, installed).context("invalid embedded rules")?;
+        self.versions
+            .extend(installed_pack_versions(&packs, installed));
+        self.packs = packs;
+        Ok(())
+    }
+
+    pub(crate) fn add_check_packs_for_corpus(
+        &mut self,
+        local: &[Arc<Pack>],
+        needed: &HashSet<&str>,
+        selected: Option<&HashSet<&str>>,
+        installed: Option<&Distributions>,
+        corpus_tokens: Option<&HashSet<&str>>,
+    ) -> Result<()> {
+        self.reload_check_packs_for_corpus(local, needed, selected, installed, None, corpus_tokens)
+    }
+
+    pub(crate) fn reload_check_packs_for_corpus(
+        &mut self,
+        local: &[Arc<Pack>],
+        needed: &HashSet<&str>,
+        selected: Option<&HashSet<&str>>,
+        installed: Option<&Distributions>,
+        before_tokens: Option<&HashSet<&str>>,
+        after_tokens: Option<&HashSet<&str>>,
+    ) -> Result<()> {
+        let mut packs = pack::reload_check_packs_for_corpus(
+            &self.packs,
+            needed,
+            selected,
+            installed,
+            before_tokens,
+            after_tokens,
+        )
+        .context("invalid embedded rules")?;
+        self.versions
+            .extend(installed_pack_versions(&packs, installed));
+        packs.extend_from_slice(local);
+        if self.filters.is_empty() {
+            packs.push(Pack::suppressions()?);
+        }
+        self.packs = packs;
+        Ok(())
     }
 
     /// The catalog for the project of the project file `config`.
@@ -287,6 +452,19 @@ impl Catalog {
         })
     }
 
+    fn knows_selector(&self, selector: &str) -> bool {
+        self.packs.iter().any(|pack| {
+            let checks = pack.package_checks.iter().map(|check| check.id.as_str());
+            let mut ids = pack
+                .rules
+                .iter()
+                .filter(|rule| self.rule_is_version_active(pack, rule))
+                .map(|rule| rule.id.name())
+                .chain(checks);
+            ids.any(|id| names(selector, &pack.module, id))
+        })
+    }
+
     /// Keeps the rules and package checks that `filters` select. A filtered catalog no longer
     /// reports unused suppression comments, because a comment may be for a rule that is left
     /// out of the run.
@@ -297,17 +475,7 @@ impl Catalog {
         self.packs
             .retain(|pack| pack.unused_suppression().is_none());
         for selector in &filters.rules {
-            let known = self.packs.iter().any(|pack| {
-                let checks = pack.package_checks.iter().map(|check| check.id.as_str());
-                let mut ids = pack
-                    .rules
-                    .iter()
-                    .filter(|rule| self.rule_is_version_active(pack, rule))
-                    .map(|rule| rule.id.name())
-                    .chain(checks);
-                ids.any(|id| names(selector, &pack.module, id))
-            });
-            if !known {
+            if !self.knows_selector(selector) {
                 bail!("no rule or package is named {selector}. `xpd rules` lists them");
             }
         }

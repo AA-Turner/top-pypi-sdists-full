@@ -29,6 +29,8 @@ class StatusField(StrEnum):
     LAST_ERROR = "last_error"
     UNSTAGED_LOW_DISK = "unstaged_low_disk"
     TORN = "torn"
+    DISCARDED = "discarded"
+    DISCARDED_AT = "discarded_at"
     # Added by `read_status`, never on disk.
     BLOCKED_OLDEST_PENDING = "blocked_oldest_pending"
     BLOCKED_REASON = "blocked_reason"
@@ -64,6 +66,10 @@ class WrittenStatus(TypedDict, total=False):
     last_error: str | None
     unstaged_low_disk: int
     torn: int
+    #: Writes the drains set aside to `discarded/` (refused for good) since a day before `discarded_at`, the last
+    #: one; read back as 0 once that day is over (`count_recent_discards`, B-7).
+    discarded: int
+    discarded_at: str | None
 
 
 class QueueStatus(WrittenStatus, total=False):

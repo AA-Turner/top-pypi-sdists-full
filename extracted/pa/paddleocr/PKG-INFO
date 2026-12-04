@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: paddleocr
-Version: 3.7.0
+Version: 3.8.0
 Summary: Awesome multilingual OCR and document parsing toolkits based on PaddlePaddle
 Author-email: PaddlePaddle <paddleocr@baidu.com>
 Maintainer-email: PaddlePaddle <paddleocr@baidu.com>
@@ -14,34 +14,33 @@ Classifier: Intended Audience :: Developers
 Classifier: Operating System :: OS Independent
 Classifier: Natural Language :: Chinese (Simplified)
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Topic :: Utilities
-Requires-Python: >=3.8
+Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: paddlex[ocr-core]<3.8.0,>=3.7.0
+Requires-Dist: paddlex[ocr-core]<3.9.0,>=3.8.0
 Requires-Dist: PyYAML>=6
 Requires-Dist: requests
 Requires-Dist: aiohttp>=3.8.0
 Requires-Dist: typing-extensions>=4.12
 Provides-Extra: doc-parser
-Requires-Dist: paddlex[genai-client,ocr]<3.8.0,>=3.7.0; extra == "doc-parser"
+Requires-Dist: paddlex[genai-client,ocr]<3.9.0,>=3.8.0; extra == "doc-parser"
 Provides-Extra: ie
-Requires-Dist: paddlex[ie]<3.8.0,>=3.7.0; extra == "ie"
+Requires-Dist: paddlex[ie]<3.9.0,>=3.8.0; extra == "ie"
 Provides-Extra: trans
-Requires-Dist: paddlex[trans]<3.8.0,>=3.7.0; extra == "trans"
+Requires-Dist: paddlex[trans]<3.9.0,>=3.8.0; extra == "trans"
 Provides-Extra: doc2md
 Requires-Dist: python-docx>=0.8.11; extra == "doc2md"
 Requires-Dist: python-pptx>=0.6.21; extra == "doc2md"
 Requires-Dist: openpyxl>=3.0.0; extra == "doc2md"
 Requires-Dist: pylatexenc<3,>=2.10; extra == "doc2md"
 Provides-Extra: all
-Requires-Dist: paddlex[genai-client,ie,ocr,trans]<3.8.0,>=3.7.0; extra == "all"
+Requires-Dist: paddlex[genai-client,ie,ocr,trans]<3.9.0,>=3.8.0; extra == "all"
 Requires-Dist: python-docx>=0.8.11; extra == "all"
 Requires-Dist: python-pptx>=0.6.21; extra == "all"
 Requires-Dist: openpyxl>=3.0.0; extra == "all"
@@ -62,7 +61,7 @@ English | [简体中文](./readme/README_cn.md) | [繁體中文](./readme/README
 
 [![PyPI Downloads](https://static.pepy.tech/badge/paddleocr)](https://pepy.tech/projects/paddleocr)
 [![Used by](https://img.shields.io/badge/Used%20by-6k%2B%20repositories-blue)](https://github.com/PaddlePaddle/PaddleOCR/network/dependents)
-![python](https://img.shields.io/badge/python-3.8~3.12-aff.svg)
+![python](https://img.shields.io/badge/python-3.9~3.13-aff.svg)
 ![os](https://img.shields.io/badge/os-linux%2C%20win%2C%20mac-pink.svg)
 ![hardware](https://img.shields.io/badge/hardware-cpu%2C%20gpu%2C%20xpu%2C%20npu-yellow.svg)
 
@@ -85,7 +84,7 @@ English | [简体中文](./readme/README_cn.md) | [繁體中文](./readme/README
 ### 📄 Intelligent Document Parsing (LLM-Ready)
 > *Transforming messy visuals into structured data for the LLM era.*
 
-* **SOTA Document VLM**: Featuring **PaddleOCR-VL-1.6 (0.9B)**, the industry's leading lightweight vision-language model for document parsing. It achieves 96.3% accuracy on OmniDocBench v1.6, leads in text, formula, and table recognition, and shows significantly enhanced capabilities in ancient documents, rare characters, seals, and charts, with structured outputs in **Markdown** and **JSON** formats.
+* **Document VLM**: **PaddleOCR-VL-1.8 (0.9B)** combines PP-DocLayoutV4 layout analysis with region-level recognition and multi-page post-processing. It converts PDFs and images into structured **Markdown** or **JSON**.
 * **Structure-Aware Conversion**: Powered by **PP-StructureV3**, seamlessly convert complex PDFs and images into **Markdown** or **JSON**. Unlike the PaddleOCR-VL series models, it provides more fine-grained coordinate information, including table cell coordinates, text coordinates, and more.
 * **Production-Ready Efficiency**: Achieve commercial-grade accuracy with an ultra-small footprint. Outperforms numerous closed-source solutions in public benchmarks while remaining resource-efficient for edge/cloud deployment.
 
@@ -110,7 +109,26 @@ English | [简体中文](./readme/README_cn.md) | [繁體中文](./readme/README
 
 ## 📣 Recent updates
 
-### 🔥 2026.06.11: Release of PaddleOCR 3.7.0
+### 2026.12.03: PaddleOCR-VL-1.8 is now available
+
+- **New records in core benchmarks and long-tail recognition.** VL-1.8 scores 97.44% on OmniDocBench v1.6, ranks first on both Real5-OmniDocBench and Wild-OmniDocBench, and is the first to break 90% on MDPBench with a score of 91.02%. Rare-character recognition accuracy jumps from 47.92% to 98.91%.
+- **Layout analysis and rectification with no extra model inference.** The new PP-DocLayoutV4 predicts quadrilateral boxes directly and improves reading order. The same forward pass also estimates page deformation for automatic rectification.
+- **First support for eight ethnic-minority scripts.** VL-1.8 covers Tibetan, Uyghur, Kazakh, Mongolian, Zhuang, Bai, Yi, and Korean, averaging 86.8% on CMLOCRBench and leading the runner-up by 16.5 percentage points. It is the world's first document parser with native support for both traditional Mongolian and Liangshan Standard Yi.
+
+[Technical report](https://arxiv.org/abs/2612.04209) · [Hugging Face model card](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8) · [Usage guide](docs/version3.x/algorithm/PaddleOCR-VL/PaddleOCR-VL-1.8.en.md)
+
+<details>
+<summary><strong>🔥 2026.07.22: HPD-Parsing is now available</strong></summary>
+
+- **HPD-Parsing** is a lightweight vision-language model designed for high-throughput document parsing. It adopts a hierarchical parallel decoding paradigm and Progressive Multi-Token Prediction (P-MTP), achieving a peak throughput of 4,752 tokens/s on public benchmarks while maintaining competitive parsing accuracy.
+- HPD-Parsing supports both OpenAI-compatible serving and local inference through a customized vLLM runtime, making it suitable for document parsing scenarios with high demands on inference efficiency and deployment throughput.
+- See the [HPD-Parsing usage tutorial](https://www.paddleocr.ai/latest/en/version3.x/pipeline_usage/HPD-Parsing.html) for environment setup, serving, and local inference instructions.
+
+</details>
+
+<details>
+<summary><strong>2026.06.11: Release of PaddleOCR 3.7.0</strong></summary>
+
 - PP-OCRv6 highlights:
 
     - **Accuracy boost**: Medium tier achieves +4.6% detection and +5.1% recognition over PP-OCRv5_server, surpassing mainstream VLMs (Qwen3-VL-235B, GPT-5.5) with only 34.5M parameters.
@@ -118,7 +136,9 @@ English | [简体中文](./readme/README_cn.md) | [繁體中文](./readme/README
     - **Specialized scenarios**: Major improvements in digital displays, dot-matrix characters, tire prints, and industrial text recognition.
     - **Faster inference**: 5.2× CPU speedup (OpenVINO), 6.1× on Apple M4 (tiny), 0.13s on A100 GPU.
     - **Three tiers for all scenarios**: tiny (1.5M) / small (7.7M) / medium (34.5M) for edge, mobile, and server deployment.
-    - **Documentation**: [PP-OCRv6 Technical Doc](https://paddlepaddle.github.io/PaddleOCR/latest/version3.x/algorithm/PP-OCRv6/PP-OCRv6.en.html)
+    - **Model availability**: All models are available on [HuggingFace](https://huggingface.co/collections/PaddlePaddle/pp-ocrv6) and [ModelScope](https://www.modelscope.cn/collections/PaddlePaddle/PP-OCRv6).
+
+</details>
 
 <details>
 <summary><strong>2026.05.28: Release of PaddleOCR 3.6.0</strong></summary>
@@ -321,44 +341,26 @@ This project is released under the [Apache 2.0 license](LICENSE).
 
 ## 🎓 Citation
 
+If PaddleOCR helps your research, please cite **PaddleOCR 3.0** and **PaddleOCR-VL**. For more papers, research summaries, and BibTeX entries, see [PaddleOCR Research Papers](docs/papers.en.md).
+
 ```bibtex
 @misc{cui2025paddleocr30technicalreport,
-      title={PaddleOCR 3.0 Technical Report}, 
+      title={PaddleOCR 3.0 Technical Report},
       author={Cheng Cui and Ting Sun and Manhui Lin and Tingquan Gao and Yubo Zhang and Jiaxuan Liu and Xueqing Wang and Zelun Zhang and Changda Zhou and Hongen Liu and Yue Zhang and Wenyu Lv and Kui Huang and Yichao Zhang and Jing Zhang and Jun Zhang and Yi Liu and Dianhai Yu and Yanjun Ma},
       year={2025},
       eprint={2507.05595},
       archivePrefix={arXiv},
       primaryClass={cs.CV},
-      url={https://arxiv.org/abs/2507.05595}, 
+      url={https://arxiv.org/abs/2507.05595},
 }
 
 @misc{cui2025paddleocrvlboostingmultilingualdocument,
-      title={PaddleOCR-VL: Boosting Multilingual Document Parsing via a 0.9B Ultra-Compact Vision-Language Model}, 
+      title={PaddleOCR-VL: Boosting Multilingual Document Parsing via a 0.9B Ultra-Compact Vision-Language Model},
       author={Cheng Cui and Ting Sun and Suyin Liang and Tingquan Gao and Zelun Zhang and Jiaxuan Liu and Xueqing Wang and Changda Zhou and Hongen Liu and Manhui Lin and Yue Zhang and Yubo Zhang and Handong Zheng and Jing Zhang and Jun Zhang and Yi Liu and Dianhai Yu and Yanjun Ma},
       year={2025},
       eprint={2510.14528},
       archivePrefix={arXiv},
       primaryClass={cs.CV},
-      url={https://arxiv.org/abs/2510.14528}, 
-}
-
-@misc{cui2026paddleocrvl15multitask09bvlm,
-      title={PaddleOCR-VL-1.5: Towards a Multi-Task 0.9B VLM for Robust In-the-Wild Document Parsing}, 
-      author={Cheng Cui and Ting Sun and Suyin Liang and Tingquan Gao and Zelun Zhang and Jiaxuan Liu and Xueqing Wang and Changda Zhou and Hongen Liu and Manhui Lin and Yue Zhang and Yubo Zhang and Yi Liu and Dianhai Yu and Yanjun Ma},
-      year={2026},
-      eprint={2601.21957},
-      archivePrefix={arXiv},
-      primaryClass={cs.CV},
-      url={https://arxiv.org/abs/2601.21957}, 
-}
-
-@misc{zhang2026paddleocrvl16expandingfrontierdocument,
-      title={PaddleOCR-VL-1.6: Expanding the Frontier of Document Parsing with Under-Optimized Region Refinement and Progressive Post-Training}, 
-      author={Zelun Zhang and Hongen Liu and Suyin Liang and Yubo Zhang and Yiqing Xiang and Jiaxuan Liu and Ting Sun and Manhui Lin and Yue Zhang and Changda Zhou and Tingquan Gao and Cheng Cui and Yi Liu and Dianhai Yu and Yanjun Ma},
-      year={2026},
-      eprint={2606.03264},
-      archivePrefix={arXiv},
-      primaryClass={cs.CV},
-      url={https://arxiv.org/abs/2606.03264}, 
+      url={https://arxiv.org/abs/2510.14528},
 }
 ```

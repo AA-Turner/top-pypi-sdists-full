@@ -33,6 +33,7 @@ from tracebloc.utils.constants import (
 from tracebloc.validation.header_rules import (
     RETIRED_FRAMEWORK,
     SHAPE_VALUES,
+    check_category,
     check_choice,
     header_values,
     required_values,
@@ -148,6 +149,7 @@ class ModelFileRewriter:
     hf_token: Any = None
     tokenizer_id: Any = None
     vocab_size: Any = None
+    expected_category: Any = None  # the upload's dataset category, when it names one
 
     def __init__(self) -> None:
         self.file_not_allowed = False
@@ -208,10 +210,7 @@ class ModelFileRewriter:
                 self.file_name = os.path.split(temp_file)[1]
                 main_file = True
 
-        # HuggingFace / hub-referenced models are no longer accepted (#1495).
-        # Checked per-file (each file's own declarations, tracked above) so a
-        # hub reference in an auxiliary file of a multi-file upload is caught too
-        # — not only the main file that declares `framework`.
+        # Hub-referenced models are no longer accepted (#1495), per file.
         if declared_hf_fields:
             raise Exception(
                 "HuggingFace / hub-referenced models are no longer supported "
@@ -233,6 +232,7 @@ class ModelFileRewriter:
             if self.category is None:
                 raise Exception("Category parameter missing from file")
             check_choice("category", self.category, TaskCategory)
+            check_category(self.category, self.expected_category)
             lines = filedata.split("\n")
             for name in required_values(self.framework, self.category):
                 setattr(self, name, whole_number(name, getattr(self, name), lines))

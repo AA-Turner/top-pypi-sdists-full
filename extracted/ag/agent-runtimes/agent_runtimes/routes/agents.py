@@ -1591,6 +1591,11 @@ async def _as_deployed(
     payload["agentspec_instance"].update(
         {key: instance[key] for key in _INSTANCE_THE_CALLER_SAYS if key in instance}
     )
+    # The ULID the create names is the agent's address, nothing it runs: the
+    # Operator relaunching an always-on deployment names the recorded one,
+    # so the agent keeps it and its sessions their addresses.
+    if str(request.agent_uid or "").strip():
+        payload["agent_uid"] = str(request.agent_uid).strip()
     return CreateAgentRequest(**payload), answer
 
 
@@ -1657,6 +1662,24 @@ async def _harness_agent_of(
     return agent
 
 
+def _sessions_of_new_agent(agent_id: str, request: "CreateAgentRequest") -> Any:
+    """The sessions capability of an agent being made, whatever runs it — a
+    Pydantic AI agent or a harness: under the ULID the create names (a
+    resume), else its agentspec's kept on this machine, else a new one (a
+    cloud runtime). A ULID that is none is a 422 in a sentence.
+    """
+    from agent_runtimes.sessions import NotAnAddress, new_sessions
+
+    try:
+        return new_sessions(
+            agent_id,
+            str(request.agent_spec_id or agent_id),
+            agent_uid=str(request.agent_uid or ""),
+        )
+    except NotAnAddress as wrong:
+        raise HTTPException(status_code=422, detail=str(wrong)) from None
+
+
 async def _under_its_recorded_uid(
     agent_id: str, request: "CreateAgentRequest"
 ) -> CreateAgentResponse | None:
@@ -1701,8 +1724,37 @@ async def _under_its_recorded_uid(
     )
 
 
+#: One creation at a time per agent's name: a caller that asks again while
+#: its first create still runs (a harness takes a minute to launch; a client
+#: gives up before) waits for it, then is answered about the agent made —
+#: never a second agent made over the first, whose process nobody would end.
+_CREATING: dict[str, asyncio.Lock] = {}
+
+
 @router.post("", response_model=CreateAgentResponse)
 async def create_agent(
+    request: CreateAgentRequest, http_request: Request
+) -> CreateAgentResponse:
+    """
+    Create and register a new agent, one creation at a time per name
+    (`_CREATING`): see `_create_agent`.
+
+    Args:
+        request: Agent creation parameters.
+        http_request: The HTTP request object (to access the FastAPI app).
+
+    Returns:
+        Information about the created agent.
+
+    Raises:
+        HTTPException: If agent creation fails.
+    """
+    name = str(request.name or "").lower().replace(" ", "-")
+    async with _CREATING.setdefault(name, asyncio.Lock()):
+        return await _create_agent(request, http_request)
+
+
+async def _create_agent(
     request: CreateAgentRequest, http_request: Request
 ) -> CreateAgentResponse:
     """
@@ -2972,6 +3024,12 @@ async def create_agent(
                 )
             usage_limits = None
             approval_tool_ids: list[str] = []
+            # Its sessions, as any agent's: its ULID and its store, made
+            # before its process is launched (a ULID that is none refuses
+            # the create with nothing started). Its turns are saved to
+            # them by its AG-UI stream (`transports.agui_stream`).
+            _sessions_of_new_agent(agent_id, request)
+            sessions_made = True
             agent = await _harness_agent_of(
                 agent_id, harness_id, request, running_app, http_request
             )
@@ -3122,16 +3180,7 @@ async def create_agent(
             # Its sessions: a Pydantic AI capability of its own, under its
             # ULID — the one the create names (a resume), else its agentspec's
             # kept on this machine, else a new one (a cloud runtime).
-            from agent_runtimes.sessions import NotAnAddress, new_sessions
-
-            try:
-                sessions = new_sessions(
-                    agent_id,
-                    str(request.agent_spec_id or agent_id),
-                    agent_uid=str(request.agent_uid or ""),
-                )
-            except NotAnAddress as wrong:
-                raise HTTPException(status_code=422, detail=str(wrong)) from None
+            sessions = _sessions_of_new_agent(agent_id, request)
             sessions_made = True
             capabilities = [*(capabilities or []), sessions]
 

@@ -1,7 +1,14 @@
 use arrow_array::RecordBatch;
-use pyo3::{Bound, IntoPyObjectExt, PyAny, PyResult, Python, pymethods, types::PyString};
+use chrono::Datelike;
+use pyo3::{
+    Bound, IntoPyObject, IntoPyObjectExt, PyAny, PyErr, PyResult, Python, pymethods,
+    types::{PyAnyMethods, PyString},
+};
 
-use super::{DefinedName, ExcelReader};
+use super::{
+    DEFAULT_DUPLICATE_COLUMN_SEPARATOR, DEFAULT_UNNAMED_COLUMN_PREFIX, DefinedName, ExcelReader,
+    PropertyDate, WorkbookProperties,
+};
 
 use crate::{
     ExcelSheet,
@@ -33,12 +40,14 @@ impl ExcelReader {
         let data_header_row = opts.data_header_row();
         let pagination = match &data {
             ExcelSheetData::Owned(range) => {
-                Pagination::try_new(opts.skip_rows, opts.n_rows, range)?
+                Pagination::try_new(opts.skip_rows.clone(), opts.n_rows, range)?
             }
-            ExcelSheetData::Ref(range) => Pagination::try_new(opts.skip_rows, opts.n_rows, range)?,
+            ExcelSheetData::Ref(range) => {
+                Pagination::try_new(opts.skip_rows.clone(), opts.n_rows, range)?
+            }
         };
 
-        let header = Header::new(data_header_row, opts.column_names);
+        let header = Header::new(data_header_row, opts.column_names.clone());
 
         let offset = header.offset() + pagination.offset();
         let limit = {
@@ -52,8 +61,7 @@ impl ExcelReader {
         };
 
         let sample_rows_limit = get_schema_sample_rows(opts.schema_sample_rows, offset, limit);
-        let available_columns_info =
-            build_available_columns_info(data, &opts.selected_columns, &header)?;
+        let available_columns_info = build_available_columns_info(data, &opts, &header)?;
         let final_columns_info = opts
             .selected_columns
             .select_columns(available_columns_info)?;
@@ -193,6 +201,11 @@ impl ExcelReader {
         self.defined_names().into_pyresult()
     }
 
+    #[pyo3(name = "workbook_properties")]
+    pub(crate) fn py_workbook_properties(&mut self) -> PyResult<WorkbookProperties> {
+        self.workbook_properties().into_pyresult()
+    }
+
     #[pyo3(name = "load_sheet", signature = (
         idx_or_name,
         *,
@@ -207,6 +220,8 @@ impl ExcelReader {
         eager = false,
         skip_whitespace_tail_rows = false,
         whitespace_as_null = false,
+        duplicate_column_separator = DEFAULT_DUPLICATE_COLUMN_SEPARATOR.to_owned(),
+        unnamed_column_prefix = DEFAULT_UNNAMED_COLUMN_PREFIX.to_owned(),
     ))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn py_load_sheet<'py>(
@@ -223,6 +238,8 @@ impl ExcelReader {
         eager: bool,
         skip_whitespace_tail_rows: bool,
         whitespace_as_null: bool,
+        duplicate_column_separator: String,
+        unnamed_column_prefix: String,
         py: Python<'py>,
     ) -> PyResult<Bound<'py, PyAny>> {
         // Cannot use NonZeroUsize in the parameters, as it is not supported by pyo3
@@ -246,6 +263,8 @@ impl ExcelReader {
             dtypes,
             skip_whitespace_tail_rows,
             whitespace_as_null,
+            duplicate_column_separator,
+            unnamed_column_prefix,
         };
 
         self.build_sheet(idx_or_name, opts, eager, py)
@@ -265,6 +284,8 @@ impl ExcelReader {
         eager = false,
         skip_whitespace_tail_rows = false,
         whitespace_as_null = false,
+        duplicate_column_separator = DEFAULT_DUPLICATE_COLUMN_SEPARATOR.to_owned(),
+        unnamed_column_prefix = DEFAULT_UNNAMED_COLUMN_PREFIX.to_owned(),
     ))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn py_load_table<'py>(
@@ -281,6 +302,8 @@ impl ExcelReader {
         eager: bool,
         skip_whitespace_tail_rows: bool,
         whitespace_as_null: bool,
+        duplicate_column_separator: String,
+        unnamed_column_prefix: String,
         py: Python<'py>,
     ) -> PyResult<Bound<'py, PyAny>> {
         // Cannot use NonZeroUsize in the parameters, as it is not supported by pyo3
@@ -304,6 +327,8 @@ impl ExcelReader {
             dtypes,
             skip_whitespace_tail_rows,
             whitespace_as_null,
+            duplicate_column_separator,
+            unnamed_column_prefix,
         };
 
         self.build_table(&name.to_string(), opts, eager, py)
@@ -348,5 +373,65 @@ impl DefinedName {
 
     pub fn __eq__(&self, other: &Self) -> bool {
         self == other
+    }
+}
+
+impl<'py> IntoPyObject<'py> for PropertyDate {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    /// Python's datetime only supports years 1 to 9999, so other dates convert to None.
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        let year = match self {
+            Self::Aware(date) => date.year(),
+            Self::Naive(date) => date.year(),
+        };
+        if !(1..=9999).contains(&year) {
+            return Ok(py.None().into_bound(py));
+        }
+        match self {
+            Self::Aware(date) => date.into_bound_py_any(py),
+            Self::Naive(date) => date.into_bound_py_any(py),
+        }
+    }
+}
+
+#[pymethods]
+impl WorkbookProperties {
+    pub fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let fields = [
+            ("creator", (&self.creator).into_pyobject(py)?),
+            (
+                "last_modified_by",
+                (&self.last_modified_by).into_pyobject(py)?,
+            ),
+            ("created", self.created.into_pyobject(py)?),
+            ("modified", self.modified.into_pyobject(py)?),
+            ("title", (&self.title).into_pyobject(py)?),
+            ("subject", (&self.subject).into_pyobject(py)?),
+            ("description", (&self.description).into_pyobject(py)?),
+            ("keywords", (&self.keywords).into_pyobject(py)?),
+            ("category", (&self.category).into_pyobject(py)?),
+            ("content_status", (&self.content_status).into_pyobject(py)?),
+            ("revision", (&self.revision).into_pyobject(py)?),
+            ("version", (&self.version).into_pyobject(py)?),
+            ("application", (&self.application).into_pyobject(py)?),
+            ("app_version", (&self.app_version).into_pyobject(py)?),
+            ("company", (&self.company).into_pyobject(py)?),
+            ("template", (&self.template).into_pyobject(py)?),
+            ("manager", (&self.manager).into_pyobject(py)?),
+        ];
+        let mut parts = Vec::new();
+        for (name, value) in fields {
+            if !value.is_none() {
+                parts.push(format!("{name}={}", value.repr()?));
+            }
+        }
+        if !self.custom_properties.is_empty() {
+            let custom = (&self.custom_properties).into_pyobject(py)?;
+            parts.push(format!("custom_properties={}", custom.repr()?));
+        }
+        Ok(format!("WorkbookProperties({})", parts.join(", ")))
     }
 }

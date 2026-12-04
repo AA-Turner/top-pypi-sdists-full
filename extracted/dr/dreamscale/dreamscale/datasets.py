@@ -78,10 +78,12 @@ class Dataset:
     def __init__(
         self, data: dict, *, version: int | None = None,
         client_factory: Callable[..., Any] = ControlPlaneClient,
+        check_report: dict[str, Any] | None = None,
     ) -> None:
         self.data = data
         self._pinned = version
         self._client_factory = client_factory
+        self.check_report = check_report
 
     id = property(lambda self: self.data["id"])
     name = property(lambda self: self.data["name"])
@@ -296,26 +298,48 @@ def _download(client_factory, ref: str, version: int, dest: Path, *, progress=No
     return dest
 
 
+def check(
+    path: str | os.PathLike,
+    *,
+    hardware_check: bool = True,
+    trim_idle: bool = True,
+    allow_high_drop_rate: bool = False,
+) -> dict[str, Any]:
+    """Run the local table data check (Layer 1 integrity + Layer 2 hygiene) on a LeRobot folder
+    and return the JSON report without uploading."""
+    from dreamscale.lerobot_dataset import hardware_check as run_check
+    from dreamscale.lerobot_dataset import open_dataset
+
+    local = open_dataset(path)
+    return run_check(
+        local,
+        hardware_check=hardware_check,
+        trim_idle=trim_idle,
+        allow_high_drop_rate=allow_high_drop_rate,
+    ).as_json()
+
+
 def upload(
     path: str | os.PathLike, *, name: str | None = None, check: bool = True,
     progress: Callable[[int, int, int], None] | None = None,
     client_factory: Callable[..., Any] = ControlPlaneClient,
 ) -> Dataset:
     """Upload a folder to a dataset (``name`` defaults to the folder's): unchanged data returns
-    the existing version, and an interrupted upload resumes. ``check`` runs the hardware check
-    here first; it's informational, and raises nothing."""
+    the existing version, and an interrupted upload resumes. ``check`` runs the local data check
+    here first and attaches its report to ``dataset.check_report``; it raises nothing."""
     from dreamscale.lerobot_dataset import hardware_check, open_upload
 
     folder = open_upload(path)
+    report: dict[str, Any] | None = None
     if check and folder.local is not None:
         try:
-            hardware_check(folder.local)
+            report = hardware_check(folder.local).as_json()
         except Exception:  # noqa: BLE001 - informational: training checks again
-            pass
+            report = None
     wanted = name or dataset_name_for(folder.root.expanduser().resolve().name)
     dataset = ensure(wanted, client_factory)
     done = send(client_factory, dataset["id"], folder.root, folder.files, progress=progress)
-    return Dataset(done["dataset"], client_factory=client_factory)
+    return Dataset(done["dataset"], client_factory=client_factory, check_report=report)
 
 
 def parse_hf(source: str) -> dict[str, str | None]:

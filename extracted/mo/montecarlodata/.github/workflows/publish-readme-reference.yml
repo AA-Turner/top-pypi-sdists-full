@@ -1,0 +1,179 @@
+# ******** NOTE ********
+# GitHub action libraries should be pinned to a commit hash, not a version tag, to avoid vulnerabilities.
+
+name: Publish CLI reference to ReadMe
+
+# ReadMe's Ask AI only answers from pages inside the ReadMe project, so each release also writes
+# the command reference (docs/readme_reference.py) into docs-website, the repository ReadMe syncs
+# the docs from. The pages land on one fixed branch, and a pull request into the live docs branch
+# is opened only when they changed.
+#
+# A release tag merges that pull request only while the repository variable README_AUTO_MERGE is
+# `true`, and only once that version is on PyPI (the run waits for it, since CircleCI publishes the
+# release separately). Leave the variable unset until a first pull request has been reviewed by
+# hand, or set it back to anything else to hold releases for review again. A manual run leaves the
+# pull request open unless `merge` is ticked, and merges only when run from master or a tag.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      merge:
+        description: "Merge the docs pull request instead of leaving it open for review"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-readme-reference
+  cancel-in-progress: false
+
+env:
+  DOCS_REPO: monte-carlo-data/docs-website
+  # The branch ReadMe syncs the live docs version from. Set the repository variable
+  # README_DOCS_BRANCH to override it when ReadMe's live version moves to a new branch.
+  DOCS_BASE: ${{ vars.README_DOCS_BRANCH || 'v3.5' }}
+  DOCS_BRANCH: bot/cli-readme-reference
+  # "CLI Reference" holds one folder per CLI version (v1 here, v2 from mc-cli). Its index.md and
+  # _order.yaml belong to docs-website; this workflow owns only the v1 folder, whose name is the
+  # v1 page's slug in ReadMe.
+  DOCS_PARENT: docs/Developer Tools/cli-reference
+  DOCS_FOLDER: cli-v1
+
+jobs:
+  publish:
+    name: Publish the reference
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the CLI
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: cli
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the CLI
+        working-directory: cli
+        run: pip install .
+
+      - name: Write the reference
+        # Runs before any token exists, so the CLI's dependencies never see the docs-website token.
+        run: python cli/docs/readme_reference.py --out "$RUNNER_TEMP/cli-reference"
+
+      - name: Generate GitHub token
+        id: generate_token
+        uses: tibdex/github-app-token@32691ba7c9e7063bd457bd8f2a5703138591fa58 # v1.9.0
+        with:
+          app_id: ${{ secrets.MC_GITHUB_APP_ID }}
+          private_key: ${{ secrets.MC_GITHUB_APP_PRIVATE_KEY }}
+          repository: ${{ env.DOCS_REPO }}
+          permissions: '{"contents":"write","pull_requests":"write"}'
+
+      - name: Checkout docs-website
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.generate_token.outputs.token }}
+          repository: ${{ env.DOCS_REPO }}
+          ref: ${{ env.DOCS_BASE }}
+          path: docs-website
+          persist-credentials: false
+
+      - name: Place the reference
+        # The branch is reset from the live docs on every run, so the pull request's diff is only
+        # the generated pages and their _order.yaml entry. No token in this step's environment.
+        working-directory: docs-website
+        run: |
+          git checkout -B "$DOCS_BRANCH" "$DOCS_BASE"
+          rm -rf "$DOCS_PARENT/$DOCS_FOLDER"
+          cp -R "$RUNNER_TEMP/cli-reference" "$DOCS_PARENT/$DOCS_FOLDER"
+          python ../cli/docs/readme_reference.py \
+            --add-to-order "$DOCS_PARENT/_order.yaml" --slug "$DOCS_FOLDER"
+
+      - name: Commit and push
+        id: commit
+        working-directory: docs-website
+        env:
+          # Only this step gets the token, since checkout no longer persists it in git config.
+          GH_TOKEN: ${{ steps.generate_token.outputs.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          git add -A "$DOCS_PARENT"
+          if git diff --cached --quiet; then
+            echo "The reference is already up to date."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "Monte Carlo CI Action"
+          git config user.email "no-reply-ci@montecarlodata.com"
+          git commit -m "Update the CLI reference from montecarlodata $VERSION"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)")
+          # A pull request still open from an earlier run may already hold these pages. The branch
+          # may not exist yet, so a failed fetch just means there is nothing to compare.
+          if git "${auth[@]}" fetch -q origin "$DOCS_BRANCH" 2>/dev/null && git diff --quiet FETCH_HEAD HEAD; then
+            echo "The open pull request already has these pages."
+            exit 0
+          fi
+          git "${auth[@]}" push --force origin "$DOCS_BRANCH"
+
+      - name: Open or update the pull request
+        if: steps.commit.outputs.changed == 'true'
+        id: pr
+        working-directory: docs-website
+        env:
+          GH_TOKEN: ${{ steps.generate_token.outputs.token }}
+          VERSION: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Update the CLI reference from montecarlodata $VERSION"
+          body="Generated by $RUN_URL from the CLI's help text (\`docs/readme_reference.py\` in \`${GITHUB_REPOSITORY}\`). Pages under \`$DOCS_PARENT/$DOCS_FOLDER\` are replaced on every release, so edit the CLI's help text, not these files."
+          number=$(gh pr list --repo "$DOCS_REPO" --head "$DOCS_BRANCH" --base "$DOCS_BASE" --state open --json number --jq '.[0].number')
+          if [ -z "$number" ]; then
+            gh pr create --repo "$DOCS_REPO" --base "$DOCS_BASE" --head "$DOCS_BRANCH" --title "$title" --body "$body"
+            number=$(gh pr list --repo "$DOCS_REPO" --head "$DOCS_BRANCH" --base "$DOCS_BASE" --state open --json number --jq '.[0].number')
+          else
+            gh pr edit "$number" --repo "$DOCS_REPO" --title "$title" --body "$body"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the release on PyPI
+        # Tag pushes start this at the same time as CircleCI's release, so don't merge a version
+        # whose tests or PyPI deploy failed.
+        if: >-
+          steps.commit.outputs.changed == 'true' &&
+          github.event_name == 'push' && vars.README_AUTO_MERGE == 'true'
+        id: pypi
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          for attempt in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/montecarlodata/${VERSION}/json" || true)
+            if [ "$code" = "200" ]; then
+              echo "montecarlodata $VERSION is on PyPI."
+              echo "released=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Attempt $attempt: montecarlodata $VERSION not on PyPI yet (HTTP $code)."
+            [ "$attempt" -lt 40 ] && sleep 60
+          done
+          echo "::warning::Left the docs pull request open because montecarlodata $VERSION isn't on PyPI."
+          echo "released=false" >> "$GITHUB_OUTPUT"
+
+      - name: Merge the pull request
+        # Merges only from reviewed code: master or a release tag.
+        if: >-
+          steps.commit.outputs.changed == 'true' &&
+          (github.ref_type == 'tag' || github.ref == 'refs/heads/master') &&
+          ((github.event_name == 'push' && vars.README_AUTO_MERGE == 'true') || inputs.merge) &&
+          (github.event_name != 'push' || steps.pypi.outputs.released == 'true')
+        env:
+          GH_TOKEN: ${{ steps.generate_token.outputs.token }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: gh pr merge "$NUMBER" --repo "$DOCS_REPO" --merge --delete-branch

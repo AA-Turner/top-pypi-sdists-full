@@ -20,7 +20,7 @@
 // Storage is row-major contiguous, matching both protocols natively.
 
 #define PY_SSIZE_T_CLEAN
-// Py_LIMITED_API (0x030A0000, abi3) comes from setup.py, which leaves it out for a free-threaded CPython: its
+// Py_LIMITED_API (0x030B0000, abi3) comes from setup.py, which leaves it out for a free-threaded CPython: its
 // headers refuse the limited API, and that build is a wheel of its own.
 #include <Python.h>
 
@@ -1527,6 +1527,14 @@ inline bool read_integers(PyObject* seq, std::vector<Py_ssize_t>& out)
     return true;
 }
 
+// A Tensor of rank 0 holding `value`, in T's dtype: what a full reduction, a dot product of vectors or an index into
+// every axis answers (the array API's rank-0 array, where NumPy answers a scalar of its own).
+template <typename T>
+PyObject* rank0(T value)
+{
+    return wrap(any_tensor {numerical::tensor<T> {std::vector<std::size_t> {}, numerical::buffer<T>(1, value)}});
+}
+
 // The elements `starts[a] + k·steps[a]`, `k < counts[a]`, on every axis `a` of `t`, as a view (tensor::sliced) that
 // reads them where they lie: the axes with `keep[a]` are the result's, the others are indexed by one integer and
 // dropped; all of them dropped, the element itself.
@@ -1535,10 +1543,7 @@ PyObject* take_from(const numerical::tensor<T>& t, const std::vector<std::size_t
                     const std::vector<std::ptrdiff_t>& steps, const std::vector<std::size_t>& counts,
                     const std::vector<std::size_t>& keep)
 {
-    if (std::ranges::none_of(keep, [](std::size_t k) { return k != 0; })) { // every axis indexed: the element, a number
-        return from_scalar<T>(t(starts));
-    }
-    return wrap(any_tensor {t.sliced(starts, steps, counts, keep)});
+    return wrap(any_tensor {t.sliced(starts, steps, counts, keep)}); // every axis indexed: a rank-0 view
 }
 
 // _take(t, starts, steps, counts, keep) -> Tensor or number: the indexing behind Tensor.__getitem__, whose
@@ -1900,7 +1905,7 @@ template <typename T>
 PyObject* sum_or_mean(bool mean, const numerical::tensor<T>& t, Py_ssize_t axis)
 {
     if (axis < 0) { // + T {}: NumPy's add.reduce starts from +0, so its sum (and mean) of negative zeros is +0
-        return from_scalar<T>((mean ? numerical::mean(t) : numerical::sum(t)) + T {});
+        return rank0<T>((mean ? numerical::mean(t) : numerical::sum(t)) + T {});
     }
     const auto a {static_cast<std::size_t>(axis)};
     return wrap(any_tensor {mean ? numerical::mean(t, a) : numerical::sum(t, a)});
@@ -1910,7 +1915,7 @@ template <typename T>
 PyObject* extreme_of(bool largest, const numerical::tensor<T>& t, Py_ssize_t axis)
 {
     if (axis < 0) {
-        return from_scalar<T>(largest ? numerical::max(t) : numerical::min(t));
+        return rank0<T>(largest ? numerical::max(t) : numerical::min(t));
     }
     const auto a {static_cast<std::size_t>(axis)};
     return wrap(any_tensor {largest ? numerical::max(t, a) : numerical::min(t, a)});
@@ -1970,7 +1975,7 @@ PyObject* truth_of(bool any, const numerical::tensor<T>& t, Py_ssize_t axis)
                 }
             });
         }
-        return from_scalar(boolean {found.load() == any});
+        return rank0(boolean {found.load() == any});
     }
     const auto a {static_cast<std::size_t>(axis)};
     if (a >= shape.size()) {
@@ -2031,7 +2036,7 @@ inline PyObject* counted_trues(bool mean, const bool_tensor& t, Py_ssize_t axis)
             });
         }
         const auto total {static_cast<double>(std::accumulate(partial.begin(), partial.end(), std::size_t {0}))};
-        return from_scalar<double>(mean ? numerical::detail::divided_by_count(total, n) : total);
+        return rank0<double>(mean ? numerical::detail::divided_by_count(total, n) : total);
     }
     const auto                     a {static_cast<std::size_t>(axis)};
     const numerical::detail::axis_walk walk {numerical::detail::walk_along(t.shape(), a)};
@@ -3367,12 +3372,12 @@ inline bool element_count(const std::vector<std::size_t>& shape, std::size_t& to
 }
 
 // asarray's output dtype (a variant index) for a source of `element`: the requested one (`wanted`), else the
-// source's own when it is one of the four (float32, complex64, complex128), else float64; false with an error set
-// for a complex source asked as a real dtype.
+// source's own when a Tensor has it, else float64; false with an error set for a complex source asked as a real dtype.
 inline bool output_dtype(const element_type& element, std::optional<std::size_t> wanted, std::size_t& out)
 {
-    // An element's own dtype, as NumPy keeps it: complex64 and complex128, float32, bool; float64 for the rest
-    // (float64 itself and the integers, which have no dtype here).
+    // An element's own dtype, as NumPy keeps it: complex64 and complex128, float32, bool, int64 for the signed
+    // integers and the unsigned ones int64 holds; float64 for the rest (float64 itself, float16, and uint64, which
+    // int64 does not hold and which NumPy promotes beside int64 to float64).
     std::size_t own {0};
     if (element.kind == 'c') {
         own = element.size == 8 ? 3 : 1;
@@ -3382,6 +3387,9 @@ inline bool output_dtype(const element_type& element, std::optional<std::size_t>
     }
     else if (element.kind == 'b') {
         own = 4;
+    }
+    else if (element.kind == 'i' || (element.kind == 'u' && element.size < 8)) {
+        own = int_index;
     }
     out = wanted.value_or(own);
     if (element.kind == 'c' && (out == 0 || out == 2 || out == int_index)) {
@@ -3519,6 +3527,7 @@ inline bool gather_operand(const array_struct& view, int dtype, borrowed_operand
     case 0: gather_as(std::type_identity<double> {}); break;
     case 1: gather_as(std::type_identity<std::complex<double>> {}); break;
     case 2: gather_as(std::type_identity<float> {}); break;
+    case static_cast<int>(int_index): gather_as(std::type_identity<std::int64_t> {}); break;
     default: gather_as(std::type_identity<std::complex<float>> {}); break;
     }
     out.data = out.gathered.data();
@@ -3531,12 +3540,13 @@ inline bool gather_operand(const array_struct& view, int dtype, borrowed_operand
 // two or more elements together but the rows farther apart (every other row of a larger one) is read too, `out.ld`
 // their distance. A small strided array (up to gathered_most elements, aligned, in this machine's byte order) is
 // copied in C order instead, as the converting path would copy it, without the calls around it. `out.ld` is a
-// matrix's distance between its rows (its columns, column-major).
-inline bool borrow_operand(PyObject* obj, borrowed_operand& out, bool columns = false, bool rows_apart = false)
+// matrix's distance between its rows (its columns, column-major). With `integers`, an int64 Tensor or NumPy array is
+// read too (out.dtype int_index), for a caller that dispatches on it: the others take a dtype past 3 for complex64.
+inline bool borrow_operand(PyObject* obj, borrowed_operand& out, bool columns = false, bool rows_apart = false, bool integers = false)
 {
     if (PyObject_TypeCheck(obj, reinterpret_cast<PyTypeObject*>(sb::class_type<any_tensor>())) != 0) {
         const any_tensor* v {reinterpret_cast<sb::wrapper<any_tensor>*>(obj)->held};
-        if (v == nullptr || is_bool(*v) || is_int(*v)) { // a bool or int64 one: the converting path refuses it
+        if (v == nullptr || is_bool(*v) || (is_int(*v) && !integers)) { // a bool one, or an int64 one unasked: the converting path's
             return false;
         }
         out.owner = Py_NewRef(obj);
@@ -3591,7 +3601,8 @@ inline bool borrow_operand(PyObject* obj, borrowed_operand& out, bool columns = 
     }
     const char kind {usable ? view->typekind : '\0'};
     const int  size {usable ? view->itemsize : 0};
-    const int  dtype {kind == 'f' && size == 8 ? 0 : kind == 'c' && size == 16 ? 1 : kind == 'f' && size == 4 ? 2 : kind == 'c' && size == 8 ? 3 : -1};
+    const int  dtype {kind == 'f' && size == 8 ? 0 : kind == 'c' && size == 16 ? 1 : kind == 'f' && size == 4 ? 2 : kind == 'c' && size == 8 ? 3
+                      : integers && kind == 'i' && size == 8 ? static_cast<int>(int_index) : -1};
     if (dtype < 0 || (gatherable && !gather_operand(*view, dtype, out))) {
         Py_DECREF(capsule);
         return false;
@@ -3921,9 +3932,6 @@ inline std::optional<PyObject*> borrowed_product(PyObject* a, PyObject* b)
             default: product(std::type_identity<std::complex<float>> {}); break;
             }
         }
-        if (ranks[0] == 1 && ranks[1] == 1) { // two vectors give a number, as NumPy's
-            return visit_numeric([](const auto& t) { return from_scalar(t.data()[0]); }, *result);
-        }
         return wrap(std::move(*result));
     }
     catch (...) {
@@ -3931,7 +3939,7 @@ inline std::optional<PyObject*> borrowed_product(PyObject* a, PyObject* b)
     }
 }
 
-// _borrowed_product(a, b) -> Tensor, number or NotImplemented: numerical.matmul's product of operands read where they
+// _borrowed_product(a, b) -> Tensor or NotImplemented: numerical.matmul's product of operands read where they
 // lie (borrowed_product), NotImplemented when they cannot be, the caller then converting them.
 PyObject* module_borrowed_product(PyObject* /*self*/, PyObject* args); // in products.cpp
 
@@ -3977,7 +3985,8 @@ inline bool asarray_from_number(PyObject* obj, std::optional<std::size_t> wanted
     if (!complex_in && PyFloat_CheckExact(obj) == 0 && PyLong_Check(obj) == 0) {
         return false;
     }
-    if (wanted == int_index && PyLong_Check(obj) != 0) { // an int read as itself, exactly
+    // an int read as itself, exactly (a bool alone as a bool), as NumPy reads one: OverflowError past int64
+    if (PyLong_Check(obj) != 0 && (wanted == int_index || (!wanted && PyBool_Check(obj) == 0))) {
         const std::int64_t exact {PyLong_AsLongLong(obj)};
         *result = PyErr_Occurred() != nullptr ? nullptr : wrap(any_tensor {int_tensor {{}, numerical::buffer<std::int64_t> {exact}}});
         return true;
@@ -4049,20 +4058,23 @@ inline bool nested_values(PyObject*                          obj,
                    std::size_t                        depth,
                    std::vector<std::complex<double>>& values,
                    bool&                              complex_in,
-                   bool&                              all_bool)
+                   bool&                              all_bool,
+                   bool&                              all_integral)
 {
     if (depth < shape.size()) {
         if ((PyList_Check(obj) == 0 && PyTuple_Check(obj) == 0) || static_cast<std::size_t>(sequence_length(obj)) != shape[depth]) {
             return false;
         }
         for (std::size_t i {0}; i < shape[depth]; ++i) {
-            if (!nested_values(sequence_item(obj, static_cast<Py_ssize_t>(i)), shape, depth + 1, values, complex_in, all_bool)) {
+            if (!nested_values(sequence_item(obj, static_cast<Py_ssize_t>(i)), shape, depth + 1, values, complex_in, all_bool,
+                               all_integral)) {
                 return false;
             }
         }
         return true;
     }
-    all_bool = all_bool && PyBool_Check(obj) != 0;
+    all_bool     = all_bool && PyBool_Check(obj) != 0;
+    all_integral = all_integral && PyLong_Check(obj) != 0;
     if (PyComplex_Check(obj) != 0) {
         complex_in = true;
         values.emplace_back(PyComplex_RealAsDouble(obj), PyComplex_ImagAsDouble(obj));
@@ -4144,23 +4156,32 @@ inline PyObject* module_asarray_nested(PyObject* /*self*/, PyObject* args, PyObj
         if (!element_count(shape, total)) {
             Py_RETURN_NONE;
         }
-        if (wanted == int_index) { // int64: ints read exactly here, anything else by the Python reading
+        // int64, asked or by default (Python's ints, a list of them not empty): ints alone read exactly here; asked, any
+        // other leaf to the Python reading, by default to the walk below (floats, complex numbers, bools)
+        if (wanted == int_index || (!wanted && total > 0)) {
             numerical::buffer<std::int64_t> ints;
             ints.reserve(total);
-            if (!nested_ints(obj, shape, 0, ints)) {
+            if (nested_ints(obj, shape, 0, ints)) {
+                return wrap(any_tensor {int_tensor {std::move(shape), std::move(ints)}});
+            }
+            if (wanted) {
                 Py_RETURN_NONE;
             }
-            return wrap(any_tensor {int_tensor {std::move(shape), std::move(ints)}});
         }
         std::vector<std::complex<double>> values;
         values.reserve(total);
         bool complex_in {false};
         bool all_bool {true};
-        if (!nested_values(obj, shape, 0, values, complex_in, all_bool)) {
+        bool all_integral {true};
+        if (!nested_values(obj, shape, 0, values, complex_in, all_bool, all_integral)) {
             Py_RETURN_NONE;
         }
-        // Bools alone, at least one, are a bool array, as NumPy's; an empty list float64.
-        const bool  bools {all_bool && !values.empty()};
+        // Bools alone, at least one, are a bool array, as NumPy's; an empty list float64. Ints with bools among them,
+        // or one past int64, are the Python reading's (int64 exactly, or its OverflowError).
+        const bool bools {all_bool && !values.empty()};
+        if (!wanted && all_integral && !bools && !values.empty()) {
+            Py_RETURN_NONE;
+        }
         std::size_t out {0};
         if (!output_dtype(number_element(complex_in, bools), wanted, out)) {
             return nullptr;

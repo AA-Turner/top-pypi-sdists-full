@@ -390,8 +390,11 @@ class Client:
                 provider up with ``get_provider``. Also if ``kernel_line`` is not a
                 ``KernelLine``, or if ``lm_overrides`` is not a ``cmpnd.LMOverrides``.
             ValueError: If the program overrides ``forward``. Packaging cannot
-                rebuild a program's own code yet. Also if ``from_candidate`` is not
-                ``"op_RUN/ca_CANDIDATE"``.
+                rebuild a program's own code yet. Also if the module's class needs
+                constructor arguments, because the uploaded program builds it with
+                none, and if ``from_candidate`` is not ``"op_RUN/ca_CANDIDATE"``.
+            SourceCheckError: If the uploaded program does not import in the
+                isolated check ``cmpnd deploy <file>`` runs.
             DeployFailed: If the platform could not make the deployment ready.
             TimeoutError: If the deployment is not ready within ``timeout`` seconds.
         """
@@ -1234,8 +1237,8 @@ class Client:
     def deploy_candidate(self, run_id: str, candidate_id: str) -> dict[str, Any]:
         """Create the version of an optimization's program that runs one of its candidates.
 
-        The platform builds the version from the package of the deployment the run
-        started from, with the candidate appended, so nothing is uploaded. It runs on that
+        The version runs the files of the deployment the run started from, with the
+        candidate's instructions applied, so nothing is uploaded. It runs on that
         deployment's model, provider and kernel line, and no tag moves. The answer names
         the version's ``deployment_id`` and carries ``created``, which is false when the
         candidate already had a version::

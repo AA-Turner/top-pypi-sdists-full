@@ -8,7 +8,6 @@ command: `COMMAND_REFUSAL`. Line refs are `verl-project/verl@b17218ba58a6`. Why:
 
 from __future__ import annotations
 
-import asyncio
 import concurrent.futures
 import contextlib
 import contextvars
@@ -30,7 +29,7 @@ from .._live import LiveAttempts, refuse_commands
 from .readers import get_verdict
 from .rows import LIVE_KEY_FIELD, STOP_REASON_FIELD, TASK_KEY_FIELD, Split, get_scenario
 from .tool_loop import ROLLOUT_EVAL_FIELD, ROLLOUT_FIELD, open_recording, watch_tool_loop_imports
-from .wrapping import guard, guard_async, is_wrapped, make_install, set_wrapped
+from .wrapping import bind_joined, guard, guard_async, is_wrapped, make_install, set_wrapped, wait_for_join
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +48,9 @@ COMPUTE_SCORE = "_compute_score"
 #: How long an agent loop waits for its process to join the run (once per process, off the event loop) before it runs
 #: unrecorded; the worker's construction starts the join, so it is normally done long before the first loop.
 START_WAIT_SECONDS = 5.0
+#: What a loop that ran before the join landed leaves out (counted on `run.losses`, N2).
+UNJOINED_LOOP = ("agent loop's live row, tool files and built turns left out: it ran before this verl worker "
+                 "joined the run")
 
 
 
@@ -192,8 +194,8 @@ class VerlLive:
 
 def start_live() -> concurrent.futures.Future:
     """Join the launcher's run (`PROBE_RUN_ID`) as producer `verl-rollout`, once per process, on a thread of its own: the
-    join talks to the Probe service, and an agent loop runs on verl's event loop. Its result is None when Probe is off
-    here or the join failed (never retried)."""
+    join sends nothing (its lease registers in the background, N2), but an agent loop runs on verl's event loop. Its
+    result is None when Probe is off here or the join failed (never retried)."""
     global _START
     with _LOCK:
         if _START is not None:
@@ -211,20 +213,16 @@ def start_live() -> concurrent.futures.Future:
 async def get_live() -> VerlLive | None:
     """This process's live samples for an agent loop: waits at most `START_WAIT_SECONDS` for the join (never blocking
     the event loop); None when it is not done by then, Probe is off here, or the join failed."""
-    started = start_live()
-    if started.done():
-        return started.result()
-    try:
-        return await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(started)), START_WAIT_SECONDS)
-    except asyncio.TimeoutError:
-        return None
+    return await wait_for_join(start_live(), START_WAIT_SECONDS, unrecorded=UNJOINED_LOOP)
 
 
 def _join_run(started: concurrent.futures.Future) -> None:
     try:
         from probe.sdk.run.samples import attach_producer
 
-        run = attach_producer(ROLLOUT_PRODUCER, should_sample_hardware=False, should_capture_logs=False)
+        run = attach_producer(ROLLOUT_PRODUCER, should_sample_hardware=False, should_capture_logs=False,
+                              should_wait_for_server=False)  # N2: a slow server never leaves it unjoined
+        bind_joined(run)
         started.set_result(VerlLive(run))
     except Exception as exc:  # noqa: BLE001 -- fail open: the loops run unrecorded
         logger.warning("Probe could not record this verl agent loop worker's live samples; verl continues: %s", exc)

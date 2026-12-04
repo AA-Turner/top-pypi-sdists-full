@@ -83,8 +83,9 @@ jobs:
       if: steps.server.outputs.changed == 'false'
       env:
         GH_TOKEN: ${{ github.token }}
-      run: gh release download "u2-${{ steps.server.outputs.version }}" --pattern u2.apk \
-             --dir uiautomator2/assets --clobber
+      run: |
+        gh release download "u2-${{ steps.server.outputs.version }}" \
+          --pattern u2.apk --dir uiautomator2/assets --clobber
 
     # The build backend (hatchling + hatch-vcs) needs Python 3.10+;
     # the package itself still supports 3.8.
@@ -105,6 +106,21 @@ jobs:
     - name: Build
       run: |
         make build
+
+    # u2.apk is gitignored and only reaches the artifacts through the
+    # [tool.hatch.build] artifacts entry, so a broken or incomplete config
+    # would publish a package whose connect() raises FileNotFoundError. Check
+    # the real build output before it goes to PyPI.
+    - name: Verify u2.apk is packaged
+      run: |
+        set -euo pipefail
+        wheel=$(ls dist/*.whl)
+        sdist=$(ls dist/*.tar.gz)
+        # `grep -q` exits at the first match, so the producer dies of SIGPIPE
+        # and pipefail turns that into a red step. grep without -q reads to EOF.
+        unzip -l "$wheel" | grep 'uiautomator2/assets/u2.apk' > /dev/null
+        tar -tzf "$sdist" | grep 'uiautomator2/assets/u2.apk' > /dev/null
+        echo "u2.apk found in $wheel and $sdist"
 
     - name: Publish distribution 📦 to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1

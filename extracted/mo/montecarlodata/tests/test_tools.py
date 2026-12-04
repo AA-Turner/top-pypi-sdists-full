@@ -2,7 +2,44 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import montecarlodata.settings as settings
-from montecarlodata.tools import prompt_for_hidden_values
+from montecarlodata.tools import AdvancedOptions, prompt_for_hidden_values
+
+# Six names, so an unsorted set is very unlikely to come out in order by chance.
+_UNORDERED = ["zulu", "alpha", "mike_x", "bravo", "yankee", "charlie"]
+
+
+class AdvancedOptionsHelpTest(TestCase):
+    # The help text must not depend on set order, which changes between Python processes, or
+    # every `--help`, clidocs build and generated reference shows the names in a new order.
+
+    def test_mutually_exclusive_names_are_sorted(self):
+        option = AdvancedOptions(["--foo"], help="Foo.", mutually_exclusive_options=_UNORDERED)
+        self.assertEqual(
+            option.help,
+            "Foo. This option cannot be used with "
+            "'alpha', 'bravo', 'charlie', 'mike-x', 'yankee', and 'zulu'.",
+        )
+
+    def test_required_names_are_sorted(self):
+        option = AdvancedOptions(["--foo"], help="Foo.", required_with_options=_UNORDERED)
+        self.assertEqual(
+            option.help,
+            "Foo. This option requires setting "
+            "'alpha', 'bravo', 'charlie', 'mike-x', 'yankee', and 'zulu'.",
+        )
+
+    def test_values_with_required_options_are_sorted(self):
+        option = AdvancedOptions(
+            ["--foo"],
+            help="Foo.",
+            required_options_for_values=["bar"],
+            values_with_required_options=_UNORDERED,
+        )
+        self.assertEqual(
+            option.help,
+            "Foo. This option requires setting 'bar' when it is set to one of these values: "
+            "alpha, bravo, charlie, mike_x, yankee, zulu.",
+        )
 
 
 class PromptForHiddenValuesTest(TestCase):

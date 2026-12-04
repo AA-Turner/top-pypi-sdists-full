@@ -347,6 +347,37 @@ fn build_region_face(
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
+/// Fraction of the reachable tool-centre area that may be left uncut
+/// when deciding the pocket is converged.
+///
+/// `area_tolerance` is an absolute mm² budget, which cannot tell a
+/// harmless sliver from a machineable notch: on a 36 100 mm² pocket a
+/// caller-supplied 50 mm² lets a 13 × 10 mm island of floor through
+/// untouched.  Capping the budget at a fraction of the area actually
+/// being cleared makes the stopping point scale with the work instead
+/// of with an arbitrary constant.
+///
+/// 0.005 % clears such notches (measured: the demo pocket needs
+/// ≲ 3.6 mm², i.e. ≲ 0.01 % of its reachable area) while still
+/// forgiving the thin wall slivers the tolerance exists for.
+pub const AREA_TOLERANCE_FRACTION: f64 = 0.00005;
+
+/// Effective uncut-area budget for a run over `valid_total` reachable
+/// square millimetres.
+///
+/// The caller's [`AdaptiveClearingSpec::area_tolerance`] is honoured
+/// when it is already stricter than the fraction cap, so explicit
+/// tight values keep working; the cap only prevents a loose absolute
+/// budget from swallowing real material.
+pub fn effective_area_tolerance(requested: f64, valid_total: f64) -> f64 {
+    let cap = valid_total * AREA_TOLERANCE_FRACTION;
+    if valid_total > 0.0 {
+        requested.min(cap).max(0.0)
+    } else {
+        requested.max(0.0)
+    }
+}
+
 /// Target cut-area per unit distance for the engagement solver.
 ///
 /// Computes the exact crescent area (`disk(c2) − disk(c1)`) that falls
@@ -446,12 +477,22 @@ fn handle_stall(
     valid_total: f64,
 ) -> RaygeoResult<StallResult> {
     // Stall path: commit batch + clear blacklist (stuck already did).
+    //
+    // A wiped blacklist must mean real progress: at least one healthy
+    // step's worth of new material since the last resume.  A `> 0`
+    // check here lets float-noise slivers from a failed resume re-eligibilise
+    // the very candidate that just stalled, and the same point is then
+    // re-picked — and re-fails — for the rest of the run.
     if stalled {
         if *s.steps_since_batch > 0 {
             s.face.cleared.commit_batch_local();
             *s.steps_since_batch = 0;
         }
-        if s.face.cleared.total_area() - *s.last_resume_area > 0.0 {
+        let progress_target =
+            target_area_per_distance(opts.tool_radius, advance, step_length)
+                * step_length;
+        if s.face.cleared.total_area() - *s.last_resume_area >= progress_target
+        {
             s.resume_blacklist.clear();
         }
     }
@@ -600,7 +641,9 @@ fn handle_stall(
         .face
         .cleared
         .actionable_remaining(&s.face.stock_region, step_length * 1.5);
-    if clipped_remaining < opts.area_tolerance {
+    if clipped_remaining
+        < effective_area_tolerance(opts.area_tolerance, valid_total)
+    {
         dbg_log!(
             "EXIT  reason=converged(close-enough)  step_count={}  \
              resume_count={}  iter={}  frag_total={:.3}  \
@@ -691,7 +734,12 @@ pub fn adaptive_clearing(
     // ── 1. Pre-process ────────────────────────────────────────────
     let (valid_tool_area, valid_total) =
         compute_inset_region(&pocket_boundary, opts.tool_radius, &islands);
-    if valid_tool_area.is_empty() || valid_total <= opts.area_tolerance {
+    // Uncut-area budget for every convergence decision in this run: the
+    // caller's request, capped by a fraction of the reachable area so a
+    // loose absolute value cannot let a machineable notch stand.
+    let area_tolerance =
+        effective_area_tolerance(opts.area_tolerance, valid_total);
+    if valid_tool_area.is_empty() || valid_total <= area_tolerance {
         return Ok(AssemblyMeta {
             start: ToolPose {
                 pos: Point3D::ZERO,
@@ -907,8 +955,37 @@ pub fn adaptive_clearing(
         // should never block convergence even if `remaining_area`
         // is non-zero.  Wall-band slivers are the residual the
         // stepper chases without making progress.
-        let frag_total = face.cleared.total_area();
-        if frag_total >= valid_total - opts.area_tolerance && {
+        //
+        // The pre-check compares cleared area against `valid_total` for
+        // THIS run's boundary, so it must count only material inside
+        // that boundary.  A region-scoped pass inherits the whole face's
+        // fragments (see `clear_by_regions`), and summing them
+        // unfiltered lets a sibling region's progress pay for this one:
+        // the pass then exits on its first iteration believing the work
+        // is already done.  That is how the dumbbell example's second
+        // lobe was skipped outright.
+        // The pre-check compares cleared area against `valid_total` for
+        // THIS run's boundary, so it must count only material inside it.
+        // A region-scoped pass inherits the whole face's fragments (see
+        // `clear_by_regions`); summing them unfiltered lets a sibling
+        // region's progress pay for this one, and the pass exits on its
+        // first iteration believing the work is already done — which is
+        // how the dumbbell example's second lobe was skipped outright.
+        let frag_total = face
+            .cleared
+            .fragments()
+            .iter()
+            .flat_map(|f| {
+                get_polygons_group_intersection(
+                    std::slice::from_ref(f),
+                    &valid_tool_area,
+                )
+            })
+            .filter(|p| p.len() >= 3)
+            .map(|p| get_polygon_area(&p))
+            .sum::<f64>()
+            .min(valid_total);
+        if frag_total >= valid_total - area_tolerance && {
             // Material counts as actionable when the tool centre can reach
             // it at full depth: inside the valid tool-centre region and
             // deeper than the leave-behind width. Slivers in the wall band
@@ -930,7 +1007,7 @@ pub fn adaptive_clearing(
                     .filter(|p| p.len() >= 3)
                     .map(get_polygon_area)
                     .sum();
-            actionable < opts.area_tolerance
+            actionable < area_tolerance
         } {
             dbg_log!(
                 "EXIT  reason=converged  step_count={}  resume_count={}  \
@@ -1023,7 +1100,12 @@ pub fn adaptive_clearing(
                     face.cleared.commit_batch_local();
                     steps_since_batch = 0;
                 }
-                if face.cleared.total_area() - last_resume_area > 0.0 {
+                // Same bar as the stall path: only real progress (one
+                // healthy step's worth of new material) may re-eligibilise
+                // blacklisted resume candidates.
+                if face.cleared.total_area() - last_resume_area
+                    >= target_area_pd * step_length
+                {
                     resume_blacklist.clear();
                 }
                 stuck_triggered = true;
@@ -1134,12 +1216,13 @@ pub fn adaptive_clearing(
         );
         prev_pos = tool.pos;
         // Clear blacklist only when area growth since the last resume
-        // exceeds the engagement at the current tool position.  Tiny
-        // engagement-noise growth (a fraction of the tool disk overlapping
-        // the boundary) will not clear it, preventing repeated same-point
-        // resumes.
+        // reaches one healthy step's worth of new material.  The old
+        // yardstick — the engagement at the current tool position —
+        // reads zero at exactly the stalls the blacklist exists for,
+        // so float-noise slivers kept re-eligibilising the candidate
+        // that just failed, and the same point was re-picked forever.
         let area_growth = face.cleared.total_area() - last_resume_area;
-        if area_growth >= eng.area {
+        if area_growth >= target_area_pd * step_length {
             resume_blacklist.clear();
         }
     }
@@ -1202,10 +1285,25 @@ fn initial_pose(
     };
 
     let pos = poly[0];
-    let radial = pos - centre;
-    let radial_angle = radial.y.atan2(radial.x);
-    let tangent_angle =
-        normalize_angle_signed(radial_angle + std::f64::consts::FRAC_PI_2);
+    // The radial+90° tangent is only correct on circular rings: at a
+    // convex corner of a square/rectangular ring it bisects the corner
+    // and points straight into the interior, so the very first step
+    // lands deeply over-engaged and trips the resume machinery.  Use
+    // the ring's own edge direction instead — the first non-degenerate
+    // segment leaving `pos` is the local CCW frontier tangent, which
+    // the caller mirrors for CW cutting.
+    let tangent_angle = poly[1..]
+        .iter()
+        .find_map(|p| {
+            let d = p.distance(pos);
+            (d > 1e-9).then(|| (p.y - pos.y).atan2(p.x - pos.x))
+        })
+        .unwrap_or_else(|| {
+            let radial = pos - centre;
+            normalize_angle_signed(
+                radial.y.atan2(radial.x) + std::f64::consts::FRAC_PI_2,
+            )
+        });
 
     (Point3D::new(pos.x, pos.y, z), tangent_angle)
 }

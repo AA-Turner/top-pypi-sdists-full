@@ -23,7 +23,7 @@ from .events import (
     render_server_events,
     render_server_surfaces,
 )
-from .folder_copy import LIVE, TRACES
+from .folder_copy import LIVE, TRACES, make_file_render
 from .pane_api import render_pane_api_python, render_pane_api_typescript
 from .pins import render_pins_agent, render_pins_server, render_pins_typescript
 from .python import render_python
@@ -81,6 +81,8 @@ TARGETS = (
     *(Target(f"{LIVE.destination}/{name}", LIVE.make_render(name)) for name in LIVE.list_files()),
     # The trace client protocol for `probe client check` (vespper-fixes PR8): the models the traces route validates with.
     *(Target(f"{TRACES.destination}/{name}", TRACES.make_render(name)) for name in TRACES.list_files()),
+    # One rule for valid text (D19): the SDK makes every sample string valid UTF-8 with the server's own helper.
+    Target("agent/src/probe/generated/text.py", make_file_render("text.py")),
 )
 
 

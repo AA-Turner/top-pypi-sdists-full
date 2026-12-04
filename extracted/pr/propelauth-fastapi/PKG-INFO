@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: propelauth-fastapi
-Version: 4.5.0
+Version: 4.6.0
 Summary: A FastAPI library for managing authentication, backed by PropelAuth
 Project-URL: Homepage, https://github.com/propelauth/propelauth-fastapi
 Author-email: PropelAuth <support@propelauth.com>
@@ -9,7 +9,7 @@ License-File: LICENSE
 Requires-Python: >=3.10
 Requires-Dist: fastapi
 Requires-Dist: httpx>=0.28.1
-Requires-Dist: propelauth-py==4.5.0
+Requires-Dist: propelauth-py==4.6.0
 Requires-Dist: requests
 Description-Content-Type: text/markdown
 

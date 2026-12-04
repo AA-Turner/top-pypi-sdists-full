@@ -22,7 +22,7 @@ class PromotionItem:
     """
     Attributes:
         key (str):
-        code (str): Typed at checkout.
+        code (str): Typed at checkout, or claimed by link. An auto_apply row also applies with no code.
         headline (str):
         body (str):
         terms (str):
@@ -31,6 +31,8 @@ class PromotionItem:
         benefit (PromotionBenefit):
         eligible_products (list[str]):
         trial_state (PromotionItemTrialState):
+        auto_apply (bool | Unset): Applied automatically at the renewal after the paid months; the code is an
+            alternative, never a requirement.
         requires_line (None | str | Unset):
         requires_app (None | str | Unset):
         ends_at (datetime.datetime | None | Unset):
@@ -46,6 +48,7 @@ class PromotionItem:
     benefit: PromotionBenefit
     eligible_products: list[str]
     trial_state: PromotionItemTrialState
+    auto_apply: bool | Unset = UNSET
     requires_line: None | str | Unset = UNSET
     requires_app: None | str | Unset = UNSET
     ends_at: datetime.datetime | None | Unset = UNSET
@@ -71,6 +74,8 @@ class PromotionItem:
         eligible_products = self.eligible_products
 
         trial_state = self.trial_state.value
+
+        auto_apply = self.auto_apply
 
         requires_line: None | str | Unset
         if isinstance(self.requires_line, Unset):
@@ -108,6 +113,8 @@ class PromotionItem:
                 "trial_state": trial_state,
             }
         )
+        if auto_apply is not UNSET:
+            field_dict["auto_apply"] = auto_apply
         if requires_line is not UNSET:
             field_dict["requires_line"] = requires_line
         if requires_app is not UNSET:
@@ -141,6 +148,8 @@ class PromotionItem:
         eligible_products = cast(list[str], d.pop("eligible_products"))
 
         trial_state = PromotionItemTrialState(d.pop("trial_state"))
+
+        auto_apply = d.pop("auto_apply", UNSET)
 
         def _parse_requires_line(data: object) -> None | str | Unset:
             if data is None:
@@ -188,6 +197,7 @@ class PromotionItem:
             benefit=benefit,
             eligible_products=eligible_products,
             trial_state=trial_state,
+            auto_apply=auto_apply,
             requires_line=requires_line,
             requires_app=requires_app,
             ends_at=ends_at,

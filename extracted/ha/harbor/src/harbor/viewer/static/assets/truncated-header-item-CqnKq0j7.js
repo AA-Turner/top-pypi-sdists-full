@@ -1,0 +1,1 @@
+import{t as a}from"./index-BqrMZNCg.js";import{v as e}from"./index-B3q23qR0.js";const r="inline-block min-w-0 max-w-[12rem] truncate align-bottom sm:max-w-[16rem] md:max-w-[20rem] lg:max-w-[24rem]";function o({className:m,...t}){return a.jsx("span",{className:e(r,m),...t})}export{o as T,r as t};

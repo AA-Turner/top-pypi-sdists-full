@@ -24,6 +24,8 @@ class SiteVisitUsage:
             org_page_views (int): Billable page views across every site on the plan.
             org_allowance (int): The plan's allowance for this period. `-1` means unlimited.
             org_unlimited (bool):
+            org_metered (bool): Whether the plan meters page views at all (see `VisitUsage.metered`). False means no
+                allowance applies, so `org_over_limit` is always false.
             org_over_limit (bool): Whether the plan's allowance is exceeded. The site keeps serving either way.
     """
 
@@ -34,6 +36,7 @@ class SiteVisitUsage:
     org_page_views: int
     org_allowance: int
     org_unlimited: bool
+    org_metered: bool
     org_over_limit: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -52,6 +55,8 @@ class SiteVisitUsage:
 
         org_unlimited = self.org_unlimited
 
+        org_metered = self.org_metered
+
         org_over_limit = self.org_over_limit
 
         field_dict: dict[str, Any] = {}
@@ -65,6 +70,7 @@ class SiteVisitUsage:
                 "org_page_views": org_page_views,
                 "org_allowance": org_allowance,
                 "org_unlimited": org_unlimited,
+                "org_metered": org_metered,
                 "org_over_limit": org_over_limit,
             }
         )
@@ -88,6 +94,8 @@ class SiteVisitUsage:
 
         org_unlimited = d.pop("org_unlimited")
 
+        org_metered = d.pop("org_metered")
+
         org_over_limit = d.pop("org_over_limit")
 
         site_visit_usage = cls(
@@ -98,6 +106,7 @@ class SiteVisitUsage:
             org_page_views=org_page_views,
             org_allowance=org_allowance,
             org_unlimited=org_unlimited,
+            org_metered=org_metered,
             org_over_limit=org_over_limit,
         )
 

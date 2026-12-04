@@ -534,6 +534,15 @@ pub(crate) struct ChangedBuildTestCase {
     pub(crate) expected_before_plan: serde_json::Value,
 }
 
+/// A changed build written before its never-built, load and Python lists, read by this version.
+pub(crate) struct OlderChangedBuildTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) written: fn() -> serde_json::Value,
+    /// Reads the five lists in order: never built, loads, Python assets, changed, downstream.
+    pub(crate) read: fn(serde_json::Value) -> [Vec<String>; 5],
+    pub(crate) expected_lists: [&'static [&'static str]; 5],
+}
+
 pub(crate) struct HeldTargetTestCase {
     pub(crate) description: &'static str,
     pub(crate) watched: bool,
@@ -828,4 +837,51 @@ pub(crate) struct DriftedWorkerTestCase {
     pub(crate) requested: Vec<crate::runs::models::RunChange>,
     pub(crate) expected_status: crate::runs::models::RunStatus,
     pub(crate) expected_reason: Option<&'static str>,
+}
+
+/// A plan's location stops reporting at some point; time steps in 5-second increments from its request.
+pub(crate) struct StalledPlanTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Whether the location claims the plan when it is asked for.
+    pub(crate) claimed: bool,
+    /// The location reports progress every 5 seconds up to this second; `None` never reports any.
+    pub(crate) progress_until: Option<i64>,
+    /// The location instance checks in every 30 seconds up to this second; `None` never again.
+    pub(crate) check_ins_until: Option<i64>,
+    /// A read at this second still finds the plan waiting.
+    pub(crate) pending_at: i64,
+    /// The step that waiting read reports.
+    pub(crate) expected_step: Option<&'static str>,
+    /// A read at this second finds it failed with this message; `None` when it never fails.
+    pub(crate) expected_failure: Option<(i64, &'static str)>,
+}
+
+/// A writer holds the store past a plan's progress limit while its location pings, or has gone silent, as seen from the holding server or another one.
+pub(crate) struct WriterHoldStallTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Whether the location keeps reporting progress through the hold and after it.
+    pub(crate) pings: bool,
+    /// Whether reads, pings and stall checks go through a second server's own store handle.
+    pub(crate) second_server: bool,
+    /// Whether the hold ends in a commit; otherwise it is abandoned and rolls back.
+    pub(crate) commits: bool,
+    /// What a read at 100 seconds finds: `None` while the plan waits, else its failure message.
+    pub(crate) expected_failure: Option<&'static str>,
+}
+
+/// A stalled plan nobody reads, scanned by the watchdog within and after the silence.
+pub(crate) struct StalledWatchdogTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_code: &'static str,
+}
+
+/// A claimed republish whose location reports progress once and then stops.
+pub(crate) struct StalledRepublishTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_step: &'static str,
+    pub(crate) expected_error: &'static str,
 }

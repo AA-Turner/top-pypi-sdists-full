@@ -374,11 +374,13 @@ class PipelineTable:
     schema_name: str
     """The schema of the table."""
     rows_extracted: int | None
-    """Rows the extract step wrote for this table; `None` when not extracted."""
+    """Rows the extract step wrote for this table; `None` when not extracted or a SQL
+    model.
+    """
     rows_loaded: int | None
     """Rows that dlt prepared for loading for this table (normalized rows), once its
     load job completed. dlt does not report per-row load counts; `None` when the load
-    job failed or never ran.
+    job failed or never ran, and when it completed without a row count.
     """
     bytes_loaded: int | None
     """Bytes that dlt prepared for loading for this table (size of the normalized
@@ -423,8 +425,9 @@ class LoadPackage:
     """Jobs that failed."""
     total_rows_loaded: int
     """Rows that dlt prepared for loading in this package (normalized rows, or extracted
-    rows when normalize reported none). dlt does not report per-row load counts, so
-    this is set even when loading failed.
+    rows when normalize reported none), without the tables a SQL model loaded, which
+    dlt counts as one item each. dlt does not report per-row load counts, so this is
+    set even when loading failed.
     """
     total_bytes_loaded: int
     """Bytes that dlt prepared for loading in this package (size of the normalized
@@ -498,10 +501,11 @@ class PipelineRun(Entity[M]):
     duration_ms: int | None
     """`finished_at` − `started_at` in milliseconds."""
     total_rows_extracted: int
-    """Rows written by the extract step."""
+    """Rows written by the extract step, without SQL model items."""
     total_rows_loaded: int
-    """Rows that dlt prepared for loading in this run (normalized rows). dlt does not
-    report per-row load counts, so this is set even when loading failed.
+    """Rows that dlt prepared for loading in this run (normalized rows), without the
+    tables a SQL model loaded, which dlt counts as one item each. dlt does not report
+    per-row load counts, so this is set even when loading failed.
     """
     total_bytes_loaded: int
     """Bytes that dlt prepared for loading in this run (size of the normalized files).

@@ -27,6 +27,7 @@ from pgqueuer.adapters.persistence import (
 )
 from pgqueuer.adapters.persistence.query_helpers import cell, merge_tracing_headers
 from pgqueuer.domain import errors, models, types
+from pgqueuer.domain.payload import EnqueuePayload
 from pgqueuer.domain.schema import model as models_schema
 from pgqueuer.domain.schema.declaration import target
 from pgqueuer.domain.settings import DBSettings
@@ -64,6 +65,23 @@ def lost_capacity_slot_race(exc: Exception, slot_index: str) -> bool:
     return sqlstate.is_unique_violation(exc) and sqlstate.constraint_of(exc) == slot_index
 
 
+def cancellation_payloads(event: models.CancellationEvent) -> list[str]:
+    """Serialize *event* as NOTIFY payloads that each hold as many of its ids as fit."""
+    # Each id adds its JSON width and one comma. The first id of a payload has no comma.
+    base = len(event.model_copy(update={"ids": []}).model_dump_json().encode()) - 1
+    batches: list[list[types.JobId]] = [[]]
+    size = base
+    for job_id in event.ids:
+        width = len(to_json(job_id)) + 1
+        # PostgreSQL rejects a NOTIFY payload of 8000 bytes or more.
+        if size + width >= 8000:
+            batches.append([])
+            size = base
+        batches[-1].append(job_id)
+        size += width
+    return [event.model_copy(update={"ids": batch}).model_dump_json() for batch in batches]
+
+
 @dataclasses.dataclass
 class Queries:
     """High-level job-queue operations: schema install/upgrade, enqueue/dequeue, log, stats."""
@@ -89,7 +107,7 @@ class Queries:
     @classmethod
     def from_asyncpg_connection(
         cls,
-        connection: asyncpg.Connection,
+        connection: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy,
         settings: DBSettings | None = None,
     ) -> Queries:
         """Build Queries over an asyncpg connection."""
@@ -127,7 +145,12 @@ class Queries:
         )
 
     async def uninstall(self) -> None:
-        """Drop every PgQueuer schema object. Destructive."""
+        """Drop every PgQueuer schema object. Destructive.
+
+        Without db_schema, raise PgqException and drop nothing when search_path
+        resolves the queue table outside current_schema().
+        """
+        await schema_inspect.require_current_schema(self.driver, self.qbe.settings)
         await self.driver.execute(self.qbe.build_uninstall_query())
 
     async def schema_is_installed(self) -> bool:
@@ -213,8 +236,16 @@ class Queries:
         await self.apply_upgrade()
 
     async def alter_durability(self, durability: qb.Durability | None = None) -> None:
-        """Switch table durability to *durability* (default: configured) without data loss."""
-        await self.driver.execute("\n\n".join(self.qbe.build_alter_durability_query(durability)))
+        """Switch table durability to *durability* (default: configured) without data loss.
+
+        Each ALTER runs in its own transaction, so a rewrite locks only its own table.
+        A failed run can leave some tables switched. Run it again to finish.
+        """
+        query = self.qbe.build_unlogged_query()
+        rows = await self.driver.fetch(query.sql, *query.args)
+        live = {cell(row, "name", str): cell(row, "unlogged", bool) for row in rows}
+        for statement in self.qbe.build_alter_durability_query(durability, live):
+            await self.driver.execute(statement)
 
     async def optimize_autovacuum(self) -> None:
         """Apply autovacuum settings."""
@@ -317,7 +348,7 @@ class Queries:
     async def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -330,7 +361,7 @@ class Queries:
     async def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -368,7 +399,7 @@ class Queries:
     async def enqueue(
         self,
         entrypoint: str | list[str],
-        payload: bytes | None | list[bytes | None],
+        payload: EnqueuePayload | list[bytes | None],
         priority: int | list[int] = 0,
         execute_after: timedelta | None | list[timedelta | None] = None,
         dedupe_key: str | list[str | None] | None = None,
@@ -441,19 +472,22 @@ class Queries:
             await self.driver.execute(self.qbq.build_truncate_queue_query())
 
     async def mark_job_as_cancelled(self, ids: list[types.JobId]) -> None:
-        """Cancel *ids* and emit a cancellation NOTIFY.
+        """Cancel *ids* and emit the cancellation NOTIFYs.
 
         A ``queued`` or ``failed`` row is logged ``canceled`` and removed. A
         ``picked`` row stays until its worker logs the outcome, so the job keeps
-        its concurrency slot and dedupe key while the handler runs.
+        its concurrency slot and dedupe key while the handler runs. Its
+        ``cancel_requested`` is set, so a worker that claims it later does not run it.
         """
+        # The log query writes one row per input id, so each id must occur once.
+        unique_ids = list(dict.fromkeys(ids))
         await asyncio.gather(
             self.driver.execute(
                 self.qbq.build_log_job_query(),
-                ids,
-                ["canceled"] * len(ids),
-                [None] * len(ids),
-                [None] * len(ids),
+                unique_ids,
+                ["canceled"] * len(unique_ids),
+                [None] * len(unique_ids),
+                [None] * len(unique_ids),
             ),
             self.notify_job_cancellation(ids),
         )
@@ -579,16 +613,15 @@ class Queries:
         return [models.LogStatistics.model_validate(row) for row in rows]
 
     async def notify_job_cancellation(self, ids: list[types.JobId]) -> None:
-        """Emit a ``cancellation_event`` NOTIFY carrying *ids*."""
-        await self.driver.notify(
-            self.qbq.settings.channel,
-            models.CancellationEvent(
-                channel=self.qbq.settings.channel,
-                ids=ids,
-                sent_at=models.utc_now(),
-                type="cancellation_event",
-            ).model_dump_json(),
+        """Emit ``cancellation_event`` NOTIFYs that together carry *ids*."""
+        event = models.CancellationEvent(
+            channel=self.qbq.settings.channel,
+            ids=ids,
+            sent_at=models.utc_now(),
+            type="cancellation_event",
         )
+        for payload in cancellation_payloads(event):
+            await self.driver.notify(self.qbq.settings.channel, payload)
 
     async def notify_table_changed(self, operation: types.OPERATIONS) -> None:
         """Emit a ``table_changed_event`` NOTIFY, as the queue table trigger does."""
@@ -886,7 +919,7 @@ class SyncQueries:
     def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -899,7 +932,7 @@ class SyncQueries:
     def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -937,7 +970,7 @@ class SyncQueries:
     def enqueue(
         self,
         entrypoint: str | list[str],
-        payload: bytes | None | list[bytes | None],
+        payload: EnqueuePayload | list[bytes | None],
         priority: int | list[int] = 0,
         execute_after: timedelta | None | list[timedelta | None] = None,
         dedupe_key: str | list[str | None] | None = None,

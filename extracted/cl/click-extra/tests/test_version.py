@@ -34,6 +34,7 @@ from importlib import metadata
 from textwrap import dedent
 
 import click
+import extra_platforms
 import pytest
 
 from click_extra import (
@@ -77,6 +78,7 @@ from click_extra.version_facts import (
     env_summary,
     find_archival_file,
     find_git_root,
+    platform_label,
     read_archival,
     read_direct_url,
     resolve_build_time,
@@ -85,11 +87,12 @@ from click_extra.version_facts import (
     run_git,
 )
 
-from .conftest import skip_windows_colors
+from .conftest import commit_harvest, skip_windows_colors, skip_without_git
 
 # Regex matching the version with optional PEP 440 local version suffix for dev
-# versions (like "7.6.0.dev0+abc1234").
-_ver = re.escape(__version__) + r"(\+[a-f0-9]{4,40})?"
+# versions (like "7.6.0.dev0+abc1234"). The short hash of a SHA-256 repository
+# reaches 64 characters when `core.abbrev` turns abbreviation off.
+_ver = re.escape(__version__) + r"(\+[a-f0-9]{4,64})?"
 
 
 @skip_windows_colors
@@ -302,9 +305,16 @@ def test_build_time_honors_source_date_epoch(monkeypatch):
 
 
 @pytest.mark.parametrize("cmd_decorator", command_decorators(no_groups=True))
-def test_context_meta(invoke, cmd_decorator, assert_output_regex):
+def test_context_meta(invoke, cmd_decorator, git_repository, assert_output_regex):
+    """Every field reaches `ctx.meta`, the hashes of either object format included.
+
+    The Git fields come from `git_repository`, not from the checkout running the
+    tests.
+    """
+    commit_harvest(git_repository)
+
     @cmd_decorator
-    @version_option  # type: ignore[arg-type]
+    @version_option(fields={"git_repo_path": git_repository})
     @pass_context
     def version_metadata(ctx):
         for field in VersionOption.template_fields:
@@ -328,8 +338,8 @@ def test_context_meta(invoke, cmd_decorator, assert_output_regex):
             r"version = \S+\n"
             r"git_repo_path = .+\n"
             r"git_branch = .+\n"
-            r"git_long_hash = (?:[a-f0-9]{40}|None)\n"
-            r"git_short_hash = (?:[a-f0-9]{4,40}|None)\n"
+            r"git_long_hash = (?:[a-f0-9]{40}|[a-f0-9]{64}|None)\n"
+            r"git_short_hash = (?:[a-f0-9]{4,64}|None)\n"
             r"git_date = (?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}|None)\n"
             r"git_tag = \S+\n"
             r"git_tag_sha = None\n"
@@ -1154,7 +1164,7 @@ def test_dev_version_appends_git_hash(invoke, cmd_decorator):
     result = invoke(dev_cli, "--version", color=False)
     ver = strip_ansi(result.output).split("version ")[-1].strip()
     # Either plain dev version (no git) or with +hash suffix.
-    assert re.fullmatch(r"1\.0\.0\.dev1(\+[a-f0-9]{4,40})?", ver)
+    assert re.fullmatch(r"1\.0\.0\.dev1(\+[a-f0-9]{4,64})?", ver)
     assert result.exit_code == 0
 
 
@@ -1496,6 +1506,7 @@ def test_resolve_git_dirty(monkeypatch, status_output, expected):
     assert resolve_git_dirty() == expected
 
 
+@skip_without_git
 @pytest.mark.parametrize(
     ("branch", "expected"),
     (
@@ -1540,6 +1551,7 @@ def test_run_git_decodes_a_branch_name(tmp_path, branch, expected):
     assert run_git("rev-parse", "--abbrev-ref", "HEAD", cwd=tmp_path) == expected
 
 
+@skip_without_git
 def test_run_git_returns_nothing_or_raises_on_failure(tmp_path, monkeypatch):
     """A failing command returns `None`, or raises when asked to."""
     # A folder outside any repository: the command exits with an error.
@@ -1566,6 +1578,7 @@ def test_run_git_gives_up_after_its_timeout(tmp_path, monkeypatch):
     assert excinfo.value.timeout == pytest.approx(0.1)
 
 
+@skip_without_git
 def test_run_git_keeps_an_empty_last_field(tmp_path):
     """Only the final newline goes: the empty field ending a line stays.
 
@@ -1960,6 +1973,33 @@ def test_env_summary_joins_the_default_facts():
     """The one-line summary says what the version screen's default rows say."""
     facts = default_facts()
     assert env_summary() == f"Python {facts['Python']}, {facts['Platform']}"
+
+
+@pytest.mark.parametrize(
+    ("machine", "suffix"),
+    (
+        pytest.param(
+            extra_platforms.AARCH64, ", ARM64 (AArch64) machine", id="emulated"
+        ),
+        pytest.param(extra_platforms.X86_64, "", id="native"),
+        pytest.param(None, "", id="before-extra-platforms-15"),
+    ),
+)
+def test_platform_label_names_a_machine_that_differs(monkeypatch, machine, suffix):
+    """The label adds the machine when its architecture is not the interpreter's."""
+    monkeypatch.setattr(
+        extra_platforms, "current_platform", lambda: extra_platforms.WINDOWS
+    )
+    monkeypatch.setattr(
+        extra_platforms, "current_architecture", lambda: extra_platforms.X86_64
+    )
+    if machine:
+        monkeypatch.setattr(
+            extra_platforms, "machine_architecture", lambda: machine, raising=False
+        )
+    else:
+        monkeypatch.delattr(extra_platforms, "machine_architecture", raising=False)
+    assert platform_label() == f"Windows x86-64 (AMD64){suffix}"
 
 
 def test_screen_declines_when_too_narrow(terminal_width):

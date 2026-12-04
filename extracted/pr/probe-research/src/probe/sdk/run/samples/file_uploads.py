@@ -1,0 +1,114 @@
+"""One producer's sample files (bundles, spilled texts) through the run's artifact door. A file goes only once its
+bytes are stored or copied into the outbox; an upload that ended as a pointer row is handed to the outbox, which
+retries it (S2). Bundle names never repeat (D22)."""
+
+from __future__ import annotations
+
+import re
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ...artifact.filetype import kind_to_send
+from ..files.uploads import collect_unstored
+from ..losses import LossKind
+from .bundles import Bundle, get_artifact_kind
+from .prepare import get_spill_fields
+
+if TYPE_CHECKING:
+    from ..run import Run
+
+SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+class FileUploads:
+    """Uploads for one producer. ``record_failure(what, exc)`` is told of an upload that raised."""
+
+    def __init__(self, run: Run, producer: str, record_failure: Callable[[str, Exception], None]) -> None:
+        self._run = run
+        self._producer = producer
+        self._record_failure = record_failure
+        #: Where the producer's files wait until stored or queued, and stay when neither: the outbox's disk.
+        self.folder = Path(_get_spool_folder(run)) / "sample-bundles" / str(run.id) / SAFE_NAME.sub("_", producer)
+        #: Outbox op id -> the file it reads in place (no room to copy it): removed once the op is sent.
+        self._read_in_place: dict[str, Path] = {}
+
+    def upload_bundle(self, bundle: Bundle) -> bool:
+        """One closed bundle; True once its file may go. Its name carries the write epoch and its digest (D22): a
+        resume, a regrade or a backfill at the same step never reuses an earlier one's."""
+        kind = get_artifact_kind(bundle.kind)
+        name = (f"{kind}-{SAFE_NAME.sub('_', self._producer)}-e{self._run.write_epoch or 1}-step{bundle.step}"
+                f"-p{bundle.part}-{(bundle.sha256 or '')[:16]}.gz")  # fmt: skip
+        meta = {"sample_bundle": {"producer": self._producer, "step": bundle.step, "members": bundle.members}}
+        return self._send_file("upload_bundle", {"name": name, "path": str(bundle.path), "kind": kind,
+                                                 "content_type": "application/gzip", "step_index": bundle.step,
+                                                 "meta": meta})  # fmt: skip
+
+    def upload_text(self, path: Path, sha256: str, size: int) -> bool:
+        """One spilled text; True once its file may go."""
+        return self._send_file("log", get_spill_fields((path, sha256, size)))
+
+    def _send_file(self, what: str, fields: dict[str, Any]) -> bool:
+        """Upload one file; when that ended as a pointer row, hand it to the outbox. True when the file may go (its
+        bytes stored, or copied into the outbox); False keeps it, the outbox reading it in place or, when nothing
+        could take it, counted on `run.losses` with where it is and how to send it."""
+        self._remove_sent()
+        with collect_unstored() as unstored:
+            try:
+                self._run.log_artifact(**fields, strict=False)
+            except Exception as exc:  # noqa: BLE001 -- fail open: the outbox gets the file below
+                self._record_failure(what, exc)
+                unstored.append(fields["name"])
+        if not unstored:
+            return True
+        is_staged = self._queue_file(what, fields)
+        if is_staged is None:
+            self._run.losses.add(LossKind.SAMPLE_FILES, detail=(
+                f"not uploaded or queued; kept in {self.folder}: send each with "
+                f"`probe artifact log <file> --run {self._run.id}`"))  # fmt: skip
+        return bool(is_staged)
+
+    def _queue_file(self, what: str, fields: dict[str, Any]) -> bool | None:
+        """The file as an outbox upload, which retries it until stored (`probe outbox drain` sends it later from any
+        process): True when the outbox copied it, False when it reads it in place (a short disk), None when nothing
+        could take it."""
+        client = self._run._client
+        journal = getattr(client, "journal", None)
+        if journal is None:
+            return None
+        path = fields["path"]
+        try:
+            queued = journal.append_upload(
+                anchor="run", anchor_id=self._run.id, run_ref=self._run.id, name=fields["name"], src_path=path,
+                inline_hash=True, content_type=fields["content_type"], kind=kind_to_send(fields["kind"]),
+                meta=fields["meta"], step_index=fields.get("step_index"))  # fmt: skip
+        except Exception as exc:  # noqa: BLE001 -- the file stays, counted by the caller
+            self._record_failure(what, exc)
+            return None
+        if not queued.get("op_id"):
+            return None
+        if not queued.get("staged"):
+            self._read_in_place[queued["op_id"]] = Path(path)
+        after_enqueue = getattr(client, "_after_enqueue", None)
+        if callable(after_enqueue):
+            after_enqueue()
+        return bool(queued.get("staged"))
+
+    def _remove_sent(self) -> None:
+        """Remove each file the outbox read in place once its op is neither waiting nor failed: sent."""
+        if not self._read_in_place:
+            return
+        journal = self._run._client.journal
+        try:
+            open_ops = {op.get("op_id") for _, op in [*journal.pending(), *journal.failed()]}
+        except Exception:  # noqa: BLE001 -- unknown: keep every file
+            return
+        for op_id in [op_id for op_id in self._read_in_place if op_id not in open_ops]:
+            self._read_in_place.pop(op_id).unlink(missing_ok=True)
+
+
+def _get_spool_folder(run: Run) -> str:
+    journal = getattr(run._client, "journal", None)
+    folder = getattr(journal, "dir", None)
+    return str(folder) if folder else tempfile.gettempdir()

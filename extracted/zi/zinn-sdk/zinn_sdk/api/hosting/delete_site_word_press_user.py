@@ -8,13 +8,21 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     site_id: UUID,
     wp_user_id: str,
+    *,
+    reassign_to: str | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["reassign_to"] = reassign_to
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "delete",
@@ -22,6 +30,7 @@ def _get_kwargs(
             site_id=quote(str(site_id), safe=""),
             wp_user_id=quote(str(wp_user_id), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -87,6 +96,7 @@ def sync_detailed(
     wp_user_id: str,
     *,
     client: AuthenticatedClient | Client,
+    reassign_to: str | Unset = UNSET,
 ) -> Response[Any | Error]:
     """Delete an account from a site's WordPress.
 
@@ -97,10 +107,15 @@ def sync_detailed(
     `404` for a site with no vendor hosting package, and for an id that is not on it. Requires
     `sites.view` and `sites.panel_access`.
 
+    The account's posts are never deleted with it: they go to `reassign_to` when given (another account
+    on this site, `422` for the account being removed or an unknown id), otherwise to an administrator
+    that remains.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         wp_user_id (str):
+        reassign_to (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -113,6 +128,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         site_id=site_id,
         wp_user_id=wp_user_id,
+        reassign_to=reassign_to,
     )
 
     response = client.get_httpx_client().request(
@@ -127,6 +143,7 @@ def sync(
     wp_user_id: str,
     *,
     client: AuthenticatedClient | Client,
+    reassign_to: str | Unset = UNSET,
 ) -> Any | Error | None:
     """Delete an account from a site's WordPress.
 
@@ -137,10 +154,15 @@ def sync(
     `404` for a site with no vendor hosting package, and for an id that is not on it. Requires
     `sites.view` and `sites.panel_access`.
 
+    The account's posts are never deleted with it: they go to `reassign_to` when given (another account
+    on this site, `422` for the account being removed or an unknown id), otherwise to an administrator
+    that remains.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         wp_user_id (str):
+        reassign_to (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,6 +176,7 @@ def sync(
         site_id=site_id,
         wp_user_id=wp_user_id,
         client=client,
+        reassign_to=reassign_to,
     ).parsed
 
 
@@ -162,6 +185,7 @@ async def asyncio_detailed(
     wp_user_id: str,
     *,
     client: AuthenticatedClient | Client,
+    reassign_to: str | Unset = UNSET,
 ) -> Response[Any | Error]:
     """Delete an account from a site's WordPress.
 
@@ -172,10 +196,15 @@ async def asyncio_detailed(
     `404` for a site with no vendor hosting package, and for an id that is not on it. Requires
     `sites.view` and `sites.panel_access`.
 
+    The account's posts are never deleted with it: they go to `reassign_to` when given (another account
+    on this site, `422` for the account being removed or an unknown id), otherwise to an administrator
+    that remains.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         wp_user_id (str):
+        reassign_to (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,6 +217,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         site_id=site_id,
         wp_user_id=wp_user_id,
+        reassign_to=reassign_to,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -200,6 +230,7 @@ async def asyncio(
     wp_user_id: str,
     *,
     client: AuthenticatedClient | Client,
+    reassign_to: str | Unset = UNSET,
 ) -> Any | Error | None:
     """Delete an account from a site's WordPress.
 
@@ -210,10 +241,15 @@ async def asyncio(
     `404` for a site with no vendor hosting package, and for an id that is not on it. Requires
     `sites.view` and `sites.panel_access`.
 
+    The account's posts are never deleted with it: they go to `reassign_to` when given (another account
+    on this site, `422` for the account being removed or an unknown id), otherwise to an administrator
+    that remains.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         wp_user_id (str):
+        reassign_to (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -228,5 +264,6 @@ async def asyncio(
             site_id=site_id,
             wp_user_id=wp_user_id,
             client=client,
+            reassign_to=reassign_to,
         )
     ).parsed

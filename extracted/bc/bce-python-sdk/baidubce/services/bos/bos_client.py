@@ -2602,24 +2602,43 @@ class BosClient(BceBaseClient):
         return self._send_request(
             http_methods.GET, params={b'userQuota': b''}, config=config,)
     
-    @required(max_bucket_count=(int), max_capacity_mega_bytes=(int, ))
-    def put_user_quota(self, max_bucket_count, max_capacity_mega_bytes, config=None):
+    def put_user_quota(self, max_bucket_count=None, max_capacity_mega_bytes=None,
+                       max_object_count=None, config=None):
         """
-        put user quota
-
+        put user quota, at least one of the quota fields should be specified
+        
         :type max_bucket_count: int
         :param max_bucket_count: max bucket count
 
         :type max_capacity_mega_bytes: long
         :param max_capacity_mega_bytes: max capacity mega bytes
 
+        :type max_object_count: int
+        :param max_object_count: max object count
+
         :param config:
         :return:
         """
+
+        user_quota = {}
+        for name, value in (
+                ('maxBucketCount', max_bucket_count),
+                ('maxCapacityMegaBytes', max_capacity_mega_bytes),
+                ('maxObjectCount', max_object_count)):
+            if value is not None:
+                if not isinstance(value, compat.integer_types):
+                    raise TypeError('arg "%s" = %r does not match %s' %
+                                    (name, value, compat.integer_types))
+                user_quota[name] = value
+
+        if not user_quota:
+            raise ValueError('at least one of max_bucket_count, '
+                             'max_capacity_mega_bytes, max_object_count '
+                             'should be specified')
+
         return self._send_request(
             http_methods.PUT,
-            body=json.dumps({'maxBucketCount': max_bucket_count, 
-                            'maxCapacityMegaBytes': max_capacity_mega_bytes}),
+            body=json.dumps(user_quota),
             params={b'userQuota': b''}, config=config)
 
     def delete_user_quota(self, config=None):
@@ -3099,6 +3118,228 @@ class BosClient(BceBaseClient):
                                   config=config)
 
     @staticmethod
+    def _build_object_set_quota(storage_quota, object_count_quota):
+        quota = {}
+        for name, value in (
+                ('storageQuota', storage_quota),
+                ('objectCountQuota', object_count_quota)):
+            if value is not None:
+                if not isinstance(value, compat.integer_types):
+                    raise TypeError('arg "%s" = %r does not match %s' %
+                                    (name, value, compat.integer_types))
+                quota[name] = value
+        return quota
+
+    @required(bucket_name=(bytes, str), path_level=compat.integer_types)
+    def put_bucket_object_set_configuration(self, bucket_name, path_level,
+                                            storage_quota=None, object_count_quota=None,
+                                            config=None):
+        """
+        put bucket object set configuration
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :type path_level: int
+        :param path_level: fixed depth of object set prefix, range [1, 5],
+                           can only be modified when there is no object set in the bucket
+
+        :type storage_quota: int
+        :param storage_quota: default storage quota (bytes) of every object set, 0 means unlimited,
+                              None means keep the current value unchanged
+
+        :type object_count_quota: int
+        :param object_count_quota: default object count quota of every object set, 0 means unlimited,
+                                   None means keep the current value unchanged
+
+        :return:**Http Response**
+        """
+        body = {'pathLevel': path_level}
+        body.update(BosClient._build_object_set_quota(storage_quota, object_count_quota))
+        return self._send_request(http_methods.PUT,
+                                  bucket_name,
+                                  body=json.dumps(body),
+                                  params={b'objectsetconfiguration': b''},
+                                  headers={http_headers.CONTENT_TYPE: http_content_types.JSON},
+                                  config=config)
+
+    @required(bucket_name=(bytes, str))
+    def get_bucket_object_set_configuration(self, bucket_name, config=None):
+        """
+        get bucket object set configuration
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :return:**Http Response**, contains path_level, storage_quota, object_count_quota
+        """
+        return self._send_request(http_methods.GET,
+                                  bucket_name,
+                                  params={b'objectsetconfiguration': b''},
+                                  config=config)
+
+    @required(bucket_name=(bytes, str), object_set_name=(bytes, str))
+    def put_object_set(self, bucket_name, object_set_name, config=None):
+        """
+        create an object set, object set must be enabled on the bucket
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :type object_set_name: string
+        :param object_set_name: object set name, e.g. 'a/b/c/', its depth must
+                                match the path_level of the bucket
+
+        :return:**Http Response**
+        """
+        return self._send_request(http_methods.PUT,
+                                  bucket_name,
+                                  params={b'objectset': b'', b'ObjectSetName': object_set_name},
+                                  config=config)
+
+    @required(bucket_name=(bytes, str), object_set_name=(bytes, str))
+    def get_object_set(self, bucket_name, object_set_name, config=None):
+        """
+        get basic info of an object set
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :type object_set_name: string
+        :param object_set_name: object set name
+
+        :return:**Http Response**, contains object_set.object_set_name
+        """
+        return self._send_request(http_methods.GET,
+                                  bucket_name,
+                                  params={b'objectset': b'', b'ObjectSetName': object_set_name},
+                                  config=config)
+
+    @required(bucket_name=(bytes, str), object_set_name=(bytes, str))
+    def delete_object_set(self, bucket_name, object_set_name, config=None):
+        """
+        delete an object set, only the object set metadata is deleted,
+        objects belonging to the object set are kept.
+        All object sets must be deleted before the bucket can be deleted.
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :type object_set_name: string
+        :param object_set_name: object set name
+
+        :return:**Http Response**
+        """
+        return self._send_request(http_methods.DELETE,
+                                  bucket_name,
+                                  params={b'objectset': b'', b'ObjectSetName': object_set_name},
+                                  config=config)
+
+    @required(bucket_name=(bytes, str), object_set_name=(bytes, str))
+    def get_object_set_storage(self, bucket_name, object_set_name, config=None):
+        """
+        get storage usage and object count of an object set, grouped by storage class
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :type object_set_name: string
+        :param object_set_name: object set name
+
+        :return:**Http Response**, contains total_storage_stat, standard_storage_stat,
+                 standard_ia_storage_stat, cold_storage_stat, archive_storage_stat,
+                 maz_standard_storage_stat, maz_standard_ia_storage_stat,
+                 maz_cold_storage_stat, each has storage and object_count
+        """
+        return self._send_request(http_methods.GET,
+                                  bucket_name,
+                                  params={b'objectsetstorage': b'', b'ObjectSetName': object_set_name},
+                                  config=config)
+
+    @required(bucket_name=(bytes, str))
+    def list_object_sets(self, bucket_name, prefix=None, max_keys=None, marker=None,
+                         config=None):
+        """
+        list object sets of the bucket
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :type prefix: string
+        :param prefix: only list object sets with this prefix
+
+        :type max_keys: int
+        :param max_keys: max number of object sets returned, default and max is 1000
+
+        :type marker: string
+        :param marker: list object sets after this marker, use next_marker of last response
+
+        :return:**Http Response**, contains object_sets, is_truncated, next_marker
+        """
+        params = {b'objectsets': b''}
+        if prefix is not None:
+            params[b'prefix'] = prefix
+        if max_keys is not None:
+            params[b'max-keys'] = max_keys
+        if marker is not None:
+            params[b'marker'] = marker
+        return self._send_request(http_methods.GET,
+                                  bucket_name,
+                                  params=params,
+                                  config=config)
+
+    @required(bucket_name=(bytes, str), object_set_name=(bytes, str))
+    def put_object_set_quota(self, bucket_name, object_set_name,
+                             storage_quota=None, object_count_quota=None, config=None):
+        """
+        put quota of an object set, at least one of the quota fields should be specified
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :type object_set_name: string
+        :param object_set_name: object set name
+
+        :type storage_quota: int
+        :param storage_quota: storage quota in bytes, range [0, 2^63-1], 0 means unlimited,
+                              None means keep the current value unchanged
+
+        :type object_count_quota: int
+        :param object_count_quota: object count quota, range [0, 2^63-1], 0 means unlimited,
+                                   None means keep the current value unchanged
+
+        :return:**Http Response**
+        """
+        body = BosClient._build_object_set_quota(storage_quota, object_count_quota)
+        if not body:
+            raise ValueError('at least one of storage_quota, object_count_quota '
+                             'should be specified')
+        return self._send_request(http_methods.PUT,
+                                  bucket_name,
+                                  body=json.dumps(body),
+                                  params={b'objectsetquota': b'', b'ObjectSetName': object_set_name},
+                                  headers={http_headers.CONTENT_TYPE: http_content_types.JSON},
+                                  config=config)
+
+    @required(bucket_name=(bytes, str), object_set_name=(bytes, str))
+    def get_object_set_quota(self, bucket_name, object_set_name, config=None):
+        """
+        get quota of an object set
+
+        :type bucket_name: string
+        :param bucket_name: bucket name
+
+        :type object_set_name: string
+        :param object_set_name: object set name
+
+        :return:**Http Response**, contains storage_quota, object_count_quota
+        """
+        return self._send_request(http_methods.GET,
+                                  bucket_name,
+                                  params={b'objectsetquota': b'', b'ObjectSetName': object_set_name},
+                                  config=config)
+
+    @staticmethod
     def _prepare_object_headers(
             content_length=None,
             content_md5=None,
@@ -3388,45 +3629,51 @@ class BosClient(BceBaseClient):
         if hasattr(body, 'tell') and hasattr(body, 'seek'):
             body_initial_offset = body.tell()
         try:
-            return bce_http_client.send_request(
-                config, bce_v1_signer.sign, [handler.parse_error, body_parser],
-                http_method, path, body, headers, params)
-        except BceHttpClientError as ex:
-            last_exception = ex
-            e = ex
-
-        original_path = path
-        # retry backup endpoint
-        if e is not None and config.backup_endpoint is not None \
-                         and BosClient._need_retry_backup_endpoint(e.last_error):
             try:
-                if body_initial_offset is not None:
-                    body.seek(body_initial_offset)
-                _logger.debug(b'Retry for backup endpoint error code: %s.', e.status_code)
-                path = BosClient._get_path(config, bucket_name, key, True)
                 return bce_http_client.send_request(
                     config, bce_v1_signer.sign, [handler.parse_error, body_parser],
-                    http_method, path, body, headers, params, True)
+                    http_method, path, body, headers, params)
             except BceHttpClientError as ex:
                 last_exception = ex
                 e = ex
 
-        # retry for bos error
-        if e is not None and BosClient._need_retry_for_bos(config, e.last_error):
-            try:
-                if body_initial_offset is not None:
-                    body.seek(body_initial_offset)
-                _logger.debug(b'Retry for BOS error code: %s.', e.status_code)
-                return bce_http_client.send_request(
-                    config, bce_v1_signer.sign, [handler.parse_error, body_parser],
-                    http_method, original_path, body, headers, params)
-            except BceHttpClientError as ex:
-                last_exception = ex
-                e = ex
+            original_path = path
+            # retry backup endpoint
+            if e is not None and config.backup_endpoint is not None \
+                             and BosClient._need_retry_backup_endpoint(e.last_error):
+                try:
+                    if body_initial_offset is not None:
+                        body.seek(body_initial_offset)
+                    _logger.debug(b'Retry for backup endpoint error code: %s.', e.status_code)
+                    path = BosClient._get_path(config, bucket_name, key, True)
+                    return bce_http_client.send_request(
+                        config, bce_v1_signer.sign, [handler.parse_error, body_parser],
+                        http_method, path, body, headers, params, True)
+                except BceHttpClientError as ex:
+                    last_exception = ex
+                    e = ex
 
-        if last_exception is None:
-            raise
-        raise last_exception
+            # retry for bos error
+            if e is not None and BosClient._need_retry_for_bos(config, e.last_error):
+                try:
+                    if body_initial_offset is not None:
+                        body.seek(body_initial_offset)
+                    _logger.debug(b'Retry for BOS error code: %s.', e.status_code)
+                    return bce_http_client.send_request(
+                        config, bce_v1_signer.sign, [handler.parse_error, body_parser],
+                        http_method, original_path, body, headers, params)
+                except BceHttpClientError as ex:
+                    last_exception = ex
+                    e = ex
+
+            if last_exception is None:
+                raise
+            raise last_exception
+        finally:
+            # Tracebacks reference this frame even when a later retry succeeds.
+            # Drop local exception references without discarding diagnostic tracebacks.
+            del last_exception
+            del e
 
 class SelectMessage(object):
     """

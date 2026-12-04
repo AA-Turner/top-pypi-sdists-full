@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime
 from typing import Annotated
@@ -12,9 +13,10 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, FiniteFloat
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.text import keep_text_end, measure_text_bytes
 from .record import Record
 from .evidence import CompactEvidence, GradeStatus
-from .outcome import SampleOutcome, SampleSplit, validate_drop_reason
+from .outcome import SampleOutcome, SampleSplit, ShownSplit, TolerantSplit, validate_drop_reason
 from .provenance import Generation, Scorer, Sha256
 from .result import (
     MAX_FAILURE_REASON_CHARS,
@@ -37,6 +39,8 @@ MAX_TURN_TEXT_BYTES = 64 * 1024
 #: Lifecycle events on the row; past it they go in the log bundle.
 MAX_EVENTS = 256
 MAX_EXTRAS_BYTES = 16 * 1024
+#: What extras over `MAX_EXTRAS_BYTES` are stored as: `{key: {bytes, sha256}}` of what was sent.
+EXTRAS_CUT_KEY = "probe_cut"
 #: Log files, and output files, one sample names (the trial's manifest lists every file).
 MAX_TRIAL_FILES = 256
 MAX_TRIAL_PATH_CHARS = 1024
@@ -49,9 +53,8 @@ Verdict = Annotated[bool | None, BeforeValidator(to_verdict)]
 
 
 def check_log_tail(value: str) -> str:
-    if len(value.encode("utf-8")) > MAX_LOG_TAIL_BYTES:
-        raise ValueError("log_tail is over 4 KiB: keep the last 4 KiB, the full log goes in the bundle")
-    return value
+    """Cut, never refused (D20): the last 4 KiB (the full log goes in the bundle)."""
+    return keep_text_end(value, MAX_LOG_TAIL_BYTES)
 
 
 LogTail = Annotated[str, AfterValidator(check_log_tail)]
@@ -63,20 +66,27 @@ def measure_turn_text(turns: list[Turn]) -> int:
     for turn in turns:
         for message in turn.messages:
             texts = [message.content, message.reasoning or "", *(call.arguments for call in message.tool_calls)]
-            size += sum(len(text.encode("utf-8")) for text in texts)
+            size += sum(measure_text_bytes(text) for text in texts)
     return size
 
 
 def check_turn_text(turns: list[Turn]) -> list[Turn]:
-    if measure_turn_text(turns) > MAX_TURN_TEXT_BYTES:
-        raise ValueError("turn text is over 64 KiB: send the turns as turns_blob")
-    return turns
+    """Cut, never refused (D20): past 64 KiB of inline text (a producer sends longer as `turns_blob`), the last turns
+    that fit, as the SDK keeps them when it cannot spill a blob; `turn_count` still says how many there were."""
+    size, first = 0, len(turns)
+    while first > 0 and size + measure_turn_text(turns[first - 1:first]) <= MAX_TURN_TEXT_BYTES:
+        first -= 1
+        size += measure_turn_text(turns[first:first + 1])
+    return turns[first:]
 
 
 def check_extras(value: dict) -> dict:
-    if len(json.dumps(value, default=str).encode("utf-8")) > MAX_EXTRAS_BYTES:
-        raise ValueError("extras are over 16 KiB: put large arrays in the token bundle")
-    return value
+    """Cut, never refused (D20): extras over 16 KiB become a note of their size and digest (large arrays belong in
+    the token bundle)."""
+    text = json.dumps(value, default=str, sort_keys=True)
+    if len(text) <= MAX_EXTRAS_BYTES:  # ASCII (`ensure_ascii`): a character is a byte
+        return value
+    return {EXTRAS_CUT_KEY: {"bytes": len(text), "sha256": hashlib.sha256(text.encode("ascii")).hexdigest()}}
 
 
 Turns = Annotated[list[Turn], AfterValidator(check_turn_text)]
@@ -252,7 +262,7 @@ class Sample(Record):
     #: A framework that splits one attempt into training rows (Miles compaction, SkyRL step-wise): row i of n.
     segment: int | None = Field(default=None, ge=0)
     segment_count: int | None = Field(default=None, ge=1)
-    split: SampleSplit = SampleSplit.TRAIN
+    split: TolerantSplit = ShownSplit.TRAIN
 
     # The episode (one play of an environment on one task) and the branch (dashboard-redesign D7). A producer sends
     # what it knows; the server stores the rest by their old meaning (`derive_episode_key` and its twins).

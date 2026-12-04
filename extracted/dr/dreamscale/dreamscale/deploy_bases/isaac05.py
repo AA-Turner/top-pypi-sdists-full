@@ -12,18 +12,20 @@ from dreamscale_core.isaac05_deploy import CONTEXT_FRAMES, MAX_MODEL_HORIZON
 
 from dreamscale.control import ControlPlaneClient
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     ExportedBase,
     Fact,
-    Rtc,
+    Presentation,
     Session,
-    Show,
     cli,
     cmd,
+    create_flags,
+    option_flag,
 )
+from dreamscale.deploy_bases.presentation import prefix_part, preset_parts
 
 NAME = "isaac05-base"
 PUBLIC = "isaac0.5"
@@ -44,21 +46,14 @@ def isaac05_robot_line(checkpoint: dict) -> str:
     """One line for an Isaac 0.5 deployment: robot, widths, geometry, context and RTC. Before
     its build reads the export, a row holds only what its create sent."""
     spec = checkpoint.get("embodiment") or {}
-    parts = ["Isaac 0.5"]
-    if spec.get("preset"):
-        parts.append(CLI.presets.get(spec["preset"], "Custom"))
-    if spec.get("state_dim") is not None:
-        parts.append(cmd._widths(spec))
+    parts = preset_parts("Isaac 0.5", CLI.presets, spec)
     if spec.get("model_horizon") is not None:
         parts.append(f"{spec.get('executed_actions')} of {spec['model_horizon']} actions at "
-                     f"{cmd._hz(spec.get('action_hz'))} Hz")
+                     f"{cmd.hz_text(spec.get('action_hz'))} Hz")
     if spec.get("n_obs_steps") is not None:
         frames = spec["n_obs_steps"]
         parts.append(f"{frames} frame{'s' if frames != 1 else ''} per camera")
-    if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
-        parts.append(f"RTC {rtc}")
-    elif not checkpoint.get("rtc_method") and spec.get("trained_rtc_max_delay"):
-        parts.append(f"trained with RTC (up to {spec['trained_rtc_max_delay']} actions)")
+    parts.extend(prefix_part(checkpoint, show_training=True))
     return " · ".join(parts)
 
 
@@ -129,36 +124,38 @@ def run_add_isaac05(*, repo: str, revision=None, name=None, hf_token=None, prese
     the actions it executes per chunk (1 to the export's horizon, up to 64; default follows
     the export) and its RTC (default: trained where the export trained it, with every prefix
     row it trained, else off)."""
-    folder = cmd._local_source(repo, NAME)
+    folder = cmd.local_source(repo, NAME)
     if folder and (revision or hf_token):
-        raise cmd._invalid("a local folder has no Hub revision or token",
+        raise cmd.invalid_deployment("a local folder has no Hub revision or token",
                            "omit --revision and --hf-token")
-    region = cmd._check_region(client_factory, NAME, "Isaac 0.5", region, print_fn=print_fn)
+    region = cmd.check_region(client_factory, NAME, "Isaac 0.5", region, print_fn=print_fn)
     if preset not in (None, *CLI.presets):
-        raise cmd._invalid("--preset is bimanual_yam, so101 or custom for Isaac 0.5",
+        raise cmd.invalid_deployment("--preset is bimanual_yam, so101 or custom for Isaac 0.5",
                            "pass --preset bimanual_yam|so101, or --camera key=view ...")
     if rtc not in (None, "off", "trained", "test_time"):
-        raise cmd._invalid("Isaac 0.5 runs RTC off, trained or test_time",
+        raise cmd.invalid_deployment("Isaac 0.5 runs RTC off, trained or test_time",
                            "use --rtc off, --rtc trained or --rtc test_time")
     if rtc_prefix is not None and rtc == "off":
-        raise cmd._invalid("--rtc-prefix goes with RTC on", "omit --rtc-prefix, or --rtc off")
+        raise cmd.invalid_deployment(
+            "--rtc-prefix goes with RTC on", "omit --rtc-prefix, or --rtc off",
+        )
     if context is not None and context not in CONTEXT_FRAMES:
-        raise cmd._invalid("--context is 1 or 3 frames per camera",
+        raise cmd.invalid_deployment("--context is 1 or 3 frames per camera",
                            "pass --context 3 (the default) or --context 1")
     if executed is not None and not 1 <= executed <= MAX_MODEL_HORIZON:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"--executed is 1-{MAX_MODEL_HORIZON} actions per chunk",
             f"pass --executed 1-{MAX_MODEL_HORIZON}",
         )
     token = None if folder else cmd.hugging_face.token(hf_token)
     if folder:
-        found = cmd._inspect_local(client_factory, folder, print_fn, base=NAME)
+        found = cmd.inspect_local(client_factory, folder, print_fn, base=NAME)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME,
         )
     if found.get("source_format") != "isaac05":
-        raise cmd._invalid("the server did not read an Isaac 0.5 export",
+        raise cmd.invalid_deployment("the server did not read an Isaac 0.5 export",
                            "update the SDK and retry")
     for line in isaac05_found_lines(found):
         print_fn(line)
@@ -169,23 +166,25 @@ def run_add_isaac05(*, repo: str, revision=None, name=None, hf_token=None, prese
         and horizon > 0
         and executed > horizon
     ):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"this export outputs {horizon} actions per chunk, so --executed must be 1-{horizon}",
             f"pass --executed 1-{horizon}",
         )
     trained = _trained(found)
     method = rtc or ("trained" if rtc_prefix is not None else None)
     if method == "trained" and not trained:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "this export records no prefix training, so it can't run trained RTC",
             "omit --rtc (it runs RTC off)",
         )
     if method == "trained" and rtc_prefix is not None and not 1 <= rtc_prefix <= trained:
-        raise cmd._invalid(f"the RTC prefix is 1-{trained} actions (what the export was trained "
-                           "on)", f"pass --rtc-prefix 1-{trained}")
+        raise cmd.invalid_deployment(
+            f"the RTC prefix is 1-{trained} actions (what the export was trained on)",
+            f"pass --rtc-prefix 1-{trained}",
+        )
     presets = found.get("presets") or {}
     if preset in ("bimanual_yam", "so101") and not presets.get(preset):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"this export has no {CLI.presets[preset]} statistics to run that preset with",
             "fine-tune on the robot's own data, or pass --camera key=view ... --dataset NAME",
         )
@@ -205,7 +204,7 @@ def run_add_isaac05(*, repo: str, revision=None, name=None, hf_token=None, prese
     if embodiment.get("preset") in (None, "custom") and not (
         embodiment.get("cameras") and embodiment.get("policy_state_dataset")
     ):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "name the robot this export runs on",
             "pass --preset bimanual_yam|so101, or --camera key=view (repeated, in the order "
             "your robot sends them) and --dataset NAME (the statistics it was trained with)",
@@ -213,7 +212,7 @@ def run_add_isaac05(*, repo: str, revision=None, name=None, hf_token=None, prese
     source = found.get("source") or found.get("request") or {}
     local = {}
     if folder:
-        upload_id = cmd._upload_checkpoint(client_factory, folder, found, print_fn, base_model=NAME)
+        upload_id = cmd.upload_checkpoint(client_factory, folder, found, print_fn, base_model=NAME)
         local = {"upload_id": upload_id, "source_format": "isaac05", "shown": str(folder.root)}
         repo, name = None, name or folder.label
     else:
@@ -241,16 +240,15 @@ def _isaac05_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str
         else f'drive it from Python: dreamscale.connect("{PUBLIC}", '
         f'deployment="{checkpoint_id}"), then policy.next_action(...)'
     )
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is an Isaac 0.5 deployment for {built_for}, not {embodiment.label}",
         fix, cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
     )
 
 
-def _create_isaac05(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
-                    rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
-                    region_fallback=None) -> None:
-    from dreamscale.checkpoints_cmd import KEEP_WARM_VALUES, parse_cameras, parse_region
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
+    from dreamscale.checkpoints_cmd import parse_cameras, parse_region
 
     own = ("context", "dataset", "chunk", "executed", "rtc")
     unsupported = [key for key, value in given.items() if value is not None and key not in own]
@@ -258,14 +256,11 @@ def _create_isaac05(*, repo, given, preset, camera, hz, path, executed, steps, j
                     if value is not None]
     if unsupported:
         raise cli.typer.BadParameter(
-            f"{cli._flag(unsupported[0])} doesn't apply to Isaac 0.5: the export records its "
+            f"{option_flag(unsupported[0])} doesn't apply to Isaac 0.5: the export records its "
             "widths and statistics. Pass --preset or --camera and --dataset, --hz, --executed, "
             "--context, --rtc and --rtc-prefix."
         )
-    if keep_warm is not None and keep_warm not in KEEP_WARM_VALUES:
-        raise cli.typer.BadParameter(
-            f"use one of {', '.join(KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
-        )
+    create_flags.validate_keep_warm(keep_warm)
     if given.get("chunk") is not None and executed is not None:
         raise cli.typer.BadParameter("--chunk is --executed's older name: pass one of them")
     try:
@@ -275,27 +270,21 @@ def _create_isaac05(*, repo, given, preset, camera, hz, path, executed, steps, j
         cameras = parse_cameras(camera)
     except ValueError as error:
         raise cli.typer.BadParameter(str(error)) from None
-    result: dict = {}
-    cli._run(
-        lambda **kwargs: result.update(run_add_isaac05(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, preset=preset,
-        cameras=cameras, dataset=given.get("dataset"), hz=hz,
-        executed=executed if executed is not None else given.get("chunk"),
-        context=given.get("context"), rtc=None if rtc is None else rtc.strip().lower(),
-        rtc_prefix=rtc_prefix, region=region, wait=wait, keep_warm=keep_warm, slug=slug,
-        region_fallback=region_fallback,
-    )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "preset": preset,
+        "cameras": cameras,
+        "dataset": given.get("dataset"),
+        "hz": hz,
+        "executed": executed if executed is not None else given.get("chunk"),
+        "context": given.get("context"),
+        "rtc": None if rtc is None else rtc.strip().lower(),
+        "rtc_prefix": rtc_prefix,
+        "region": region,
+    }
 
 
 def runner(embodiment, checkpoint_id, row, model):
     return _isaac05_runner_model(embodiment, checkpoint_id, row)
-
-
-def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> dict:
-    return cmd._set_prefix_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn,
-                               label="Isaac 0.5")
 
 
 EXPORTED = ExportedBase(
@@ -310,18 +299,29 @@ CATALOG_EXPORTED = ExportedBase(
     "dreamscale.policy.isaac05_deployment:catalog_runtime_contract",
 )
 BASE = DeployBase(
-    family="isaac05", name=NAME, label="Isaac 0.5", cli=CLI,
-    aliases=(PUBLIC, "isaac05"), creates_as=PUBLIC,
-    create=Create(command=_create_isaac05),
-    show=Show(robot_line=isaac05_robot_line, facts=_isaac05_facts, lists_rtc=True),
-    detect=Detect(as_itself=True, found_lines=isaac05_found_lines),
-    rtc=Rtc(set=set_rtc),
-    session=Session(
-        exported=EXPORTED, runner=runner,
-        # Perceptron's Isaac-0.5-YAM, -SO100_101 and -LIBERO as catalog models on Dreamscale
-        # Labs' deployments: a session carries its deployment's block and runs async by default
-        # (replanning with training-time RTC; `--mode sync` runs each chunk to its end; DSL-617).
-        catalog_exports={"isaac05-yam": CATALOG_EXPORTED, "isaac05-so101": CATALOG_EXPORTED,
-                         "isaac05-libero": CATALOG_EXPORTED},
+    family="isaac05",
+    name=NAME,
+    label="Isaac 0.5",
+    cli=CLI,
+    aliases=(PUBLIC, "isaac05"),
+    creates_as=PUBLIC,
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=isaac05_robot_line,
+            facts=_isaac05_facts,
+            found_lines=isaac05_found_lines,
+        ),
+        runtime=Session(
+            exported=EXPORTED, runner=runner,
+            # Perceptron's Isaac-0.5-YAM, -SO100_101 and -LIBERO as catalog models on Dreamscale
+            # Labs' deployments: a session carries its deployment's block and runs async by
+            # default (training-time RTC; `--mode sync` runs each chunk to its end; DSL-617).
+            catalog_exports={"isaac05-yam": CATALOG_EXPORTED, "isaac05-so101": CATALOG_EXPORTED,
+                             "isaac05-libero": CATALOG_EXPORTED},
+        ),
+        checkpoint=CheckpointImport(
+            f"{__name__}:run_add_isaac05", _create_options, accepts_path=False,
+        ),
+        legacy_trained_rtc=True,
     ),
 )

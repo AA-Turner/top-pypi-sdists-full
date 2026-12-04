@@ -80,7 +80,8 @@ fn next_level(current: &[F128]) -> Vec<F128> {
             let stage = &mut stage[..destination.len()];
             let start = 4 * ROWS * task;
             let stage = products_into(&current[start..start + 4 * stage.len()], stage);
-            Stream::new().copy(destination, stage);
+            // SAFETY: the region drops at the end of this statement, before anything else accesses what it copies.
+            unsafe { Stream::new() }.copy(destination, stage);
         });
     } else {
         products_into(&current[..4 * full_rows], &mut next[..full_rows]);
@@ -395,7 +396,8 @@ impl QuaternaryLayerState {
         // `slot.len()` being one the compiler cannot fold away.
         #[cfg(target_arch = "x86_64")]
         let window = |base: usize, destination: &mut [MaybeUninit<F128>]| {
-            let stream = Stream::new();
+            // SAFETY: the region drops at the end of this scope, before anything else accesses what it copies.
+            let stream = unsafe { Stream::new() };
             let mut rows = folded(base, destination.len() / 4);
             for slot in destination.chunks_mut(8) {
                 let mut both = [F128::ZERO; 8];
@@ -481,7 +483,8 @@ impl QuaternaryLayerState {
                 .filter(|(_, ones)| !ones)
                 .fold([F128::ZERO; 4], |acc, (run, _)| add4(acc, eq.sum(run, summand)));
             // The next round reads the destination; this round reads only the local stage.
-            let stream = Stream::new();
+            // SAFETY: the region drops at the end of this scope, before anything else accesses what it copies.
+            let stream = unsafe { Stream::new() };
             let len = 4 * (end_row - 2 * first);
             // SAFETY: tasks own disjoint ranges of the output.
             unsafe { stream.copy(dst.slice(8 * first, len), &stage[..len]) };
@@ -746,7 +749,8 @@ mod vertical {
         let ones = inputs.each_ref().map(|input| coarsen(input.ones, 1));
         let task = |i: usize| {
             let (t, first) = tasks[i];
-            let stream = Stream::new();
+            // SAFETY: the region drops at the end of this scope, before anything else accesses what it copies.
+            let stream = unsafe { Stream::new() };
             let mut message = Message::new(eq, first);
             for g in first..(first + TASK).min(n_out[t]) {
                 // Identity rows fold to identity rows, which add nothing, and their
@@ -812,14 +816,14 @@ pub struct Products {
 /// A sumcheck round's grind: its polynomial is `eq` times a product of four lines, degree five. In the bus's last
 /// layer the challenge is also a coordinate of `ζ`, which the table sumcheck's zerocheck reads, one more: six, as
 /// many bits.
-pub const ROUND_GRIND: u32 = fiat_shamir::grinding_bits(4 + 1);
-const _: () = assert!(fiat_shamir::grinding_bits(4 + 1 + 1) == ROUND_GRIND);
+pub const ROUND_GRIND: u32 = verifier::grinding_bits(4 + 1);
+const _: () = assert!(verifier::grinding_bits(4 + 1 + 1) == ROUND_GRIND);
 
 /// The grind before a layer's `y`, its `step` coordinates: the children's multilinear has degree `step` in them.
 /// The last layer's are `ζ`'s first coordinates, which the bus's zerocheck also reads, `step` more (every table
 /// sumcheck spans at least two variables, the KECCAK table's floor).
 pub fn y_grind(step: usize, last: bool) -> u32 {
-    fiat_shamir::grinding_bits((step << usize::from(last)) as u128)
+    verifier::grinding_bits((step << usize::from(last)) as u128)
 }
 
 /// Prove the bus's identity-padded grand products as one RLC-batched radix-four GKR: push, pull, then count. Push
@@ -847,7 +851,7 @@ pub(crate) fn prove_products(leaves: [Leaves; N_BUS_TREES], ps: &mut ProverState
 
     let mut layer = mu;
     while layer > 0 {
-        ps.grind(fiat_shamir::grinding_bits(N_BUS_TREES as u128 - 1));
+        ps.grind(verifier::grinding_bits(N_BUS_TREES as u128 - 1));
         let lambda = ps.sample();
         let round_count = mu - layer;
         if layer % 2 == 1 {

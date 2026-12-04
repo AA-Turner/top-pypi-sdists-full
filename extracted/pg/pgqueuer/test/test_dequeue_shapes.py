@@ -1,7 +1,7 @@
 """Dequeue SQL shape follows the concurrency gates in use.
 
 The rendered SQL of every shape is snapshotted under test/query_shapes/ so a
-change to the composition machinery shows up in review as a plain SQL diff.
+change to the dequeue functions shows up in review as a plain SQL diff.
 Regenerate after an intended change with:
 
     PGQUEUER_UPDATE_SNAPSHOTS=1 uv run pytest test/test_dequeue_shapes.py
@@ -9,6 +9,7 @@ Regenerate after an intended change with:
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import os
 import re
@@ -21,12 +22,14 @@ import pytest
 
 from pgqueuer import db, queries
 from pgqueuer.adapters.persistence import qb
-from pgqueuer.adapters.persistence.composer import ComposedQuery
-from pgqueuer.adapters.persistence.dequeue import DequeueArgs, DequeueShape, dequeue_shape
+from pgqueuer.adapters.persistence.dequeue import block
+from pgqueuer.adapters.persistence.query_helpers import ComposedQuery
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 
-SNAPSHOT_DIR = Path(__file__).parent / "query_shapes"
+
+def snapshot_dir() -> Path:
+    return Path(__file__).parent / "query_shapes"
 
 
 def pinned_builder() -> qb.QueryQueueBuilder:
@@ -58,20 +61,20 @@ def update_snapshots() -> bool:
 
 
 @pytest.mark.parametrize(
-    ("concurrency_limits", "global_limit", "expected"),
+    ("concurrency_limits", "global_limit", "snapshot"),
     [
-        ([0], None, DequeueShape.no_gates),
-        ([0, 2], None, DequeueShape.entrypoint_gate),
-        ([0], 3, DequeueShape.global_gate),
-        ([2], 3, DequeueShape.both_gates),
+        ([0], None, "no_gates"),
+        ([0, 2], None, "entrypoint_gate"),
+        ([0], 3, "global_gate"),
+        ([2], 3, "both_gates"),
     ],
 )
 def test_dequeue_shape_follows_the_configured_gates(
     concurrency_limits: list[int],
     global_limit: int | None,
-    expected: DequeueShape,
+    snapshot: str,
 ) -> None:
-    args = DequeueArgs(
+    query = pinned_builder().build_dequeue_query(
         batch_size=10,
         entrypoints=[QueueEntrypoint(f"ep{i}") for i in range(len(concurrency_limits))],
         concurrency_limits=concurrency_limits,
@@ -79,20 +82,20 @@ def test_dequeue_shape_follows_the_configured_gates(
         global_concurrency_limit=global_limit,
         heartbeat_timeout=timedelta(seconds=30),
     )
-    assert dequeue_shape(args) is expected
+    assert query.sql + "\n" == (snapshot_dir() / f"dequeue_{snapshot}.sql").read_text()
 
 
 @pytest.mark.parametrize(
     ("shape", "concurrency_limit", "global_limit"),
     [
-        (DequeueShape.no_gates, 0, None),
-        (DequeueShape.entrypoint_gate, 2, None),
-        (DequeueShape.global_gate, 0, 3),
-        (DequeueShape.both_gates, 2, 3),
+        ("no_gates", 0, None),
+        ("entrypoint_gate", 2, None),
+        ("global_gate", 0, 3),
+        ("both_gates", 2, 3),
     ],
 )
 def test_dequeue_sql_matches_snapshot(
-    shape: DequeueShape,
+    shape: str,
     concurrency_limit: int,
     global_limit: int | None,
 ) -> None:
@@ -101,7 +104,7 @@ def test_dequeue_sql_matches_snapshot(
     placeholders = {int(n) for n in re.findall(r"\$(\d+)", query.sql)}
     assert placeholders == set(range(1, len(query.args) + 1))
 
-    path = SNAPSHOT_DIR / f"dequeue_{shape.value}.sql"
+    path = snapshot_dir() / f"dequeue_{shape}.sql"
     expected = query.sql + "\n"
     if update_snapshots():
         path.write_text(expected)
@@ -126,7 +129,7 @@ def test_dequeue_template_cache_is_not_part_of_the_builder_value() -> None:
     builder = pinned_builder()
     compose(2, 3, builder)
     assert builder == pinned_builder()
-    assert "dequeue_templates" not in repr(builder)
+    assert "dequeue_texts" not in repr(builder)
 
 
 def test_dequeue_args_are_rebound_every_call() -> None:
@@ -172,6 +175,45 @@ def test_dequeue_rejects_mismatched_concurrency_limits() -> None:
             global_concurrency_limit=None,
             heartbeat_timeout=timedelta(seconds=30),
         )
+
+
+def test_block_dedents_to_the_left_margin() -> None:
+    assert block("\n    SELECT 1\n    FROM jobs\n") == "SELECT 1\nFROM jobs"
+
+
+def test_block_keeps_indentation_relative_within_the_block() -> None:
+    nested = """
+        SELECT id FROM (
+            SELECT id FROM jobs
+        ) inner_jobs
+    """
+    assert block(nested) == "SELECT id FROM (\n    SELECT id FROM jobs\n) inner_jobs"
+
+
+@pytest.mark.parametrize("gate", ["WHERE priority > 0", ""])
+def test_block_drops_the_line_an_elided_clause_leaves_behind(gate: str) -> None:
+    # A clause only some query shapes carry sits on its own line; when it
+    # renders empty, the line goes too, so no blank line splits the statement.
+    rendered = block(f"""
+        SELECT id
+        FROM jobs
+        {gate}
+        ORDER BY id
+    """)
+    assert "\n\n" not in rendered
+    assert rendered.splitlines()[-1] == "ORDER BY id"
+
+
+def test_block_measures_the_margin_without_the_elided_line() -> None:
+    # The whitespace an elided clause leaves is shorter than the block's indent;
+    # dedent must ignore it, or every other line ends up under-indented.
+    assert block("\n        SELECT 1\n  \n        FROM jobs\n") == "SELECT 1\nFROM jobs"
+
+
+def test_composed_query_is_immutable() -> None:
+    query = ComposedQuery(sql="SELECT 1", args=())
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        query.sql = "SELECT 2"  # type: ignore[misc]
 
 
 @pytest.mark.parametrize(

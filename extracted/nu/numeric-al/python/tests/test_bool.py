@@ -227,14 +227,14 @@ class Reductions(unittest.TestCase):
                 with self.subTest(name=name, shape=shape, axis=axis, keepdims=keepdims, dtype=str(source.dtype)):
                     got = getattr(numerical, name)(operand, axis=axis, keepdims=keepdims)
                     every = axis is None or (isinstance(axis, tuple) and len(axis) == len(shape))
-                    if every and not keepdims:  # a number, as sum's; along some axes a Tensor, of rank 0 at least
-                        self.assertIs(got, bool(expected))
+                    if every and not keepdims:  # a rank-0 Tensor, as sum's (the array API's; NumPy's a scalar)
+                        self.assertEqual((got.dtype, got.shape, bool(got)), ("bool", (), bool(expected)))
                     else:
                         self.assertEqual(got.dtype, "bool")
                         self.assertEqual(got.shape, np.shape(expected))
                         self.assertTrue(np.array_equal(np.asarray(got), expected))
         mask = numerical.asarray([[True, False]], "bool")
-        self.assertIs(mask.any(), True)
+        self.assertIs(bool(mask.any()), True)
         self.assertEqual(mask.all(axis=0).tolist(), [True, False])
         empty = numerical.zeros((2, 0), "bool")
         for name, axis in itertools.product(("max", "min"), (None, 1)):
@@ -249,12 +249,13 @@ class Reductions(unittest.TestCase):
             expected = getattr(np, name)(x, axis=axis)
             with self.subTest(name=name, axis=axis):
                 got = getattr(numerical, name)(mask, axis=axis)
+                kind = {"max": "bool", "min": "bool", "sum": "int64"}.get(name, "float64")  # NumPy's dtypes
                 if axis in (0, 1):  # along one of the two axes; every axis gives a number
                     self.assertTrue(np.array_equal(np.asarray(got), expected))
-                    self.assertEqual(got.dtype, "bool" if name in ("max", "min") else "float64")
-                else:
+                    self.assertEqual(got.dtype, kind)
+                else:  # every axis: a rank-0 Tensor of that dtype
                     self.assertEqual(got, expected)
-                    self.assertIsInstance(got, bool if name in ("max", "min") else float)
+                    self.assertEqual((got.dtype, got.shape), (kind, ()))
 
 
 @unittest.skipIf(np is None, "NumPy not installed")
@@ -285,7 +286,7 @@ class Conversions(unittest.TestCase):
         self.assertEqual(numerical.ones(2, dtype="bool").tolist(), [True, True])
         self.assertEqual(numerical.full((1, 2), True).dtype, "bool")
         self.assertEqual(numerical.full(2, 3j, "bool").tolist(), [True, True])
-        self.assertEqual(numerical.eye(3, "bool").tolist(), np.eye(3, dtype=bool).tolist())
+        self.assertEqual(numerical.eye(3, dtype="bool").tolist(), np.eye(3, dtype=bool).tolist())
         self.assertEqual(numerical.asarray([1.0, 0.0], "bool").tolist(), [True, False])
         self.assertEqual(numerical.asarray(2.0, "bool").tolist(), True)
         self.assertEqual(repr(numerical.asarray([True, False], "bool")), "numerical.Tensor([True, False], dtype=bool)")
@@ -309,12 +310,12 @@ class Conversions(unittest.TestCase):
                 got = numerical.asarray(source)
                 self.assertEqual(got.dtype, "bool")
                 self.assertTrue(np.array_equal(np.asarray(got), np.asarray(source)))
-        for source, dtype in (([], "float64"), ([True, 1], "float64"), ([True, 2.5], "float64"), ([True, 1j], "complex128"),
-                              (1, "float64"), (np.int8([1]), "float64")):
+        for source, dtype in (([], "float64"), ([True, 1], "int64"), ([True, 2.5], "float64"), ([True, 1j], "complex128"),
+                              (1, "int64"), (np.int8([1]), "int64")):
             with self.subTest(source=source):
                 self.assertEqual(numerical.asarray(source).dtype, dtype)
                 self.assertEqual(numerical.asarray(source).dtype, str(np.asarray(source).dtype)
-                                 if np.asarray(source).dtype.kind not in "iu" else "float64")
+                                 if np.asarray(source).dtype.kind not in "iu" else "int64")
 
     def test_a_bool_array_like_is_computed_on_as_float64(self):
         # A function that computes reads a bool array-like as float64, as NumPy's arithmetic and linear algebra do;
@@ -351,7 +352,7 @@ class Conversions(unittest.TestCase):
     def test_a_mask_is_indexed_reshaped_and_transposed_as_any_tensor(self):
         x = np.array([[[True, False], [False, False]], [[True, True], [False, True]]])
         mask = numerical.asarray(x, "bool")
-        self.assertIs(mask[1, 0, 1], True)
+        self.assertEqual((mask[1, 0, 1].shape, mask[1, 0, 1].item()), ((), True))  # an index into every axis: rank 0
         self.assertEqual(mask[:, 1].tolist(), x[:, 1].tolist())
         self.assertEqual(mask[..., None].shape, (2, 2, 2, 1))
         self.assertEqual(mask.reshape(4, 2).tolist(), x.reshape(4, 2).tolist())
@@ -366,13 +367,13 @@ class Conversions(unittest.TestCase):
         mask = numerical.asarray(x, "bool")
         for offset in (-2, -1, 0, 1, 2, 5):
             with self.subTest(offset=offset):
-                got = numerical.diagonal(mask, offset=offset)
+                got = numerical.linalg.diagonal(mask, offset=offset)
                 self.assertEqual(got.dtype, "bool")
                 self.assertEqual(got.tolist(), np.linalg.diagonal(x, offset=offset).tolist())
                 self.assertEqual(mask.diagonal(offset, 1, 2).tolist(), x.diagonal(offset, 1, 2).tolist())
-                trace = numerical.trace(mask, offset=offset)  # the trues counted, as a float64 (sum's convention)
-                self.assertEqual(trace.dtype, "float64")
-                self.assertEqual(trace.tolist(), np.linalg.trace(x, offset=offset).astype(float).tolist())
+                trace = numerical.linalg.trace(mask, offset=offset)  # the trues counted, an int64 as NumPy's
+                self.assertEqual(trace.dtype, "int64")
+                self.assertEqual(trace.tolist(), np.linalg.trace(x, offset=offset).tolist())
         self.assertIs(numerical.conj(mask), mask)
         self.assertEqual(mask.conj().tolist(), x.tolist())
 
@@ -388,9 +389,25 @@ class KeptOutOfTheArithmetic(unittest.TestCase):
                 expected = op(x, other)
                 with self.subTest(other=other, op=op.__name__):
                     got = op(mask, other)
-                    # NumPy's integer (int64, or int32 under a 32-bit CPython or NumPy 1 on Windows) is float64 here
-                    self.assertEqual(got.dtype, str(expected.dtype) if expected.dtype.kind not in "iu" else "float64")
+                    # NumPy's integer (int64, or int32 under a 32-bit CPython or NumPy 1 on Windows) is int64 here
+                    self.assertEqual(got.dtype, str(expected.dtype) if expected.dtype.kind not in "iu" else "int64")
                     self.assertTrue(np.array_equal(np.asarray(got), expected, equal_nan=True))
+
+    def test_a_mask_beside_a_python_int_is_int64(self):
+        # As NumPy's: the int is weak and of its own kind, so the bools count as 0 and 1 in int64, not float64.
+        mask = numerical.asarray([True, False, True])
+        x = np.array([True, False, True])
+        for name in ("add", "subtract", "multiply", "floor_divide", "remainder", "power", "maximum", "minimum"):
+            with self.subTest(name=name):
+                got = getattr(numerical, name)(mask, 3)
+                self.assertEqual(got.dtype, "int64")
+                self.assertEqual(got.tolist(), getattr(np, name)(x, 3).tolist())
+        self.assertEqual((mask * 3).tolist(), [3, 0, 3])
+        self.assertEqual((3 - mask).dtype, "int64")
+        self.assertEqual(numerical.result_type(mask, 1), "int64")
+        self.assertEqual(numerical.where(mask, mask, 7).tolist(), [1, 7, 1])
+        self.assertEqual((mask & True).dtype, "bool")
+        self.assertEqual((mask * 2.5).dtype, "float64")
 
     def test_a_bool_array_like_takes_a_single_precision_tensors_dtype(self):
         # Beside a float32 or complex64 Tensor, a NumPy bool array or a list of bools keeps NumPy's single precision,

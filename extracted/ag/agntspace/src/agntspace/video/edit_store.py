@@ -203,6 +203,155 @@ _DDL = (  # arch:deterministic — the SQL schema of the video tables, not a con
         created_at TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_video_effect_corrections_project ON video_effect_corrections (video_project_id, created_at)",
+    # VID1-12: the script of a video, one row per version.
+    """CREATE TABLE IF NOT EXISTS video_scripts (
+        id TEXT PRIMARY KEY,
+        video_project_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        outline_json TEXT NOT NULL,
+        beats_json TEXT NOT NULL,
+        sources_json TEXT NOT NULL,
+        author TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (video_project_id, version)
+    )""",
+    # VID1-10: the golden set and its blind comparisons.
+    """CREATE TABLE IF NOT EXISTS video_golden_briefs (
+        id TEXT PRIMARY KEY,
+        video_project_id TEXT NOT NULL UNIQUE,
+        baseline_render_id TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS video_golden_comparisons (
+        id TEXT PRIMARY KEY,
+        brief_id TEXT NOT NULL,
+        left_render_id TEXT NOT NULL,
+        right_render_id TEXT NOT NULL,
+        new_side TEXT NOT NULL,
+        skills_hash TEXT NOT NULL,
+        choice TEXT,
+        created_at TEXT NOT NULL,
+        decided_at TEXT
+    )""",
+    # VID1-05: visuals and effects kept through a verified render.
+    """CREATE TABLE IF NOT EXISTS video_approved_work (
+        id TEXT PRIMARY KEY,
+        video_project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        spec_json TEXT NOT NULL,
+        words TEXT NOT NULL,
+        language TEXT NOT NULL,
+        accepted TEXT NOT NULL,
+        wild_card INTEGER NOT NULL DEFAULT 0,
+        still_path TEXT NOT NULL DEFAULT '',
+        reference_path TEXT NOT NULL DEFAULT '',
+        render_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_video_approved_work_lang ON video_approved_work (language, created_at)",
+    # VID1-17: images a video shows, with their origin and terms.
+    """CREATE TABLE IF NOT EXISTS video_assets (
+        id TEXT PRIMARY KEY,
+        video_project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        logical_path TEXT NOT NULL,
+        name TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        terms TEXT NOT NULL DEFAULT 'unknown',
+        attribution TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_video_assets_project ON video_assets (video_project_id, created_at)",
+    # VID1-04: comments pinned on the edit, what each is about, and its result.
+    """CREATE TABLE IF NOT EXISTS video_review_comments (
+        id TEXT PRIMARY KEY,
+        video_project_id TEXT NOT NULL,
+        revision INTEGER,
+        time_ms INTEGER NOT NULL,
+        x REAL,
+        y REAL,
+        body TEXT NOT NULL,
+        voice INTEGER NOT NULL DEFAULT 0,
+        target_kind TEXT NOT NULL,
+        target_id TEXT,
+        target_source TEXT NOT NULL DEFAULT 'resolved',
+        status TEXT NOT NULL DEFAULT 'open',
+        result TEXT,
+        result_revision INTEGER,
+        request_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_video_review_comments_project ON video_review_comments (video_project_id, created_at)",
+    # VID1-04: one "send to editor" request and the revision it produced.
+    """CREATE TABLE IF NOT EXISTS video_review_requests (
+        id TEXT PRIMARY KEY,
+        video_project_id TEXT NOT NULL,
+        job_id TEXT,
+        base_revision INTEGER,
+        comment_ids TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        result_revision INTEGER,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_video_review_requests_project ON video_review_requests (video_project_id, created_at)",
+    # VID1-04 Rule 27: the person moving a comment to another target teaches
+    # the resolver which kind they mean when both qualify.
+    """CREATE TABLE IF NOT EXISTS video_target_corrections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        video_project_id TEXT NOT NULL,
+        language TEXT NOT NULL,
+        from_kind TEXT NOT NULL,
+        to_kind TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'user_override',
+        created_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_video_target_corrections_lang ON video_target_corrections (language, created_at)",
+    # VID1-08: the quality gate. One run per check of a revision; its findings
+    # are replaced by the next run. A dismissal outlives runs: it names the
+    # rule and the exact item spec it was about, so a changed item is checked
+    # fresh.
+    """CREATE TABLE IF NOT EXISTS video_quality_runs (
+        id TEXT PRIMARY KEY,
+        video_project_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        job_id TEXT NOT NULL,
+        counts_json TEXT NOT NULL,
+        statement_json TEXT NOT NULL,
+        vision_json TEXT,
+        created_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_video_quality_runs_project ON video_quality_runs (video_project_id, created_at)",
+    """CREATE TABLE IF NOT EXISTS video_quality_findings (
+        id TEXT PRIMARY KEY,
+        video_project_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        rule TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        item_id TEXT,
+        at_ms INTEGER,
+        region_json TEXT,
+        detail TEXT NOT NULL,
+        params_json TEXT NOT NULL,
+        spec_hash TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'code'
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_video_quality_findings_run ON video_quality_findings (run_id)",
+    """CREATE TABLE IF NOT EXISTS video_quality_dismissals (
+        video_project_id TEXT NOT NULL,
+        rule TEXT NOT NULL,
+        spec_hash TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (video_project_id, rule, spec_hash)
+    )""",
     "CREATE INDEX IF NOT EXISTS idx_video_jobs_project ON video_jobs (video_project_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_video_renders_project ON video_renders (video_project_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_video_cut_corrections_lang ON video_cut_corrections (language, created_at)",
@@ -237,9 +386,14 @@ async def ensure_schema(db: Any) -> None:
         await db.execute(stmt)
     # VID1-02: the head and redo pointers of the edit (spec 2.2). Added in
     # place on a database VID1-01 created; "duplicate column" means done.
-    for column in ("head_revision INTEGER", "redo_revision INTEGER"):
+    for table, column in (("video_projects", "head_revision INTEGER"), ("video_projects", "redo_revision INTEGER"),
+                          # VID1-06: a render's options (aspect, export package), as JSON.
+                          ("video_renders", "options TEXT"),
+                          # VID1-05: the skill a comment's lesson was taught to.
+                          ("video_review_comments", "taught_skill TEXT"),
+                          ("video_review_comments", "taught_note_id INTEGER")):
         try:
-            await db.execute(f"ALTER TABLE video_projects ADD COLUMN {column}")
+            await db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         except Exception as exc:  # noqa: BLE001 - sqlite3.OperationalError on a second run
             if "duplicate column" not in str(exc).lower():
                 raise
@@ -848,9 +1002,91 @@ class VideoEditStore:
             f"WHERE video_project_id = ? AND id IN ({marks})",
             (state, source, effect_id, _now(), pid, *ids))
 
+    # ── quality gate (VID1-08) ────────────────────────────────────────
+
+    _QFINDING_COLS = ("id, video_project_id, run_id, rule, severity, item_id, at_ms, region_json, detail, "
+                      "params_json, spec_hash, source")
+
+    @staticmethod
+    def _qfinding_row(r: Any) -> dict[str, Any]:
+        def load(raw: Any, default: Any) -> Any:
+            try:
+                return json.loads(raw) if raw else default
+            except (ValueError, TypeError):
+                return default
+
+        return {"id": r[0], "project": r[1], "run_id": r[2], "rule": r[3], "severity": r[4], "item_id": r[5],
+                "at_ms": r[6], "region": load(r[7], None), "detail": r[8], "params": load(r[9], {}),
+                "spec_hash": r[10], "source": r[11]}
+
+    async def save_quality_run(self, pid: str, *, revision: int, job_id: str, counts: dict[str, Any],
+                               statement: dict[str, Any], vision: dict[str, Any] | None,
+                               findings: list[dict[str, Any]]) -> dict[str, Any]:
+        """One run and its findings, in one transaction."""
+        await self._ready()
+        rid = f"vqr-{secrets.token_hex(6)}"
+        now = _now()
+        await self._db.execute(
+            "INSERT INTO video_quality_runs (id, video_project_id, revision, job_id, counts_json, statement_json, "
+            "vision_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (rid, pid, int(revision), job_id, json.dumps(counts), json.dumps(statement),
+             json.dumps(vision) if vision is not None else None, now))
+        await self._db.executemany(
+            f"INSERT INTO video_quality_findings ({self._QFINDING_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(f"vqf-{secrets.token_hex(5)}", pid, rid, f["rule"], f["severity"], f.get("item_id"), f.get("at_ms"),
+              json.dumps(f["region"]) if f.get("region") else None, str(f.get("detail") or ""),
+              json.dumps(f.get("params") or {}), str(f.get("spec_hash") or ""), str(f.get("source") or "code"))
+             for f in findings])
+        await self._db.commit()
+        return await self.latest_quality_run(pid)  # type: ignore[return-value]
+
+    async def latest_quality_run(self, pid: str) -> dict[str, Any] | None:
+        row = await self._one(
+            "SELECT id, video_project_id, revision, job_id, counts_json, statement_json, vision_json, created_at "
+            "FROM video_quality_runs WHERE video_project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", (pid,))
+        if row is None:
+            return None
+
+        def load(raw: Any) -> Any:
+            try:
+                return json.loads(raw) if raw else None
+            except (ValueError, TypeError):
+                return None
+
+        return {"id": row[0], "project": row[1], "revision": row[2], "job_id": row[3], "counts": load(row[4]) or {},
+                "statement": load(row[5]) or {}, "vision": load(row[6]), "created_at": row[7]}
+
+    async def quality_findings(self, run_id: str) -> list[dict[str, Any]]:
+        rows = await self._all(
+            f"SELECT {self._QFINDING_COLS} FROM video_quality_findings WHERE run_id = ? "
+            "ORDER BY CASE severity WHEN 'fail' THEN 0 ELSE 1 END, at_ms, id", (run_id,))
+        return [self._qfinding_row(r) for r in rows]
+
+    async def get_quality_finding(self, pid: str, fid: str) -> dict[str, Any] | None:
+        row = await self._one(
+            f"SELECT {self._QFINDING_COLS} FROM video_quality_findings WHERE video_project_id = ? AND id = ?", (pid, fid))
+        return self._qfinding_row(row) if row else None
+
+    async def quality_dismissals(self, pid: str) -> dict[tuple[str, str], dict[str, Any]]:
+        rows = await self._all(
+            "SELECT rule, spec_hash, reason, created_at FROM video_quality_dismissals WHERE video_project_id = ?", (pid,))
+        return {(r[0], r[1]): {"reason": r[2], "created_at": r[3]} for r in rows}
+
+    async def dismiss_quality(self, pid: str, rule: str, spec_hash: str, reason: str) -> None:
+        await self._exec(
+            "INSERT INTO video_quality_dismissals (video_project_id, rule, spec_hash, reason, created_at) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT (video_project_id, rule, spec_hash) "
+            "DO UPDATE SET reason = excluded.reason, created_at = excluded.created_at",
+            (pid, rule, spec_hash, reason, _now()))
+
+    async def restore_quality(self, pid: str, rule: str, spec_hash: str) -> None:
+        await self._exec("DELETE FROM video_quality_dismissals WHERE video_project_id = ? AND rule = ? AND spec_hash = ?",
+                         (pid, rule, spec_hash))
+
     # ── renders (VID1-02 spec 5.1) ────────────────────────────────────
 
-    _RENDER_COLS = "id, video_project_id, revision, job_id, logical_path, duration_ms, verification, status, created_at"
+    _RENDER_COLS = ("id, video_project_id, revision, job_id, logical_path, duration_ms, verification, status, created_at, "
+                    "options")
     _RENDER_FIELDS = frozenset({  # arch:deterministic — the render columns update_render may write (SQL allowlist)
                                 "logical_path", "duration_ms", "verification", "status"})
 
@@ -862,14 +1098,20 @@ class VideoEditStore:
                 verification = json.loads(r[6])
             except (ValueError, TypeError):
                 verification = None
+        try:
+            options = json.loads(r[9]) if r[9] else {}
+        except (ValueError, TypeError):
+            options = {}
         return {"id": r[0], "video_project_id": r[1], "revision": r[2], "job_id": r[3], "logical_path": r[4],
-                "duration_ms": r[5], "verification": verification, "status": r[7], "created_at": r[8]}
+                "duration_ms": r[5], "verification": verification, "status": r[7], "created_at": r[8],
+                "options": options}
 
-    async def create_render(self, *, pid: str, revision: int, job_id: str) -> dict[str, Any]:
+    async def create_render(self, *, pid: str, revision: int, job_id: str,
+                            options: dict[str, Any] | None = None) -> dict[str, Any]:
         rid = f"vren-{secrets.token_hex(6)}"
         await self._exec(
-            f"INSERT INTO video_renders ({self._RENDER_COLS}) VALUES (?, ?, ?, ?, NULL, NULL, NULL, 'rendering', ?)",  # noqa: S608
-            (rid, pid, int(revision), job_id, _now()),
+            f"INSERT INTO video_renders ({self._RENDER_COLS}) VALUES (?, ?, ?, ?, NULL, NULL, NULL, 'rendering', ?, ?)",  # noqa: S608
+            (rid, pid, int(revision), job_id, _now(), json.dumps(options or {})),
         )
         return await self.get_render(rid)  # type: ignore[return-value]
 

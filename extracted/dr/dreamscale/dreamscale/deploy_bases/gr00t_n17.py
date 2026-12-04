@@ -18,19 +18,19 @@ import time
 from pathlib import Path
 
 from dreamscale_core import gr00t_n17_deploy as C
-from dreamscale_core.families import GR00T_N17
 
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     ExportedBase,
+    Presentation,
     Session,
-    Show,
     cli,
     cmd,
     create_flags,
+    deployment_command,
 )
 
 NAME = C.GR00T_N17_BASE_MODEL
@@ -204,9 +204,8 @@ def run_add_gr00t_n17(*, repo: str, revision=None, name=None, hf_token=None, pat
     )
 
 
-def _create(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
-            rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
-            region_fallback=None) -> None:
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
     if (rtc not in (None, "off") or rtc_prefix is not None
             or given.get("rtc_max_delay") is not None):
         raise cli.typer.BadParameter(f"{LABEL} runs RTC off; omit --rtc-prefix and "
@@ -215,17 +214,13 @@ def _create(*, repo, given, preset, camera, hz, path, executed, steps, joint_uni
                                     executed=executed, steps=steps, joint_unit=joint_unit)
     if robot.get("preset") not in (None, *C.PRESETS):
         raise cli.typer.BadParameter(f"--preset is {', '.join(C.PRESETS)} for {LABEL}")
-    result: dict = {}
-    cli.run_or_exit(
-        lambda **kwargs: result.update(run_add_gr00t_n17(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
-        preset=robot.get("preset"), cameras=robot.get("cameras"), hz=robot.get("action_hz"),
-        joint_unit=robot.get("joint_unit"), executed=robot.get("executed_actions"),
-        region=region or cmd.AUTO_REGION, wait=wait, keep_warm=keep_warm, slug=slug,
-        region_fallback=region_fallback,
-    )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "preset": robot.get("preset"),
+        "cameras": robot.get("cameras"),
+        "hz": robot.get("action_hz"),
+        "joint_unit": robot.get("joint_unit"),
+        "executed": robot.get("executed_actions"),
+    }
 
 
 # --- `dreamscale run` ----------------------------------------------------------------------------
@@ -256,12 +251,7 @@ def runner(embodiment, checkpoint_id, row, model):
     )
 
 
-def run_command(deployment: dict) -> str:
-    """How to run a deployment: its preset's `dreamscale run`, else Python."""
-    expected = C.runner_for(deployment.get("embodiment") or {})
-    if expected is not None:
-        return expected.command(deployment["id"])
-    return f'dreamscale.connect("{PUBLIC}", deployment="{deployment["id"]}")'
+run_command = deployment_command(C.runner_for, python_model=PUBLIC)
 
 
 EXPORTED = ExportedBase(
@@ -270,11 +260,19 @@ EXPORTED = ExportedBase(
     "dreamscale.policy.gr00t_n17_deployment:runtime_contract",
 )
 BASE = DeployBase(
-    family="gr00t_n17", name=NAME, label=LABEL, cli=CLI, aliases=(PUBLIC,),
+    family="gr00t_n17",
+    name=NAME,
+    label=LABEL,
+    cli=CLI,
+    aliases=(PUBLIC,),
     creates_as=PUBLIC,
-    create=Create(command=_create),
-    show=Show(robot_line=gr00t_n17_robot_line),
-    detect=Detect(as_itself=True, found_lines=gr00t_n17_found_lines),
-    session=Session(exported=EXPORTED, runner=runner, run_command=run_command,
-                    robots=tuple(runner.robot for runner in GR00T_N17.deploy.cli_runners)),
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=gr00t_n17_robot_line,
+            found_lines=gr00t_n17_found_lines,
+        ),
+        runtime=Session(exported=EXPORTED, runner=runner, run_command=run_command),
+        checkpoint=CheckpointImport(f"{__name__}:run_add_gr00t_n17", _create_options),
+        recorded_runners=True,
+    ),
 )

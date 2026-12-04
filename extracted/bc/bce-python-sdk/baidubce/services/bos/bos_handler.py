@@ -76,9 +76,10 @@ def parse_copy_object_response(http_response, response):
                     json.loads(body_str, object_hook=utils.dict_to_python_object).__dict__)
                 http_response.close()
         else:
-            e = BceServerError(http_response.reason, request_id=response.metadata.bce_request_id)
+            reason = http_response.reason
+            request_id = response.metadata.bce_request_id
             http_response.close()
-            raise e
+            raise BceServerError(reason, request_id=request_id)
         return True
     else:
         return handler.parse_json(http_response, response)

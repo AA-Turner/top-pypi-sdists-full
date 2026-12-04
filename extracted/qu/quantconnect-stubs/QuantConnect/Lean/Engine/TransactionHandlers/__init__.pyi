@@ -17,6 +17,95 @@ QuantConnect_Lean_Engine_TransactionHandlers__EventContainer_Callable = typing.T
 QuantConnect_Lean_Engine_TransactionHandlers__EventContainer_ReturnType = typing.TypeVar("QuantConnect_Lean_Engine_TransactionHandlers__EventContainer_ReturnType")
 
 
+class OrderRequestProcessingPool(System.Object, System.IDisposable):
+    """
+    Runs order requests on background worker threads that pull from a single shared queue. The pool grows on
+    demand when the workers get saturated and keeps every request of an order processed in order.
+    """
+
+    @property
+    def shutdown_deadline_reached(self) -> bool:
+        """
+        True once disposing has given the workers their shared deadline to drain normally: the requests
+        drained after this point should be dropped by the request handler instead of processed
+        """
+        ...
+
+    @property
+    def is_active(self) -> bool:
+        """True while the pool is processing order requests, false once it has been shut down."""
+        ...
+
+    @property
+    def thread_count(self) -> int:
+        """The number of worker threads currently running."""
+        ...
+
+    def __init__(self, concurrency_enabled: bool, minimum_threads: int, maximum_threads: int, process_request: typing.Callable[[QuantConnect.Orders.OrderRequest], typing.Any], on_error: typing.Callable[[System.Exception], typing.Any]) -> None:
+        """
+        Creates a threaded pool and starts its initial worker threads. When concurrency is enabled the pool
+        starts at minimum_threads and grows on demand up to maximum_threads,
+        otherwise it runs a single fixed worker thread.
+        
+        :param concurrency_enabled: True to grow the pool on demand, false to run a single worker thread
+        :param minimum_threads: The number of worker threads the pool starts with when growing
+        :param maximum_threads: The maximum number of worker threads the pool can grow to on demand
+        :param process_request: Handles a single order request
+        :param on_error: Invoked when processing fails unexpectedly
+        """
+        ...
+
+    def dispatch(self, request: QuantConnect.Orders.OrderRequest, order: QuantConnect.Orders.Order) -> None:
+        """
+        Dispatches an order request to be processed. If the order already has a request in flight, the new one
+        waits parked so its worker runs it next and the order stays in arrival order. Otherwise it is queued for
+        any worker to pick up, growing the pool first when every worker is already busy.
+        
+        :param request: The order request to process
+        :param order: The order the request belongs to, used to keep its requests ordered
+        """
+        ...
+
+    def dispose(self) -> None:
+        """
+        Stops the pool. The requests still in the ready queue are drained through the normal processing loop:
+        the surviving workers process them normally until the shared deadline, after which a last resort
+        drainer thread drains the rest, dropped by the request handler through
+        shutdown_deadline_reached. Parked follow up requests are left with their owning worker
+        and are dropped with it. Workers that won't stop within the deadline are interrupted.
+        """
+        ...
+
+    def process_pending(self) -> None:
+        """
+        Drains the pending order requests on the calling thread. Only used in synchronous mode, where there
+        are no worker threads and the caller pumps the single queue itself.
+        """
+        ...
+
+    @staticmethod
+    def synchronous(process_request: typing.Callable[[QuantConnect.Orders.OrderRequest], typing.Any], on_error: typing.Callable[[System.Exception], typing.Any]) -> QuantConnect.Lean.Engine.TransactionHandlers.OrderRequestProcessingPool:
+        """
+        Creates a synchronous pool with no worker threads. Its single queue is drained on the caller thread
+        via process_pending.
+        
+        :param process_request: Handles a single order request
+        :param on_error: Invoked when processing fails unexpectedly
+        """
+        ...
+
+    def wait_for_processing(self, timeout: datetime.timedelta) -> bool:
+        """
+        Waits until no order has requests in flight, up to the given timeout. In practice only the synchronous
+        early return runs. The threaded branch below is defensive, since its callers only reach it in backtesting
+        where the pool is synchronous, so it never runs in a live deployment.
+        
+        :param timeout: The maximum time to wait
+        :returns: True if the pool was still processing when the timeout elapsed.
+        """
+        ...
+
+
 class ITransactionHandler(QuantConnect.Securities.IOrderProcessor, QuantConnect.Securities.IOrderEventProvider, metaclass=abc.ABCMeta):
     """
     Transaction handlers define how the transactions are processed and set the order fill information.
@@ -478,95 +567,6 @@ class BacktestingTransactionHandler(QuantConnect.Lean.Engine.TransactionHandlers
         This Class is protected.
         
         :param ticket: The OrderTicket expecting to be submitted
-        """
-        ...
-
-
-class OrderRequestProcessingPool(System.Object, System.IDisposable):
-    """
-    Runs order requests on background worker threads that pull from a single shared queue. The pool grows on
-    demand when the workers get saturated and keeps every request of an order processed in order.
-    """
-
-    @property
-    def shutdown_deadline_reached(self) -> bool:
-        """
-        True once disposing has given the workers their shared deadline to drain normally: the requests
-        drained after this point should be dropped by the request handler instead of processed
-        """
-        ...
-
-    @property
-    def is_active(self) -> bool:
-        """True while the pool is processing order requests, false once it has been shut down."""
-        ...
-
-    @property
-    def thread_count(self) -> int:
-        """The number of worker threads currently running."""
-        ...
-
-    def __init__(self, concurrency_enabled: bool, minimum_threads: int, maximum_threads: int, process_request: typing.Callable[[QuantConnect.Orders.OrderRequest], typing.Any], on_error: typing.Callable[[System.Exception], typing.Any]) -> None:
-        """
-        Creates a threaded pool and starts its initial worker threads. When concurrency is enabled the pool
-        starts at minimum_threads and grows on demand up to maximum_threads,
-        otherwise it runs a single fixed worker thread.
-        
-        :param concurrency_enabled: True to grow the pool on demand, false to run a single worker thread
-        :param minimum_threads: The number of worker threads the pool starts with when growing
-        :param maximum_threads: The maximum number of worker threads the pool can grow to on demand
-        :param process_request: Handles a single order request
-        :param on_error: Invoked when processing fails unexpectedly
-        """
-        ...
-
-    def dispatch(self, request: QuantConnect.Orders.OrderRequest, order: QuantConnect.Orders.Order) -> None:
-        """
-        Dispatches an order request to be processed. If the order already has a request in flight, the new one
-        waits parked so its worker runs it next and the order stays in arrival order. Otherwise it is queued for
-        any worker to pick up, growing the pool first when every worker is already busy.
-        
-        :param request: The order request to process
-        :param order: The order the request belongs to, used to keep its requests ordered
-        """
-        ...
-
-    def dispose(self) -> None:
-        """
-        Stops the pool. The requests still in the ready queue are drained through the normal processing loop:
-        the surviving workers process them normally until the shared deadline, after which a last resort
-        drainer thread drains the rest, dropped by the request handler through
-        shutdown_deadline_reached. Parked follow up requests are left with their owning worker
-        and are dropped with it. Workers that won't stop within the deadline are interrupted.
-        """
-        ...
-
-    def process_pending(self) -> None:
-        """
-        Drains the pending order requests on the calling thread. Only used in synchronous mode, where there
-        are no worker threads and the caller pumps the single queue itself.
-        """
-        ...
-
-    @staticmethod
-    def synchronous(process_request: typing.Callable[[QuantConnect.Orders.OrderRequest], typing.Any], on_error: typing.Callable[[System.Exception], typing.Any]) -> QuantConnect.Lean.Engine.TransactionHandlers.OrderRequestProcessingPool:
-        """
-        Creates a synchronous pool with no worker threads. Its single queue is drained on the caller thread
-        via process_pending.
-        
-        :param process_request: Handles a single order request
-        :param on_error: Invoked when processing fails unexpectedly
-        """
-        ...
-
-    def wait_for_processing(self, timeout: datetime.timedelta) -> bool:
-        """
-        Waits until no order has requests in flight, up to the given timeout. In practice only the synchronous
-        early return runs. The threaded branch below is defensive, since its callers only reach it in backtesting
-        where the pool is synchronous, so it never runs in a live deployment.
-        
-        :param timeout: The maximum time to wait
-        :returns: True if the pool was still processing when the timeout elapsed.
         """
         ...
 

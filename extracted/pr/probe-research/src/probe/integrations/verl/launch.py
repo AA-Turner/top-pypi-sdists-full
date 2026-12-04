@@ -91,6 +91,7 @@ class VerlLauncher:
         resume = read_resume_step(config)
         _project, experiment = get_names(config)
         run, is_owner = _rl_owner.open_run(
+            guard=self.guard,
             name=get_run_name(experiment) if experiment else None,
             external_id=get_external_id(config, self.init_kwargs.get("name")),
             rewind_step=get_rewind_step(resume) if resume > 0 else None,

@@ -56,6 +56,7 @@ from raindrop import analytics as _analytics
 from raindrop import subagent as _subagent
 from raindrop.app_git import AppGitOptions
 from raindrop._state import ClientState
+from raindrop._write_key import WriteKey
 from raindrop.handoff import TraceContext
 from raindrop.interaction import Interaction
 from raindrop.local_debugger import UNSET
@@ -69,7 +70,7 @@ class Raindrop:
 
     def __init__(
         self,
-        api_key: str | None = None,
+        api_key: WriteKey | None = None,
         *,
         project_id: str | None = None,
         tracing_enabled: bool = False,
@@ -155,12 +156,13 @@ class Raindrop:
         return self._state.project_id
 
     @property
-    def write_key(self) -> str | None:
+    def write_key(self) -> WriteKey | None:
         """This client's write (API) key, or None if it was not configured.
 
         A public read-only accessor for the key backing this instance's
         pipeline, so callers (e.g. integration wrappers comparing whether two
-        clients are equivalent) do not have to reach into ``_state``.
+        clients are equivalent) do not have to reach into ``_state``. A
+        callable passed as ``api_key`` is returned as is, not called.
         """
         return self._state.write_key
 

@@ -8,9 +8,6 @@ import pytest
 from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.adapters.inmemory.logs import percentile_cont
 from pgqueuer.core.insights import (
-    DEFAULT_BUCKET,
-    DEFAULT_WINDOW,
-    MAX_WINDOW,
     InsightsService,
     QueueManagementService,
     check_bucket,
@@ -53,7 +50,7 @@ class TestPercentileCont:
 
 class TestCheckBucket:
     def test_none_is_one_minute(self) -> None:
-        assert check_bucket(None) == DEFAULT_BUCKET == timedelta(minutes=1)
+        assert check_bucket(None) == timedelta(minutes=1)
 
     @pytest.mark.parametrize(
         "bucket",
@@ -96,10 +93,10 @@ class TestCheckBucket:
 
 class TestClampWindow:
     def test_none_is_default(self) -> None:
-        assert clamp_window(None) == DEFAULT_WINDOW
+        assert clamp_window(None) == timedelta(hours=1)
 
     def test_capped_at_max(self) -> None:
-        assert clamp_window(timedelta(days=30)) == MAX_WINDOW
+        assert clamp_window(timedelta(days=30)) == timedelta(hours=24)
 
     def test_floor_is_one_second(self) -> None:
         assert clamp_window(timedelta(0)) == timedelta(seconds=1)
@@ -125,6 +122,19 @@ class TestInsightsService:
         snapshot = await InsightsService(queries).overview()
         assert snapshot.queued_total == 0
         assert snapshot.oldest_queued_age_seconds is None
+
+    async def test_overview_counts_recent_held_failures_apart(
+        self, queries: InMemoryQueries
+    ) -> None:
+        # on_failure="hold" logs a failure as "failed", not "exception".
+        await queries.enqueue(["ep", "ep"], [None, None], [0, 0])
+        jobs = await dequeue_all(queries, "ep")
+        await queries.log_jobs([(jobs[0], "exception", None), (jobs[1], "failed", None)])
+
+        snapshot = await InsightsService(queries).overview()
+        assert snapshot.failed_total == 1
+        assert snapshot.exceptions_recent == 1
+        assert snapshot.failed_recent == 1
 
     async def test_queue_age_groups_by_entrypoint(self, queries: InMemoryQueries) -> None:
         await queries.enqueue(["ep_a", "ep_a", "ep_b"], [None] * 3, [0] * 3)

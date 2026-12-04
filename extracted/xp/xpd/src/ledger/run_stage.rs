@@ -1,5 +1,6 @@
 //! CLI stage subcommands and stage execution glue for recorded ledger runs.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -20,6 +21,9 @@ use super::durable_store::{
     convert_json_shape, journal_of, migrate_legacy_journal, migrated_path, open_run,
     quiet_runtime_logs, remove_if_present, require_applied_receipt,
 };
+use super::fact_cache::{
+    ChecklistScope, CommitSurveySnapshot, load_commit_snapshot, save_commit_snapshot,
+};
 use super::feature_evidence::FeatureEvidence;
 use super::gate_judge::{
     check_gate, measure_finish, measure_gate, report_finish, report_unanswered, report_unexplained,
@@ -33,13 +37,14 @@ use super::packets::ReviewCoverage;
 use super::question_catalog::QuestionCatalog;
 use super::run_journal::{RunJournal, plan_text, read_plan};
 use super::run_probes::{
-    ModuleReviewScope, Renamed, RunWorkspace, StageEvidence, SurveyProbe, SurveyedFindings,
-    build_initial_journal, require_locked_feature_head, validate_start_adapter,
+    GateMode, ModuleReviewScope, Renamed, RunWorkspace, StageEvidence, StartMode, SurveyProbe,
+    SurveyedFindings, build_initial_journal, require_current_tree, require_locked_feature_head,
+    validate_start_adapter,
 };
 use super::workflow_registry::{
     ChartEvidencePolicy, ChecklistPolicy, FeatureEvidencePolicy, ModelEvidencePolicy, WorkflowId,
 };
-use super::{AdapterPolicy, LedgerKind, SurveyOutput, Tree, at_commit};
+use super::{AdapterPolicy, LedgerKind, SurveyOutput, Tree, at_commit, at_commit_in_memory};
 
 /// A stage of a recorded ledger run.
 #[derive(Debug, clap::Subcommand)]
@@ -70,6 +75,9 @@ pub(crate) enum Action {
         /// Require checklist review across every surveyed module, not only modules with findings.
         #[arg(long)]
         all_modules: bool,
+        /// Snapshot current files and allow a dirty working tree. HEAD and the index stay in place.
+        #[arg(long)]
+        working_tree: bool,
         /// Replace a run that is not finished.
         #[arg(long)]
         restart: bool,
@@ -97,9 +105,17 @@ pub(crate) enum Action {
     /// Record that the user said yes to a fix that changes what callers or users see, or that
     /// changes files outside the paths of the run.
     Approve { fix: String },
-    /// Gate a fix that is committed: run the checks, time `--bench` when set, count lines and
+    /// Gate a fix: run the checks, time `--bench` when set, count lines and
     /// compare the findings with the commit before it. Exit 1 when the fix is not kept.
-    Gate { fix: String },
+    Gate {
+        fix: String,
+        /// Gate current working-tree changes as a snapshot without committing.
+        #[arg(long, conflicts_with = "staged")]
+        working_tree: bool,
+        /// Gate only staged index changes as a snapshot without committing.
+        #[arg(long, conflicts_with = "working_tree")]
+        staged: bool,
+    },
     /// Record that a fix was given up, after its files were restored.
     Drop {
         fix: String,
@@ -112,6 +128,95 @@ pub(crate) enum Action {
     /// End the run: compare findings, line count and benchmark timing with the start commit.
     /// Exit 1 while a fix is open or a new finding has no reason.
     Finish,
+}
+
+fn validate_action_flags(workflow: WorkflowId, action: &Action) -> Result<()> {
+    let spec = workflow.spec();
+    ensure!(
+        spec.adapter.allows_target_flag()
+            || !matches!(
+                action,
+                Action::Start {
+                    target: Some(_),
+                    ..
+                }
+            ),
+        "--target is only available for xpd data-prep"
+    );
+    ensure!(
+        spec.checklist == ChecklistPolicy::ModuleQuestions
+            || !matches!(
+                action,
+                Action::Start {
+                    all_modules: true,
+                    ..
+                }
+            ),
+        "--all-modules is only available for module-question workflows (discover, dspy, harden, untangle, optimize)"
+    );
+    Ok(())
+}
+
+fn survey_for_stage<K: LedgerKind, R>(
+    workflow: WorkflowId,
+    workspace: &RunWorkspace,
+    journal: &RunJournal,
+    commit: Option<&str>,
+    survey: &impl Fn(
+        &[PathBuf],
+        Tree<'_>,
+        Option<&Path>,
+        &str,
+        Option<&str>,
+        AdapterPolicy,
+    ) -> Result<SurveyOutput<K, R>>,
+) -> Result<SurveyOutput<K, R>> {
+    let spec = workflow.spec();
+    let top = Some(workspace.top.as_path());
+    let adapter = journal.adapter.as_deref();
+    let measured_head =
+        (!journal.working_tree && spec.head.measures_committed_head() && commit.is_none())
+            .then(|| workspace.head())
+            .transpose()?;
+    let survey_at = |paths: &[PathBuf], files: Tree<'_>, at: &str| {
+        let mut output = survey(paths, files, top, at, adapter, AdapterPolicy::Required)?;
+        if journal.review_all_modules {
+            QuestionCatalog::expand_all_modules(
+                workflow,
+                paths,
+                files,
+                top,
+                at,
+                &mut output.checklist,
+            )?;
+        }
+        Ok(output)
+    };
+    match commit.or(measured_head.as_deref()) {
+        None => {
+            let files = Tree {
+                top,
+                shown_from: None,
+            };
+            survey_at(&journal.paths, files, "HEAD")
+        }
+        Some(commit) => {
+            let outcome = if adapter.is_none() {
+                at_commit_in_memory(&journal.paths, &workspace.top, commit, survey_at)?
+            } else {
+                at_commit(&journal.paths, &workspace.top, commit, survey_at)?
+            };
+            outcome.map_or_else(
+                || {
+                    anyhow::bail!(
+                        "commit {commit} holds none of the paths recorded for this {} run",
+                        workflow.as_str()
+                    )
+                },
+                Ok,
+            )
+        }
+    }
 }
 
 /// Runs one stage of a recorded run for `K::WORKFLOW`, and prints the run with its next stage.
@@ -129,28 +234,7 @@ pub(super) fn run_ledger_action<K: LedgerKind, R: Serialize>(
 ) -> Result<ExitCode> {
     let workflow = K::WORKFLOW;
     let spec = workflow.spec();
-    ensure!(
-        spec.adapter.allows_target_flag()
-            || !matches!(
-                &action,
-                Action::Start {
-                    target: Some(_),
-                    ..
-                }
-            ),
-        "--target is only available for xpd data-prep"
-    );
-    ensure!(
-        spec.checklist == ChecklistPolicy::ModuleQuestions
-            || !matches!(
-                &action,
-                Action::Start {
-                    all_modules: true,
-                    ..
-                }
-            ),
-        "--all-modules is only available for module-question workflows (discover, dspy, harden, untangle, optimize)"
-    );
+    validate_action_flags(workflow, &action)?;
     let here = std::env::current_dir()?;
     let workspace = RunWorkspace::find(workflow)?;
     let starting = matches!(action, Action::Start { .. });
@@ -158,53 +242,48 @@ pub(super) fn run_ledger_action<K: LedgerKind, R: Serialize>(
         validate_start_adapter(workflow, &workspace, &here, adapter.as_deref())?;
     }
     let surveyed = |journal: &RunJournal, commit: Option<&str>| -> Result<SurveyOutput<K, R>> {
-        let top = Some(workspace.top.as_path());
-        let adapter = journal.adapter.as_deref();
-        let measured_head = (spec.head.measures_committed_head() && commit.is_none())
-            .then(|| workspace.head())
-            .transpose()?;
-        let survey_at = |paths: &[PathBuf], files: Tree<'_>, at: &str| {
-            let mut output = survey(paths, files, top, at, adapter, AdapterPolicy::Required)?;
-            if journal.review_all_modules {
-                QuestionCatalog::expand_all_modules(
-                    workflow,
-                    paths,
-                    files,
-                    top,
-                    at,
-                    &mut output.checklist,
-                )?;
-            }
-            Ok(output)
-        };
-        match commit.or(measured_head.as_deref()) {
-            None => {
-                let files = Tree {
-                    top,
-                    shown_from: None,
-                };
-                survey_at(&journal.paths, files, "HEAD")
-            }
-            Some(commit) => at_commit(&journal.paths, &workspace.top, commit, survey_at)?
-                .map_or_else(
-                    || {
-                        anyhow::bail!(
-                            "commit {commit} holds none of the paths recorded for this {} run",
-                            workflow.as_str()
-                        )
-                    },
-                    Ok,
-                ),
-        }
+        survey_for_stage(workflow, &workspace, journal, commit, &survey)
     };
+    let last_head_checklist: RefCell<Option<Vec<(String, String)>>> = RefCell::new(None);
     let found = |journal: &RunJournal, commit: Option<&str>| -> Result<SurveyedFindings> {
+        let (can_read_cache, target_commit) = cacheable_target_commit(journal, commit, &workspace);
+        if can_read_cache
+            && let Some(target_commit) = target_commit.as_deref()
+            && let Some((ids, checklist, evidence)) = load_cached_found(
+                &workspace.top,
+                workflow,
+                target_commit,
+                journal,
+                commit,
+                &last_head_checklist,
+            )
+        {
+            if let Some(empty_error) = spec.checklist.empty_inventory_error() {
+                ensure!(!starting || !checklist.is_empty(), "{empty_error}");
+            }
+            return Ok((ids, checklist, evidence));
+        }
         let output = surveyed(journal, commit)?;
         let checklist = output.checklist_owners();
         if let Some(empty_error) = spec.checklist.empty_inventory_error() {
             ensure!(!starting || !checklist.is_empty(), "{empty_error}");
         }
         let evidence = extract_stage_evidence(spec, &output.read, &output.findings)?;
-        let ids = output.findings.into_iter().map(|entry| entry.id).collect();
+        let ids: BTreeSet<String> = output.findings.into_iter().map(|entry| entry.id).collect();
+        if commit.is_none() {
+            record_head_checklist(&last_head_checklist, &checklist);
+        }
+        if let Some(target_commit) = target_commit.as_deref() {
+            persist_cached_found(
+                &workspace.top,
+                workflow,
+                target_commit,
+                journal,
+                &ids,
+                &checklist,
+                &evidence,
+            );
+        }
         Ok((ids, checklist, evidence))
     };
     let renamed =
@@ -215,7 +294,14 @@ pub(super) fn run_ledger_action<K: LedgerKind, R: Serialize>(
         };
     let (journal, kept) =
         execute_durable_stage::<K>(action, &workspace, &here, workflow, &found, &renamed)?;
-    let coverage = compute_stage_coverage(workflow, &journal, &surveyed);
+    let cached_pairs = last_head_checklist.into_inner();
+    let coverage = compute_stage_coverage(
+        workflow,
+        &workspace,
+        &journal,
+        cached_pairs.as_deref(),
+        &surveyed,
+    );
     print_stage_result(workflow, format, &journal, coverage)?;
     Ok(if kept {
         ExitCode::SUCCESS
@@ -224,16 +310,138 @@ pub(super) fn run_ledger_action<K: LedgerKind, R: Serialize>(
     })
 }
 
+fn checklist_scope(journal: &RunJournal) -> ChecklistScope {
+    if journal.review_all_modules {
+        ChecklistScope::AllModules
+    } else {
+        ChecklistScope::Active
+    }
+}
+
+fn cacheable_target_commit(
+    journal: &RunJournal,
+    commit: Option<&str>,
+    workspace: &RunWorkspace,
+) -> (bool, Option<String>) {
+    let target = if let Some(commit) = commit {
+        Some(commit.to_owned())
+    } else if !journal.working_tree && workspace.clean().is_ok() {
+        workspace.head().ok()
+    } else {
+        None
+    };
+    let can_read = journal.adapter.is_none() || commit.is_some();
+    (can_read, target)
+}
+
+fn record_head_checklist(
+    slot: &RefCell<Option<Vec<(String, String)>>>,
+    checklist: &super::ChecklistOwners,
+) {
+    let pairs: Vec<(String, String)> = checklist
+        .iter()
+        .map(|(id, owner)| (id.clone(), owner.file.clone()))
+        .collect();
+    *slot.borrow_mut() = Some(pairs);
+}
+
+fn load_cached_found(
+    top: &Path,
+    workflow: WorkflowId,
+    target_commit: &str,
+    journal: &RunJournal,
+    commit: Option<&str>,
+    last_head_checklist: &RefCell<Option<Vec<(String, String)>>>,
+) -> Option<SurveyedFindings> {
+    let cached = load_commit_snapshot(
+        top,
+        workflow,
+        target_commit,
+        &journal.paths,
+        checklist_scope(journal),
+        journal.adapter.as_deref(),
+    )?;
+    let checklist: super::ChecklistOwners = cached
+        .checklist_owners
+        .into_iter()
+        .map(|(id, (file, requires_na))| (id, super::ChecklistOwner { file, requires_na }))
+        .collect();
+    if commit.is_none() {
+        record_head_checklist(last_head_checklist, &checklist);
+    }
+    let evidence = StageEvidence {
+        feature: cached.feature_evidence,
+        model: cached.model_evidence,
+        chart: cached.chart_evidence,
+    };
+    Some((cached.findings, checklist, evidence))
+}
+
+fn persist_cached_found(
+    top: &Path,
+    workflow: WorkflowId,
+    target_commit: &str,
+    journal: &RunJournal,
+    ids: &BTreeSet<String>,
+    checklist: &super::ChecklistOwners,
+    evidence: &StageEvidence,
+) {
+    let owners = checklist
+        .iter()
+        .map(|(id, owner)| (id.clone(), (owner.file.clone(), owner.requires_na)))
+        .collect();
+    save_commit_snapshot(
+        top,
+        workflow,
+        target_commit,
+        &journal.paths,
+        checklist_scope(journal),
+        journal.adapter.as_deref(),
+        &CommitSurveySnapshot {
+            findings: ids.clone(),
+            checklist_owners: owners,
+            feature_evidence: evidence.feature.clone(),
+            model_evidence: evidence.model.clone(),
+            chart_evidence: evidence.chart.clone(),
+        },
+    );
+}
+
 fn compute_stage_coverage<K: LedgerKind, R>(
     workflow: WorkflowId,
+    workspace: &RunWorkspace,
     journal: &RunJournal,
+    already_surveyed: Option<&[(String, String)]>,
     surveyed: &impl Fn(&RunJournal, Option<&str>) -> Result<SurveyOutput<K, R>>,
 ) -> Option<ReviewCoverage> {
     if workflow.spec().checklist != ChecklistPolicy::ModuleQuestions {
         return None;
     }
-    let output = surveyed(journal, None).ok()?;
     let answered_ids: BTreeSet<String> = journal.answered.keys().cloned().collect();
+    if let Some(items) = already_surveyed {
+        return ReviewCoverage::from_item_files(items, &answered_ids);
+    }
+    if !journal.working_tree
+        && journal.adapter.is_none()
+        && workspace.clean().is_ok()
+        && let Ok(head) = workspace.head()
+        && let Some(cached) = load_commit_snapshot(
+            &workspace.top,
+            workflow,
+            &head,
+            &journal.paths,
+            checklist_scope(journal),
+            None,
+        )
+    {
+        let items: Vec<(String, String)> = cached
+            .checklist_owners
+            .into_iter()
+            .map(|(id, (file, _))| (id, file))
+            .collect();
+        return ReviewCoverage::from_item_files(&items, &answered_ids);
+    }
+    let output = surveyed(journal, None).ok()?;
     ReviewCoverage::from_checklist(&output.checklist, &answered_ids)
 }
 
@@ -336,6 +544,7 @@ fn execute_durable_stage<K: LedgerKind>(
         target,
         all_modules,
         restart,
+        working_tree,
     } = action
     {
         let bench = bench.map(|cmd| (cmd, bench_runs));
@@ -347,6 +556,11 @@ fn execute_durable_stage<K: LedgerKind>(
             target,
             all_modules,
             restart,
+            mode: if working_tree {
+                StartMode::WorkingTree
+            } else {
+                StartMode::CleanHead
+            },
         };
         return start_run(&store, workspace, here, latest.as_ref(), started, found);
     }
@@ -363,7 +577,20 @@ fn execute_durable_stage<K: LedgerKind>(
         Action::Plan { file } => plan_run::<K>(&at, &plan_text(here, &file)?, found),
         Action::Approve { fix } => approve_run(at, fix),
         Action::Drop { fix, reason } => drop_run(at, fix, reason),
-        Action::Gate { fix } => gate_run(&at, &fix, found),
+        Action::Gate {
+            fix,
+            working_tree,
+            staged,
+        } => {
+            let mode = if staged {
+                GateMode::Staged
+            } else if working_tree || at.journal.working_tree {
+                GateMode::WorkingTree
+            } else {
+                GateMode::Committed
+            };
+            gate_run(at, &fix, mode, found)
+        }
         Action::Finish => finish_run(at, found),
     }
 }
@@ -377,6 +604,7 @@ struct StartedArgs<'a> {
     target: Option<String>,
     all_modules: bool,
     restart: bool,
+    mode: StartMode,
 }
 
 /// The open run that a stage works on.
@@ -425,6 +653,12 @@ fn start_run(
     } else {
         ModuleReviewScope::FindingsOnly
     };
+    #[cfg(feature = "ledger-distributed")]
+    ensure!(
+        started.mode == StartMode::CleanHead
+            || !matches!(store.config, ProviderConfig::Postgres { .. }),
+        "working-tree snapshots require the local ledger store"
+    );
     let journal = build_initial_journal(
         workspace,
         here,
@@ -433,6 +667,7 @@ fn start_run(
         started.bench,
         (started.adapter, started.target),
         review_scope,
+        started.mode,
         found,
     )?;
     #[cfg(feature = "ledger-distributed")]
@@ -459,6 +694,7 @@ fn start_run(
         bench: (journal.bench.as_ref()).map(|bench| (bench.command.clone(), bench.runs)),
         adapter: journal.adapter.clone(),
         review_all_modules: journal.review_all_modules,
+        working_tree: journal.working_tree,
         initial_state: None,
     };
     let measurements = LocalMeasurements {
@@ -516,12 +752,18 @@ fn approve_run(mut at: RunHandle<'_>, fix: String) -> Result<(RunJournal, bool)>
 }
 
 fn drop_run(mut at: RunHandle<'_>, fix: String, reason: String) -> Result<(RunJournal, bool)> {
-    let head = at.workspace.head()?;
     let current = &at.journal.current;
-    ensure!(
-        head == *current,
-        "the commit is not {current}, where the run stands. Restore it with `git reset --hard {current}`"
-    );
+    let head = if at.journal.working_tree {
+        require_current_tree(&at.journal, at.workspace)?;
+        current.clone()
+    } else {
+        let head = at.workspace.head()?;
+        ensure!(
+            head == *current,
+            "the commit is not {current}, where the run stands. Restore it with `git reset --hard {current}`"
+        );
+        head
+    };
     at.journal.fix_mut(&fix)?;
     let dropped = Command::Drop { fix, reason, head };
     let (journal, receipt) = at.send(at.measurements(), "drop", dropped)?;
@@ -531,25 +773,43 @@ fn drop_run(mut at: RunHandle<'_>, fix: String, reason: String) -> Result<(RunJo
 
 /// Gates the fix `fix`. A gate that the run judged and did not keep returns `false`, and any
 /// other rejection is an error.
-fn gate_run(at: &RunHandle<'_>, fix: &str, found: SurveyProbe<'_>) -> Result<(RunJournal, bool)> {
+fn gate_run(
+    mut at: RunHandle<'_>,
+    fix: &str,
+    mode: GateMode,
+    found: SurveyProbe<'_>,
+) -> Result<(RunJournal, bool)> {
     check_gate(&at.journal, fix)?;
     let failed_before = gate_attempts(&at.journal, fix);
-    let measured = measure_gate(&at.journal, at.workspace, found, at.store.workflow)?;
+    #[cfg(feature = "ledger-distributed")]
+    ensure!(
+        mode == GateMode::Committed || !matches!(at.store.config, ProviderConfig::Postgres { .. }),
+        "working-tree and staged snapshots require the local ledger store"
+    );
+    at.journal.working_tree = mode != GateMode::Committed;
+    let measured = measure_gate(&at.journal, at.workspace, found, at.store.workflow, mode)?;
     let head = measured.commit.clone();
     let measurements = LocalMeasurements {
         gate: Some((fix.to_owned(), convert_json_shape(&measured)?)),
         ..at.measurements()
     };
-    let gated = Command::Gate {
-        fix: fix.to_owned(),
-        head,
+    let fix = fix.to_owned();
+    let gated = match mode {
+        GateMode::Committed => Command::Gate {
+            fix: fix.clone(),
+            head,
+        },
+        GateMode::WorkingTree | GateMode::Staged => Command::SnapshotGate {
+            fix: fix.clone(),
+            head,
+        },
     };
     let (journal, receipt) = at.send(measurements, "gate", gated)?;
     if receipt.outcome == ReceiptOutcome::Applied {
         return Ok((journal, true));
     }
     let reason = receipt.detail.unwrap_or_default();
-    ensure!(gate_attempts(&journal, fix) > failed_before, "{reason}");
+    ensure!(gate_attempts(&journal, &fix) > failed_before, "{reason}");
     eprintln!("xpd: the gate did not keep {fix}. {reason}");
     Ok((journal, false))
 }

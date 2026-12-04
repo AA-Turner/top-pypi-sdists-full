@@ -22,7 +22,6 @@ class Config(TypedDict, total=False):
     "URL of the logo shown to end users on the hosted Connect Link page. Use a publicly reachable https image URL. The Composio logo is shown when omitted."
     display_name: NotRequired[str]
     "App name shown to end users on the hosted Connect Link page, up to 75 characters. The page shows Composio when omitted."
-    mask_secret_keys_in_connected_account: NotRequired[bool]
     log_visibility_setting: NotRequired[Literal["show_all", "dont_store_data"]]
     is_composio_link_enabled_for_managed_auth: NotRequired[bool]
     "Whether to enable composio link for managed authentication. This key will be deprecated in the future. Please don't use this key."

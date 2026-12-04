@@ -79,7 +79,16 @@ def _check_alongside(folder, print_lines: list[str]) -> threading.Thread | None:
             print_lines.append(f"! The check couldn't read the recordings ({type(error).__name__})")
             return
         print_lines.append(f"  ✓ Auto-clean: {check_line(report)}")
-        if report["removed_share"] > REMOVED_WARNING_SHARE:
+        for warning in report.get("warnings") or []:
+            label = warning.get("label", warning.get("code"))
+            print_lines.append(f"  ! {label}: {warning.get('detail', '')}")
+        tripwire = report.get("tripwire") or {}
+        if tripwire.get("triggered"):
+            print_lines.append(
+                f"! High removal rate ({tripwire.get('detail')}); training will pause unless fixed "
+                "or started with --allow-high-drop-rate."
+            )
+        elif report["removed_share"] > REMOVED_WARNING_SHARE:
             print_lines.append(
                 f"! The check removed {report['removed_share']:.0%} of the episodes; that "
                 "usually means a calibration or logging fault worth fixing first."
@@ -89,6 +98,45 @@ def _check_alongside(folder, print_lines: list[str]) -> threading.Thread | None:
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     return thread
+
+
+def run_check(
+    *,
+    folder: str,
+    hardware_check: bool = True,
+    trim_idle: bool = True,
+    allow_high_drop_rate: bool = False,
+    json_output: bool = False,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """Run the local data check (Layer 1 integrity + Layer 2 hygiene) on a LeRobot folder."""
+    from dreamscale.lerobot_dataset import hardware_check as check_local
+    from dreamscale.lerobot_dataset import open_dataset
+
+    out = _stderr if json_output and print_fn is print else print_fn
+    local = open_dataset(folder)
+    summary = local.summary.as_json()
+    out(f"Checking {folder} (LeRobot {local.summary.version})")
+    out(f"  ✓ {dataset_line(summary, detect_preset(local.summary))}")
+    report = check_local(
+        local,
+        hardware_check=hardware_check,
+        trim_idle=trim_idle,
+        allow_high_drop_rate=allow_high_drop_rate,
+    ).as_json()
+    out(f"  ✓ Auto-clean: {check_line(report)}")
+    for warning in report.get("warnings") or []:
+        out(f"  ! {warning.get('label', warning.get('code'))}: {warning.get('detail', '')}")
+    tripwire = report.get("tripwire") or {}
+    if tripwire.get("triggered"):
+        out(
+            f"! High removal rate ({tripwire.get('detail')}): inspect removed episodes and column "
+            "mapping, or train with --allow-high-drop-rate."
+        )
+    out(f"    {report.get('scope') or CHECK_SCOPE}")
+    if json_output:
+        print_fn(json.dumps(report, indent=2, sort_keys=True))
+    return report
 
 
 def _differs(before: dict | None, after: dict | None) -> str | None:

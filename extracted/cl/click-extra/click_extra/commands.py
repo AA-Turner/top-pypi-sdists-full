@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from gettext import gettext as _
+from typing import overload
 
 import click
 import cloup
@@ -82,10 +83,13 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
     from types import TracebackType
-    from typing import Any, Final, NoReturn
+    from typing import Any, Final, NoReturn, Self, TypeVar
 
     from .table import TableFormat, THeader
     from .version import VersionScreen
+
+    CommandT = TypeVar("CommandT", bound=click.Command)
+    GroupT = TypeVar("GroupT", bound=click.Group)
 
 logger = logging.getLogger(__name__)
 
@@ -682,7 +686,7 @@ class Command(  # type: ignore[misc]
             `https://github.com/orchard/harvest/issues/new`. Set on the root command,
             an error that the CLI has no rule for then ends the run with a bug
             report linking to that form, instead of a bare traceback. See
-            {meth}`invoke`.
+            {meth}`~click_extra.Command.invoke`.
         :param version_fields: dictionary of
             `VersionOption` template field overrides forwarded to the
             version option. Accepts any field from
@@ -1732,6 +1736,60 @@ class Group(Command, cloup.Group):  # type: ignore[misc]
                 )
             )
         return section_list
+
+    @overload
+    def command(self, name: Callable[..., Any], /) -> Command: ...
+
+    @overload
+    def command(
+        self, name: str | None = None, cls: None = None, **kwargs: Any
+    ) -> Callable[[Callable[..., Any]], Command]: ...
+
+    @overload
+    def command(
+        self, name: str | None = None, *, cls: type[CommandT], **kwargs: Any
+    ) -> Callable[[Callable[..., Any]], CommandT]: ...
+
+    @overload
+    def command(
+        self, name: str | None, cls: type[CommandT], **kwargs: Any
+    ) -> Callable[[Callable[..., Any]], CommandT]: ...
+
+    def command(self, *args: Any, **kwargs: Any) -> Any:
+        """Declare a subcommand, an instance of {attr}`command_class` by default.
+
+        Cloup types `command` without `**kwargs` unless `cls` is passed, so a type
+        checker refuses the options that {class}`Command` adds, like `examples`.
+        These overloads accept them, and the call runs Cloup's own `command`.
+        """
+        return super().command(*args, **kwargs)
+
+    @overload
+    def group(self, name: Callable[..., Any], /) -> Self: ...
+
+    @overload
+    def group(
+        self, name: str | None = None, cls: None = None, **kwargs: Any
+    ) -> Callable[[Callable[..., Any]], Self]: ...
+
+    @overload
+    def group(
+        self, name: str | None = None, *, cls: type[GroupT], **kwargs: Any
+    ) -> Callable[[Callable[..., Any]], GroupT]: ...
+
+    @overload
+    def group(
+        self, name: str | None, cls: type[GroupT], **kwargs: Any
+    ) -> Callable[[Callable[..., Any]], GroupT]: ...
+
+    def group(self, *args: Any, **kwargs: Any) -> Any:
+        """Declare a subgroup, of the class of this group by default.
+
+        Cloup types `group` without `**kwargs` unless `cls` is passed, so a type
+        checker refuses the options that {class}`Group` adds, like `help_command`.
+        These overloads accept them, and the call runs Cloup's own `group`.
+        """
+        return super().group(*args, **kwargs)
 
     def add_command(  # type: ignore[override]
         self,

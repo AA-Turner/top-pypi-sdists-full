@@ -313,7 +313,9 @@ class SearchDeployment(pulumi.CustomResource):
 
         ## Import
 
-        Search node resource can be imported using the project ID and cluster name, in the format `PROJECT_ID-CLUSTER_NAME`, e.g.
+        Search node resource can be imported using the project ID and cluster name, in the format `{project_id}/{cluster_name}`, e.g.
+
+        The legacy `{project_id}-{cluster_name}` format is still accepted but deprecated.
 
         After an import, a non-empty plan is expected if the configuration defines the `skip_wait_on_update` attribute. However, the update will not have any effect on the search deployment since `skip_wait_on_update` only relates to the update operations wait time.
 
@@ -385,7 +387,9 @@ class SearchDeployment(pulumi.CustomResource):
 
         ## Import
 
-        Search node resource can be imported using the project ID and cluster name, in the format `PROJECT_ID-CLUSTER_NAME`, e.g.
+        Search node resource can be imported using the project ID and cluster name, in the format `{project_id}/{cluster_name}`, e.g.
+
+        The legacy `{project_id}-{cluster_name}` format is still accepted but deprecated.
 
         After an import, a non-empty plan is expected if the configuration defines the `skip_wait_on_update` attribute. However, the update will not have any effect on the search deployment since `skip_wait_on_update` only relates to the update operations wait time.
 
@@ -482,6 +486,28 @@ class SearchDeployment(pulumi.CustomResource):
         __props__.__dict__["state_name"] = state_name
         __props__.__dict__["timeouts"] = timeouts
         return SearchDeployment(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            cluster_name: pulumi.Input[Optional[_builtins.str]] = None,
+            delete_on_create_timeout: pulumi.Input[Optional[_builtins.bool]] = None,
+            encryption_at_rest_provider: pulumi.Input[Optional[_builtins.str]] = None,
+            project_id: pulumi.Input[Optional[_builtins.str]] = None,
+            skip_wait_on_update: pulumi.Input[Optional[_builtins.bool]] = None,
+            specs: pulumi.Input[Optional[Sequence[pulumi.Input[Union['SearchDeploymentSpecArgs', 'SearchDeploymentSpecArgsDict', 'outputs.SearchDeploymentSpec']]]]] = None,
+            state_name: pulumi.Input[Optional[_builtins.str]] = None,
+            timeouts: pulumi.Input[Optional[Union['SearchDeploymentTimeoutsArgs', 'SearchDeploymentTimeoutsArgsDict', 'outputs.SearchDeploymentTimeouts']]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["clusterName"] = cluster_name
+        __props__["deleteOnCreateTimeout"] = delete_on_create_timeout
+        __props__["encryptionAtRestProvider"] = encryption_at_rest_provider
+        __props__["projectId"] = project_id
+        __props__["skipWaitOnUpdate"] = skip_wait_on_update
+        __props__["specs"] = specs
+        __props__["stateName"] = state_name
+        __props__["timeouts"] = timeouts
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/searchDeployment:SearchDeployment', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="clusterName")

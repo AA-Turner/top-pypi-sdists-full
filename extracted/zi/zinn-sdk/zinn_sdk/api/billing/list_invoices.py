@@ -18,6 +18,7 @@ def _get_kwargs(
     limit: int | Unset = 50,
     status: InvoiceStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -40,6 +41,8 @@ def _get_kwargs(
     if not isinstance(org_id, Unset):
         json_org_id = str(org_id)
     params["org_id"] = json_org_id
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -101,6 +104,7 @@ def sync_detailed(
     limit: int | Unset = 50,
     status: InvoiceStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> Response[Error | InvoicePage]:
     """List the organization's billing documents.
@@ -134,6 +138,7 @@ def sync_detailed(
             does not yet write either.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -149,6 +154,7 @@ def sync_detailed(
         limit=limit,
         status=status,
         org_id=org_id,
+        locale=locale,
         x_zinn_org=x_zinn_org,
     )
 
@@ -166,6 +172,7 @@ def sync(
     limit: int | Unset = 50,
     status: InvoiceStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> Error | InvoicePage | None:
     """List the organization's billing documents.
@@ -199,6 +206,7 @@ def sync(
             does not yet write either.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -215,6 +223,7 @@ def sync(
         limit=limit,
         status=status,
         org_id=org_id,
+        locale=locale,
         x_zinn_org=x_zinn_org,
     ).parsed
 
@@ -226,6 +235,7 @@ async def asyncio_detailed(
     limit: int | Unset = 50,
     status: InvoiceStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> Response[Error | InvoicePage]:
     """List the organization's billing documents.
@@ -259,6 +269,7 @@ async def asyncio_detailed(
             does not yet write either.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -274,6 +285,7 @@ async def asyncio_detailed(
         limit=limit,
         status=status,
         org_id=org_id,
+        locale=locale,
         x_zinn_org=x_zinn_org,
     )
 
@@ -289,6 +301,7 @@ async def asyncio(
     limit: int | Unset = 50,
     status: InvoiceStatus | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> Error | InvoicePage | None:
     """List the organization's billing documents.
@@ -322,6 +335,7 @@ async def asyncio(
             does not yet write either.
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -339,6 +353,7 @@ async def asyncio(
             limit=limit,
             status=status,
             org_id=org_id,
+            locale=locale,
             x_zinn_org=x_zinn_org,
         )
     ).parsed

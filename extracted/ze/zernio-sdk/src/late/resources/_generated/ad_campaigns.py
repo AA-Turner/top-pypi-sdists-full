@@ -121,6 +121,7 @@ class AdCampaignsResource:
         from_date: str | None = None,
         to_date: str | None = None,
         view: str | None = "full",
+        include_metrics: bool | None = True,
     ) -> dict[str, Any]:
         """List ads"""
         params = self._build_query(
@@ -142,6 +143,7 @@ class AdCampaignsResource:
                 "fromDate": from_date,
                 "toDate": to_date,
                 "view": view,
+                "includeMetrics": include_metrics,
             }
         )
         return self._client._get("/v1/ads", params=params)
@@ -442,6 +444,7 @@ class AdCampaignsResource:
         to_date: str | None = None,
         has_delivery: bool | None = None,
         min_spend: float | None = None,
+        include_metrics: bool | None = True,
         live: bool | None = False,
     ) -> dict[str, Any]:
         """List campaigns"""
@@ -462,6 +465,7 @@ class AdCampaignsResource:
                 "toDate": to_date,
                 "hasDelivery": has_delivery,
                 "minSpend": min_spend,
+                "includeMetrics": include_metrics,
                 "live": live,
             }
         )
@@ -1382,6 +1386,8 @@ class AdCampaignsResource:
         structured_snippets: list[Any] | None = None,
         call_assets: list[Any] | None = None,
         images: list[str] | None = None,
+        business_name: str | None = None,
+        business_logo: str | None = None,
     ) -> dict[str, Any]:
         """Attach campaign assets"""
         payload = self._build_body(
@@ -1395,6 +1401,8 @@ class AdCampaignsResource:
                 "structuredSnippets": structured_snippets,
                 "callAssets": call_assets,
                 "images": images,
+                "businessName": business_name,
+                "businessLogo": business_logo,
             }
         )
         return self._client._post(
@@ -1980,6 +1988,7 @@ class AdCampaignsResource:
         multi_advertiser: str | None = None,
         ai_disclosure: str | None = None,
         website_only: bool | None = None,
+        allow_comments: bool | None = None,
         retry_on_server_error: bool | None = None,
         validate_only: bool | None = None,
         budget_amount: float | None = None,
@@ -2112,6 +2121,7 @@ class AdCampaignsResource:
                 "multiAdvertiser": multi_advertiser,
                 "aiDisclosure": ai_disclosure,
                 "websiteOnly": website_only,
+                "allowComments": allow_comments,
                 "retryOnServerError": retry_on_server_error,
                 "validateOnly": validate_only,
                 "budgetAmount": budget_amount,
@@ -2271,6 +2281,7 @@ class AdCampaignsResource:
         from_date: str | None = None,
         to_date: str | None = None,
         view: str | None = "full",
+        include_metrics: bool | None = True,
     ) -> dict[str, Any]:
         """List ads (async)"""
         params = self._build_query(
@@ -2292,6 +2303,7 @@ class AdCampaignsResource:
                 "fromDate": from_date,
                 "toDate": to_date,
                 "view": view,
+                "includeMetrics": include_metrics,
             }
         )
         return await self._client._aget("/v1/ads", params=params)
@@ -2596,6 +2608,7 @@ class AdCampaignsResource:
         to_date: str | None = None,
         has_delivery: bool | None = None,
         min_spend: float | None = None,
+        include_metrics: bool | None = True,
         live: bool | None = False,
     ) -> dict[str, Any]:
         """List campaigns (async)"""
@@ -2616,6 +2629,7 @@ class AdCampaignsResource:
                 "toDate": to_date,
                 "hasDelivery": has_delivery,
                 "minSpend": min_spend,
+                "includeMetrics": include_metrics,
                 "live": live,
             }
         )
@@ -3550,6 +3564,8 @@ class AdCampaignsResource:
         structured_snippets: list[Any] | None = None,
         call_assets: list[Any] | None = None,
         images: list[str] | None = None,
+        business_name: str | None = None,
+        business_logo: str | None = None,
     ) -> dict[str, Any]:
         """Attach campaign assets (async)"""
         payload = self._build_body(
@@ -3563,6 +3579,8 @@ class AdCampaignsResource:
                 "structuredSnippets": structured_snippets,
                 "callAssets": call_assets,
                 "images": images,
+                "businessName": business_name,
+                "businessLogo": business_logo,
             }
         )
         return await self._client._apost(
@@ -4156,6 +4174,7 @@ class AdCampaignsResource:
         multi_advertiser: str | None = None,
         ai_disclosure: str | None = None,
         website_only: bool | None = None,
+        allow_comments: bool | None = None,
         retry_on_server_error: bool | None = None,
         validate_only: bool | None = None,
         budget_amount: float | None = None,
@@ -4288,6 +4307,7 @@ class AdCampaignsResource:
                 "multiAdvertiser": multi_advertiser,
                 "aiDisclosure": ai_disclosure,
                 "websiteOnly": website_only,
+                "allowComments": allow_comments,
                 "retryOnServerError": retry_on_server_error,
                 "validateOnly": validate_only,
                 "budgetAmount": budget_amount,

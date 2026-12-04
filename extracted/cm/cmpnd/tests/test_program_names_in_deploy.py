@@ -26,7 +26,7 @@ import httpx
 import pytest
 
 import cmpnd
-from cmpnd import _http, authored, cli, configuration, deployment, execution, optimization, programs
+from cmpnd import _http, authored, cli, configuration, deployment, execution, optimization, packaging, programs
 from cmpnd.cli import api_client
 from cmpnd.cli.commands import programs as programs_cli
 from cmpnd.cli.commands import top
@@ -309,7 +309,9 @@ class TestDeployAProgram:
         dspy.settings.configure(lm=dspy.LM("openai/gpt-4o-mini"))
         with (
             _over_the_wire(Server()) as server,
-            mock.patch.object(deployment.packaging, "generate_source_zip", autospec=True, return_value=b"zip") as zip,
+            mock.patch.object(
+                deployment.packaging, "prepare_module", autospec=True, side_effect=packaging.prepare_module
+            ) as zip,
         ):
             body = _create_body(lambda: _client().deploy_program(self._program()))
         assert body["program_id"] == NAMED
@@ -341,19 +343,19 @@ class TestDeployAProgram:
         assert body["lm"]["model"] == "openai/gpt-4.1-nano"
         assert 'dspy.LM("openai/gpt-4.1-nano"' in _program_source(zip_bytes)
 
-    def test_a_program_inside_a_plain_module_runs_on_the_outer_programs_lm(self):
+    def test_a_module_whose_constructor_needs_arguments_is_refused_before_the_wire(self):
+        """A deploy from Python rebuilds the module by calling its class with no
+        arguments, so a module built from arguments is refused before anything is sent."""
         inner = cmpnd.Program("inner-qa", module=CapitalQA(), lm=dspy.LM("openai/gpt-4.1-nano"))
         outer = cmpnd.Program("capital-qa", module=Holder(inner), lm=dspy.LM("openai/gpt-5-mini"))
         with (
-            _over_the_wire(Server()),
+            _over_the_wire(Server()) as server,
             mock.patch.object(deployment, "_deploy_prepared", autospec=True) as prepared,
+            pytest.raises(ValueError, match=r"Holder.*held.*cmpnd deploy FILE PROGRAM_NAME"),
         ):
             _client().deploy_program(outer)
-        zip_bytes, body = prepared.call_args.args[:2]
-        assert body["lm"]["model"] == "openai/gpt-5-mini"
-        source = _program_source(zip_bytes)
-        assert 'dspy.LM("openai/gpt-5-mini"' in source
-        assert "gpt-4.1-nano" not in source
+        prepared.assert_not_called()
+        assert [r.url.path for r in server.requests] == [BY_NAME + "capital-qa"]
 
     def test_a_decorated_class_deploys_as_written(self):
         @cmpnd.program("decorated-qa")
@@ -382,7 +384,9 @@ class TestDeployAProgram:
         outer = cmpnd.Program("outer-qa", module=inner, lm=dspy.LM("openai/gpt-5-mini"))
         with (
             _over_the_wire(Server()) as server,
-            mock.patch.object(deployment.packaging, "generate_source_zip", autospec=True, return_value=b"zip") as zip,
+            mock.patch.object(
+                deployment.packaging, "prepare_module", autospec=True, side_effect=packaging.prepare_module
+            ) as zip,
         ):
             body = _create_body(lambda: _client().deploy_program(outer))
         assert body["lm"]["model"] == "openai/gpt-5-mini"
@@ -393,7 +397,7 @@ class TestDeployAProgram:
         monkeypatch.setenv("CMPND_PROGRAM_ID", CONFIGURED)
         with (
             _over_the_wire(Server(status=405)),
-            mock.patch.object(deployment.packaging, "generate_source_zip", autospec=True, return_value=b"zip"),
+            mock.patch.object(deployment.packaging, "prepare_module", autospec=True, return_value=_PREPARED),
         ):
             body = _create_body(lambda: _client().deploy_program(self._program()))
         assert "program_id" not in body
@@ -402,7 +406,7 @@ class TestDeployAProgram:
         configuration._configure("ct_global", "http://global.test", None, None)
         with (
             _over_the_wire(Server()) as server,
-            mock.patch.object(deployment.packaging, "generate_source_zip", autospec=True, return_value=b"zip"),
+            mock.patch.object(deployment.packaging, "prepare_module", autospec=True, return_value=_PREPARED),
             mock.patch.object(deployment, "_deploy_prepared", autospec=True) as prepared,
         ):
             _client().deploy_program(self._program())
@@ -415,7 +419,7 @@ class TestDeployAProgram:
     def test_needs_no_global_configuration(self):
         with (
             _over_the_wire(Server()),
-            mock.patch.object(deployment.packaging, "generate_source_zip", autospec=True, return_value=b"zip"),
+            mock.patch.object(deployment.packaging, "prepare_module", autospec=True, return_value=_PREPARED),
         ):
             body = _create_body(lambda: _client().deploy_program(self._program()))
         assert body["program_id"] == NAMED
@@ -424,7 +428,7 @@ class TestDeployAProgram:
     def test_returns_the_deployed_program(self):
         with (
             _over_the_wire(Server()),
-            mock.patch.object(deployment.packaging, "generate_source_zip", autospec=True, return_value=b"zip"),
+            mock.patch.object(deployment.packaging, "prepare_module", autospec=True, return_value=_PREPARED),
             mock.patch.object(deployment, "_deploy_prepared", autospec=True) as prepared,
         ):
             prepared.side_effect = lambda *args: _deployed()
@@ -455,11 +459,16 @@ class TestDeployAProgram:
 
 
 def _program_source(zip_bytes: bytes) -> str:
+    """The bundle's generated Python: the entrypoint that configures the LM, then the program."""
     import io
     import zipfile
 
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
-        return archive.read("program_source.py").decode()
+        return archive.read("entrypoint.py").decode() + archive.read("program.py").decode()
+
+
+#: What a stand-in for packaging answers when a test reads only the create call.
+_PREPARED = authored.PreparedSource(bundle=b"zip", facts=authored.ProgramFacts.minimal(), dependency_versions={})
 
 
 # ---------------------------------------------------------------------------

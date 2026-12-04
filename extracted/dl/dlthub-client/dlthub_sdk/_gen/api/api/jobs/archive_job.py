@@ -92,7 +92,9 @@ def sync_detailed(
 
     Archives a job. An archived job cannot be run (neither manually nor by schedule);
     listings include it unless `is_archived` filters it out. Archiving clears the job's schedule
-    and pause, and its public URL stops working until it is unarchived. Idempotent.
+    and pause, and its public URL stops working until it is unarchived. An archived externally
+    controlled job's runs are refused too, so it stops running on its external runner until it is
+    unarchived or a deploy lists it again. Idempotent.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -129,7 +131,9 @@ def sync(
 
     Archives a job. An archived job cannot be run (neither manually nor by schedule);
     listings include it unless `is_archived` filters it out. Archiving clears the job's schedule
-    and pause, and its public URL stops working until it is unarchived. Idempotent.
+    and pause, and its public URL stops working until it is unarchived. An archived externally
+    controlled job's runs are refused too, so it stops running on its external runner until it is
+    unarchived or a deploy lists it again. Idempotent.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -161,7 +165,9 @@ async def asyncio_detailed(
 
     Archives a job. An archived job cannot be run (neither manually nor by schedule);
     listings include it unless `is_archived` filters it out. Archiving clears the job's schedule
-    and pause, and its public URL stops working until it is unarchived. Idempotent.
+    and pause, and its public URL stops working until it is unarchived. An archived externally
+    controlled job's runs are refused too, so it stops running on its external runner until it is
+    unarchived or a deploy lists it again. Idempotent.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -196,7 +202,9 @@ async def asyncio(
 
     Archives a job. An archived job cannot be run (neither manually nor by schedule);
     listings include it unless `is_archived` filters it out. Archiving clears the job's schedule
-    and pause, and its public URL stops working until it is unarchived. Idempotent.
+    and pause, and its public URL stops working until it is unarchived. An archived externally
+    controlled job's runs are refused too, so it stops running on its external runner until it is
+    unarchived or a deploy lists it again. Idempotent.
 
     Requires the developer role (or higher) in the workspace.
 

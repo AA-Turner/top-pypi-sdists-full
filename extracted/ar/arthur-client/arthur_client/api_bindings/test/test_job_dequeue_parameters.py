@@ -37,6 +37,7 @@ class TestJobDequeueParameters(unittest.TestCase):
             return JobDequeueParameters(
                 memory_limit_mb = 56,
                 discovery_source_test = True,
+                onboarding_analysis = True,
                 agent_task_sync = True
             )
         else:

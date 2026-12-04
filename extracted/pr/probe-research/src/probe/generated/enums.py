@@ -2368,6 +2368,7 @@ class PinKind(StrEnum):
     key_metrics = 'key_metrics'
     parallel_coordinates = 'parallel_coordinates'
     visual = 'visual'
+    run = 'run'
 
 
 class PingEvent(StrEnum):
@@ -2619,22 +2620,6 @@ class ReadmeUnavailableReason(StrEnum):
     rate_limited = 'rate_limited'
     upstream_error = 'upstream_error'
     app_permission_required = 'app_permission_required'
-
-
-class Recency(StrEnum):
-    """
-    How far back a search may reach.
-
-    A closed vocabulary rather than Firecrawl's `tbs` string, which also accepts
-    custom date ranges and sort directives. The model is not given a free-text
-    field that steers the upstream query: it picks a window, and `service.py`
-    spells it.
-    """
-
-    day = 'day'
-    week = 'week'
-    month = 'month'
-    year = 'year'
 
 
 class RecordKind(StrEnum):
@@ -3136,6 +3121,19 @@ class Severity(StrEnum):
     info = 'info'
 
 
+class ShownSplit(StrEnum):
+    """
+    The split a read shows (never written): the one written (`SampleSplit`), or `unknown` for a stored value this
+    build cannot read (a newer build's, after a rollback), so the sample still shows (E1-7). An older reader that does
+    not know `unknown` shows it as text.
+    """
+
+    train = 'train'
+    eval = 'eval'
+    sft = 'sft'
+    unknown = 'unknown'
+
+
 class SignalModel(StrEnum):
     """
     The conditions the evaluator computes, all from data Probe already collects.
@@ -3585,23 +3583,6 @@ class WandbSourceState(StrEnum):
     active = 'active'
     revoked = 'revoked'
     needs_review = 'needs_review'
-
-
-class WebSearchCategory(StrEnum):
-    """
-    Firecrawl's result filters, restricted to the three worth offering.
-
-    `RESEARCH` narrows an ordinary web search to academic hosts (arxiv, nature,
-    ieee, pubmed, biorxiv, medrxiv and similar). It is NOT a literature search
-    -- it returns web pages from those domains, which is a different and
-    weaker thing than searching abstracts. `/v1/web/papers` is the literature
-    search; this is here for the case where a paper's project page, errata or
-    blog write-up is what the researcher actually wants.
-    """
-
-    research = 'research'
-    github = 'github'
-    pdf = 'pdf'
 
 
 class WebState(StrEnum):

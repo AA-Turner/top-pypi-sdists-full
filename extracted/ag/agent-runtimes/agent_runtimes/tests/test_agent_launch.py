@@ -44,8 +44,9 @@ class Env:
     metadata: Any = None
 
 
-def test_agent_runs_on_datalayer_unless_local() -> None:
-    """`agent` alone is the cloud; --local is this machine; nothing is asked."""
+def test_agent_runs_on_datalayer_unless_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Signed in, `agent` alone is the cloud; --local is this machine; nothing is asked."""
+    monkeypatch.setattr(launch, "signed_in", lambda: True)
     assert where_of_agent() == CLOUD
     assert where_of_agent(cloud=True) == CLOUD
     assert where_of_agent(local=True) == LOCAL
@@ -53,10 +54,73 @@ def test_agent_runs_on_datalayer_unless_local() -> None:
         where_of_agent(local=True, cloud=True)
 
 
+def test_signed_out_agent_runs_on_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Signed out, `agent` alone runs here; --cloud still asks for Datalayer (and says to sign in)."""
+    monkeypatch.setattr(launch, "signed_in", lambda: False)
+    assert where_of_agent() == LOCAL
+    assert where_of_agent(cloud=True) == CLOUD
+
+
+def test_the_key_source_names_the_environment_variable_or_the_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in launch.KEY_ENVIRONMENT:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(launch, "signed_in", lambda: False)
+    assert launch.key_source() is None
+    monkeypatch.setattr(launch, "signed_in", lambda: True)
+    assert launch.key_source() == "sign-in"
+    monkeypatch.setenv("DATALAYER_API_KEY", "k")
+    assert launch.key_source() == "DATALAYER_API_KEY"
+
+
+def test_the_welcome_says_who_and_with_which_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent_runtimes.chat.tux import CliTux
+
+    monkeypatch.setattr(launch, "key_source", lambda: None)
+    out = CliTux._welcome_lines("Eric Charles")
+    assert out[0] == "Welcome!" and "datalayer sign in" in out[1]
+    assert not any("Eric" in line for line in out)
+    monkeypatch.setattr(launch, "key_source", lambda: "sign-in")
+    assert CliTux._welcome_lines("Eric Charles") == ["Welcome back Eric Charles!"]
+    monkeypatch.setattr(launch, "key_source", lambda: "TEST_DATALAYER_API_KEY")
+    assert CliTux._welcome_lines("Eric Charles") == ["Welcome back Eric Charles!"]
+
+
+def test_whoami_says_who_and_where_the_key_comes_from() -> None:
+    from agent_runtimes.chat.commands import whoami
+
+    assert whoami.key_words(None).startswith("none: run `datalayer sign in`")
+    assert "your sign-in" in whoami.key_words("sign-in")
+    assert "TEST_DATALAYER_API_KEY environment variable" in whoami.key_words(
+        "TEST_DATALAYER_API_KEY"
+    )
+    lines = whoami.profile_lines(
+        {
+            "first_name_t": "Eric",
+            "last_name_t": "Charles",
+            "handle_s": "eric",
+            "uid": "U1",
+            "roles_ss": ["platform_member"],
+        }
+    )
+    assert lines == [
+        "  Name:   Eric Charles",
+        "  Handle: eric",
+        "  UID:    U1",
+        "  Roles:  platform_member",
+    ]
+    from agent_runtimes.chat.commands import _BUILTIN_GROUPS
+
+    assert "whoami" in dict(_BUILTIN_GROUPS)["Session"]
+
+
 def test_an_application_is_asked_where_and_nothing_is_remembered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`agent specs run` asks, this machine proposed each time; no `where` kept."""
+    """`agent agentspecs run` asks, this machine proposed each time; no `where` kept."""
     prefs = tmp_path / "agent.json"
     monkeypatch.setattr(launch, "PREFERENCES", prefs)
     assert choose_where(local=True) == LOCAL
@@ -112,10 +176,10 @@ def test_the_environment_and_the_minutes() -> None:
         return default
 
     assert choose_environment(envs, can_ask=True, ask=pick).name == "ai-agents-env"
-    # Shown both, the agent-capable first; the other greyed with why.
+    # The agent-capable first; the other behind "Show disabled environments".
     assert [(c[1], c[2]) for c in offered[0]] == [
         ("ai-agents-env", ""),
-        ("python-cpu-env", launch.NO_AGENT),
+        (launch.SHOW_DISABLED, ""),
     ]
 
     assert choose_minutes(envs[1], can_ask=False) == DEFAULT_MINUTES

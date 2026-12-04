@@ -79,6 +79,7 @@ class UserPreview(ChattyAssetPreview):
     email : Optional[str] = Field(default=None)
     auto_assign_chats: bool = Field(default=False)
     account_ids: Optional[List[StrObjectId]] = Field(default=None, description="WhatsApp accounts this user is limited to; None = all of them (see User.account_ids)")
+    lucia_desactivada: bool = Field(default=False, description="True = an admin turned Lucía off for this user (see User.lucia_desactivada)")
 
     @classmethod
     def not_found(cls, id: StrObjectId, company_id: StrObjectId) -> 'UserPreview':
@@ -109,6 +110,7 @@ class UserPreview(ChattyAssetPreview):
         projection["api_key_expires_at"] = 1
         projection["auto_assign_chats"] = 1
         projection["account_ids"] = 1
+        projection["lucia_desactivada"] = 1
         return projection
 
     @classmethod
@@ -126,7 +128,8 @@ class UserPreview(ChattyAssetPreview):
             email=asset.email,
             updated_at=asset.updated_at,
             auto_assign_chats=asset.auto_assign_chats,
-            account_ids=asset.account_ids
+            account_ids=asset.account_ids,
+            lucia_desactivada=asset.lucia_desactivada
         )
 
 class User(CompanyAssetModel):
@@ -179,6 +182,12 @@ class User(CompanyAssetModel):
                     "reads as 'no account at all' (fail-closed), never as 'all'. Ignored for the Owner "
                     "(root/super_admin), mega admins and copilot: see `restricted_to_accounts`.",
     )
+
+    # Lucía (the in-app AI assistant) is open to every user of the company; an admin can turn her off for one user.
+    # Written ONLY by the admin endpoint `PUT /company_workspace/{id}/users/{user_id}/lucia`; never by the
+    # self-service user update (`UserUpdateInfo` has no such field). Absent in Mongo = False = Lucía on.
+    # Readers outside this package check the raw document with `is True` (cintia-lambdas, the asistente MCP).
+    lucia_desactivada: bool = Field(default=False, description="True = Lucía is turned off for this user")
 
     # Home layout (frontend 'inicio por rol', spec 2026-10-01)
     home_layout: Optional[List[HomeWidget]] = Field(default=None, description="El inicio que armó el usuario; None = el de su rol")

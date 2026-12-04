@@ -76,7 +76,7 @@ def _held(store, tid: int, rows) -> set:
 
 
 def commit(store, tid: int, upto: int = None, ids=()) -> None:
-    """The agent has them: the cursor moves to `upto`, and `ids` past it - handed to a turn at work (steer) - are kept as told."""
+    "The agent has them: the cursor moves to `upto`, and `ids` past it - handed to a turn at work (steer) - are kept as told."
     at, told = _cursor(store, tid)
     # ...A HELD LINE KEEPS ITS PLACE (origin.withheld): the cursor stops before it and what the turn was handed past it is kept as told, so his
     # Trust hands it to the next turn, once
@@ -89,6 +89,13 @@ def commit(store, tid: int, upto: int = None, ids=()) -> None:
         store.cx.commit()
 
 
+def card_heard(store, tid: int, rid: int) -> bool:
+    "Was card `rid`'s newest state handed to a turn (past the cursor, or told to a turn at work) - by a wake, or as a held call's answer?"
+    e = store._one("SELECT Id FROM event WHERE TaskId=? AND Kind='card' AND Key LIKE ? ORDER BY Id DESC LIMIT 1", (int(tid), f'card:{int(rid)}:%'))
+    at, told = _cursor(store, tid) if e else (0, ())
+    return bool(e) and (e['Id'] <= at or e['Id'] in told)
+
+
 def take(store, tid: int, fresh: bool = False, carried=(), upto: int = None, skip=()) -> tuple[str, int]:
     """(what this turn is told, the id to commit once the agent has it). `fresh`: a conversation said afresh, whose brief carries the
     messages and his lines. `carried`: message ids the turn's own words carry already (a passed-in mail's brief). `skip`: kinds the road
@@ -96,13 +103,23 @@ def take(store, tid: int, fresh: bool = False, carried=(), upto: int = None, ski
     upto = top(store, tid) if upto is None else upto
     skip = set(skip) | (set(IN_BRIEF) if fresh else set())
     rows = [e for e in pending(store, tid, upto) if e['kind'] not in skip and not (e['kind'] == 'message' and e.get('mid') in set(carried))]
-    return render(rows[-FRESH_N:] if fresh else rows, fresh), upto
+    # ...and under whatever is new, where the task's job stands (taskstate.job): one fact of the task, on every road a turn is told by
+    if (told := render(rows[-FRESH_N:] if fresh else rows, fresh)):
+        from . import taskstate
+        told = '\n\n'.join(x for x in (told, taskstate.job(store, tid, told)) if x)
+    return told, upto
 FRESH_N = 40                    # ...a brief said afresh carries the newest of them: the task's own record holds the rest
 
 
 def messages_after(store, tid: int, upto: int) -> set:
     "The message ids put on task `tid` after event `upto`: the next turn's to hear, never in this turn's brief as well."
     return {_row(r).get('mid') for r in store._rows("SELECT * FROM event WHERE TaskId=? AND Kind='message' AND Id>?", (int(tid), upto))}
+
+
+def came_after(store, tid: int, rids) -> set:
+    "The messages (their ids) the ledger took after the first of the cards `rids` was raised - by its own order, never a clock's second."
+    first = [r['i'] for rid in rids if (r := store._one("SELECT MIN(Id) AS i FROM event WHERE TaskId=? AND Kind='card' AND Key LIKE ?", (int(tid), f'card:{int(rid)}:%'))) and r['i']]
+    return messages_after(store, tid, min(first)) if first else set()
 
 
 # ---- the one renderer: each event in its fixed shape, plain fact -------------------------------------------------------------------------
@@ -216,6 +233,14 @@ def said(store, tid: int, lines) -> None:
 
 
 @_safe
+def came_under(store, tid: int) -> bool:
+    "Is a message of another's, handed to no turn yet, one that came in between a card's raising and its settling - by the ledger's own order?"
+    ms = [e['id'] for e in pending(store, tid) if e['kind'] == 'message' and not e.get('own')]
+    if not ms: return False
+    span = {}
+    for r in store._rows("SELECT Id, Key FROM event WHERE TaskId=? AND Kind='card'", (int(tid),)):
+        lo, hi = span.get(k := r['Key'].split(':')[1], (r['Id'], r['Id'])); span[k] = (min(lo, r['Id']), max(hi, r['Id']))
+    return any(lo < m < hi for m in ms for lo, hi in span.values())
 def card(store, r: dict) -> None:
     """A card's state as the store just wrote it (store._poke_review - every road that raises, presses, sends, greys or fails a card goes
     through there): one event per state it reaches, a state being what its event says - a draft rewritten in place, or a line added under
@@ -227,8 +252,8 @@ def card(store, r: dict) -> None:
     r = store.get_review(r['ReviewId']) or r
     # ...what became of it, never whether it waits on him now (view's `waits`/`lit`): the task's off-table - every pending card judged moved past
     # or queued, the chat's inputs and holds read for it - was read for each card event a press wrote (release-40 CI: a Dismiss ran 318 statements)
+    if card.state_of(r) == 'pressed' or r.get('Status') == 'held' or unwritten(r): return     # ...a send still going out is no state yet; a reply nobody wrote is no card
     v = card.view(store, r, off=())
-    if v['state'] == 'pressed' or r.get('Status') == 'held' or unwritten(r): return     # ...a send still going out is no state yet; a reply nobody wrote is no card
     tid, rid = int(r['TaskId']), int(r['ReviewId'])
     olds = [json.loads(x['Body']) for x in store._rows("SELECT Body FROM event WHERE TaskId=? AND Kind='card' AND Key LIKE ? ORDER BY Id", (tid, f'card:{rid}:%'))]
     try: label = what(store, {'rids': [rid], 'rows': [r]}, True)
@@ -238,9 +263,16 @@ def card(store, r: dict) -> None:
     pressed = v['mark'] == 'approved' or v['state'] == 'pending' and v['error']
     final = went if r.get('Kind') != 'action' and pressed and went.split() and (snap.split() != went.split() if snap else v['verb'] == 'edited') else ''
     answers = proposals.answered(_pressed(r).get('result')) if r.get('Kind') == 'action' else ''     # ...a questions card's: each answer whole
-    body = dict(rid=rid, what=label, status=r.get('Status'), state=v['state'], mark=v['mark'], said=v['words'], note=v['aside'], by=r.get('DecidedBy'),
+    # ...one his own line set aside says no why: his line is told as its own, once (locked rule 4), never again inside the card's
+    passed = proposals.greyed_by_input(r) and store._one("SELECT Detail FROM audit WHERE EntityType='task' AND EntityId=? AND Action='cards_passed' "
+                                                         "ORDER BY Id DESC LIMIT 1", (tid,))
+    by_line = bool(passed) and rid in (json.loads(passed['Detail'] or '{}').get('line') or ())
+    # ...UP AGAIN only where it had stopped waiting (his live task, 2026-12-03: each card's second write, a beat after it was raised, read
+    # "up for his press again" - it had never been anything else)
+    came_back = bool(olds) and (olds[-1].get('state') != 'pending' or bool(olds[-1].get('error')))
+    body = dict(rid=rid, what=label, status=r.get('Status'), state=v['state'], mark=v['mark'], said=v['words'], note='' if by_line else v['aside'], by=r.get('DecidedBy'),
                 final=final, error=bool(v['error']), **({'answers': answers} if answers else {}), words=_words(r) if v['state'] == 'pending' else '',
-                back=bool(olds) and v['state'] == 'pending' and not v['error'], **_went(store, r, v))
+                back=came_back and v['state'] == 'pending' and not v['error'], **_went(store, r, v))
     if olds and _card(olds[-1]) == _card(body): return
     # ...ITS OWN CALL'S, where a turn at work wrote it - NEVER WHAT AN INPUT GREYED (walk 25, 2026-11-26: his press marks the task at work before
     # his line is heard, so the greying that line did was filed as the turn's own and never said - it answered "waiting for your Send" over a
@@ -283,6 +315,8 @@ def audited(store, et: str, eid, action: str, actor: str, detail) -> None:
     add(store, eid, 'press', what=general.PRESSES[action](d))
 
 
-def note(store, tid: int, text: str) -> int | None:
-    "Taskuary's own word to the agent (general.to_agent): a hand-over closed, a sign-in done, a landing."
-    return add(store, tid, 'note', text=str(text or '').strip()) if str(text or '').strip() else None
+def note(store, tid: int, text: str, wake: bool = False) -> int | None:
+    """Taskuary's own word to the agent (general.to_agent): a hand-over closed, a sign-in done, a landing. `wake`: one that wakes it, kept while a
+    card waits on him - owed the one wake once nothing does (verdicts._row_ended)."""
+    return add(store, tid, 'note', text=str(text or '').strip(), **({'wake': True} if wake else {})) if str(text or '').strip() else None
+def wake_owed(store, tid: int) -> bool: return any(e['kind'] == 'note' and e.get('wake') for e in pending(store, tid))

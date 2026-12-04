@@ -441,8 +441,9 @@ class AppstoreSearchItem(BaseModel):
         alias="minimumOsVersion",
         description="Minimum iOS version required. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
-    price: float = Field(
-        description="Price to download in the storefront's currency; 0 for a free app."
+    price: float | None = Field(
+        default=None,
+        description="Price to download in the storefront's currency; 0 for a free app; absent for an app with no listed price, such as an Apple Arcade title.",
     )
     rating: float | None = Field(
         default=None,

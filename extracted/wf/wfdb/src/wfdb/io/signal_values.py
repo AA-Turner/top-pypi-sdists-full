@@ -180,7 +180,7 @@ class SignalRead:
         )
         return copy.deepcopy(source)
 
-    def write(
+    def _legacy_write(
         self,
         path: str | os.PathLike,
         *,
@@ -191,10 +191,10 @@ class SignalRead:
 
         ``path`` is a local record stem, a supported writable cloud URI, or
         a local ``.wfdb`` archive path. The destination directory must exist
-        for a local record stem. This method copies the underlying record,
-        changes its record and signal file names, and calls its existing
-        writer. This copies the signal arrays, which can be expensive for a
-        large record. The read result and its arrays are unchanged.
+        for a local record stem. This method prepares a private record from
+        the current metadata and selected values, then calls the existing
+        writer. Preparation shares the loaded signal arrays; encoding may
+        allocate converted arrays. The read result and its arrays are unchanged.
 
         The written record preserves the selected frames and channels. Physical
         values are subject to encoding precision, and a format change can
@@ -223,47 +223,21 @@ class SignalRead:
             establish one format. Values must fit the target format, excluding
             its reserved missing-sample marker.
         """
-        from wfdb.io._cloud import is_cloud_path
-        from wfdb.io._coreio import _split_path
-        from wfdb.io.archive import is_archive_path
-
-        destination = os.fspath(path)
-        directory, name = _split_path(destination)
-        if not name or name in (".", ".."):
-            raise ValueError("path must name a destination record")
-
-        archive = is_archive_path(destination)
-        if archive:
-            if is_cloud_path(destination):
-                raise ValueError(
-                    "Writing .wfdb archives to cloud storage is unsupported"
-                )
-            name = name[:-5]
-            if not name:
-                raise ValueError("path must name a destination record")
-        elif name.lower().endswith((".hea", ".dat")):
-            raise ValueError("path must be a record stem, not a .hea or .dat file")
-
-        expanded = isinstance(self.signals, ExpandedSignals)
+        (
+            destination,
+            directory,
+            name,
+            archive,
+            expanded,
+            selected_formats,
+            source,
+        ) = _prepare_signal_read_write(self, path, formats)
         from wfdb.io.record import (
             _prepare_record_for_write,
             _require_signal_alignment,
             _snapshot_record_write_channels,
         )
 
-        selected_formats = _select_write_formats(self, formats)
-        source = copy.deepcopy(self._record)
-        if formats is not None or self.signals.kind == "digital":
-            source.fmt = list(selected_formats)
-            files = source.file_name or [None] * len(selected_formats)
-            formats_by_file = {}
-            for file, fmt in zip(files, selected_formats):
-                if file in formats_by_file and formats_by_file[file] != fmt:
-                    source.file_name = [
-                        f"channel_{index}.dat" for index in range(len(selected_formats))
-                    ]
-                    break
-                formats_by_file[file] = fmt
         field = ("e_" if expanded else "") + (
             "p_signal" if self.signals.kind == "physical" else "d_signal"
         )
@@ -278,10 +252,131 @@ class SignalRead:
             source, field, "expanded" if expanded else "uniform"
         )
         record = _prepare_record_for_write(source, name, snapshot)
+        if (
+            self.signals.kind == "physical"
+            and all(
+                field is not None and all(value is not None for value in field)
+                for field in (record.adc_gain, record.baseline)
+            )
+            and all(fmt is not None for fmt in selected_formats)
+        ):
+            _validate_physical_values_for_write(
+                values,
+                selected_formats,
+                record.adc_gain,
+                record.baseline,
+                expanded,
+            )
         if archive:
             record.wrsamp(expanded=expanded, wfdb_archive=destination)
         else:
             record.wrsamp(expanded=expanded, write_dir=directory)
+
+    def write(
+        self,
+        path: str | os.PathLike,
+        *,
+        signal_alignment: str | None = None,
+        formats: str | tuple[str, ...] | list[str] | None = None,
+    ) -> None:
+        """Write this selected view under a new record name.
+
+        ``path`` is a local record stem, a supported writable cloud URI, or
+        a local ``.wfdb`` archive path. The destination directory must exist
+        for a local record stem. This method prepares private write state from
+        the current metadata and selected values. Preparation shares the loaded
+        signal arrays; encoding may allocate converted arrays. The read result
+        and its arrays are unchanged.
+
+        The written record preserves the selected frames and channels. Physical
+        values are subject to encoding precision, and a format change can
+        change digital missing-value markers. The source file layout and bytes
+        are not preserved. Flattened multi-segment data is written as one
+        record. When a selected channel has nonzero skew, pass
+        ``signal_alignment="aligned"`` for aligned values or ``"raw"`` for
+        values that retain file skew. Already applied skew is not applied again.
+        A short read made with ``signal_alignment="raw"`` cannot be written with
+        nonzero skew because the selected arrays omit tail samples needed
+        to preserve the aligned view.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination record stem or local ``.wfdb`` archive path. The
+            basename must contain only letters, digits, hyphens, or
+            underscores.
+        signal_alignment : {"aligned", "raw"}, optional
+            Alignment of the selected values. Required when any channel has
+            nonzero skew. This does not shift samples. Either value has no
+            effect when the record has no skew.
+        formats : str or sequence of str, optional
+            Target storage format for all channels or one format per channel.
+            Required for digital channels whose loaded source segments do not
+            establish one format. Values must fit the target format, excluding
+            its reserved missing-sample marker.
+        """
+        (
+            destination,
+            directory,
+            name,
+            archive,
+            expanded,
+            selected_formats,
+            source,
+        ) = _prepare_signal_read_write(self, path, formats)
+        from wfdb.io.record import _WriteModel
+
+        field = ("e_" if expanded else "") + (
+            "p_signal" if self.signals.kind == "physical" else "d_signal"
+        )
+        values = self.signals.values
+        if self.signals.kind == "digital":
+            values = _digital_values_for_write(values, selected_formats, expanded)
+        setattr(source, field, list(values) if expanded else values)
+        model = _WriteModel.from_record(
+            source, field, "expanded" if expanded else "uniform", signal_alignment
+        )
+        model.write(
+            name, directory, destination if archive else None, derive_features=False
+        )
+
+
+def _prepare_signal_read_write(read, path, formats):
+    """Prepare the destination, formats, and selected source for writing."""
+    from wfdb.io._cloud import is_cloud_path
+    from wfdb.io._coreio import _split_path
+    from wfdb.io.archive import is_archive_path
+
+    destination = os.fspath(path)
+    directory, name = _split_path(destination)
+    if not name or name in (".", ".."):
+        raise ValueError("path must name a destination record")
+
+    archive = is_archive_path(destination)
+    if archive:
+        if is_cloud_path(destination):
+            raise ValueError("Writing .wfdb archives to cloud storage is unsupported")
+        name = name[:-5]
+        if not name:
+            raise ValueError("path must name a destination record")
+    elif name.lower().endswith((".hea", ".dat")):
+        raise ValueError("path must be a record stem, not a .hea or .dat file")
+
+    expanded = isinstance(read.signals, ExpandedSignals)
+    selected_formats = _select_write_formats(read, formats)
+    source = copy.copy(read._record)
+    if formats is not None or read.signals.kind == "digital":
+        source.fmt = list(selected_formats)
+        files = source.file_name or [None] * len(selected_formats)
+        formats_by_file = {}
+        for file, fmt in zip(files, selected_formats):
+            if file in formats_by_file and formats_by_file[file] != fmt:
+                source.file_name = [
+                    f"channel_{index}.dat" for index in range(len(selected_formats))
+                ]
+                break
+            formats_by_file[file] = fmt
+    return destination, directory, name, archive, expanded, selected_formats, source
 
 
 def _select_write_formats(read: SignalRead, formats):
@@ -340,10 +435,11 @@ def _digital_values_for_write(values, formats, expanded):
                     f"missing marker {marker}"
                 )
             lower, upper = _signal.SAMPLE_VALUE_RANGE[fmt]
-            if smallest < lower or largest > upper:
+            valid_lower = lower + 1 if marker == lower else lower
+            if smallest < valid_lower or largest > upper:
                 raise ValueError(
                     f"Unmasked digital values exceed format {fmt}'s "
-                    f"valid range {lower} to {upper}"
+                    f"valid range {valid_lower} to {upper}"
                 )
         if mask is np.ma.nomask or not np.any(mask):
             return data
@@ -358,6 +454,74 @@ def _digital_values_for_write(values, formats, expanded):
         return encode(values, formats[0])
     columns = [encode(values[:, channel], fmt) for channel, fmt in enumerate(formats)]
     return np.column_stack(columns)
+
+
+def _validate_encoded_digital_values_for_write(values, formats, expanded):
+    """Check encoded samples before any header or signal file is created.
+
+    An in-range reserved marker is allowed here: digital ``Record`` values
+    use it for missing samples, and masked modern values have already been
+    encoded with their target format's marker.
+    """
+    from wfdb.io import _signal
+
+    channels = values if expanded else values.T
+    for index, (channel, fmt) in enumerate(zip(channels, formats, strict=True)):
+        if fmt == "0":
+            continue
+        if fmt not in _signal.SAMPLE_VALUE_RANGE:
+            raise ValueError(f"digital channel {index} needs a writable format")
+        if not channel.size:
+            continue
+        lower, upper = _signal.SAMPLE_VALUE_RANGE[fmt]
+        if np.min(channel) < lower or np.max(channel) > upper:
+            raise ValueError(
+                f"digital channel {index} exceeds format {fmt}'s "
+                f"allowed range {lower} to {upper}"
+            )
+
+
+def _validate_physical_values_for_write(values, formats, adc_gain, baseline, expanded):
+    """Check calibrated physical values before integer conversion or writing."""
+    from wfdb.io import _signal
+
+    channels = values if expanded else values.T
+    for index, (channel, fmt, gain, offset) in enumerate(
+        zip(channels, formats, adc_gain, baseline, strict=True)
+    ):
+        # Positive gain and rounding are monotone, so the extrema determine
+        # whether any finite sample can exceed the format range or reach its
+        # reserved marker. Avoid converting a second full copy of the signal.
+        if not channel.size:
+            continue
+        smallest, largest = np.min(channel), np.max(channel)
+        if np.isnan(smallest):
+            finite = channel[~np.isnan(channel)]
+            if not finite.size:
+                continue
+            smallest, largest = np.min(finite), np.max(finite)
+        if np.isinf(smallest) or np.isinf(largest):
+            raise ValueError("physical values cannot contain infinity")
+        converted_min = np.rint(np.float64(smallest) * gain + offset)
+        converted_max = np.rint(np.float64(largest) * gain + offset)
+        marker = _signal._digi_nan(fmt)
+        lower, upper = _signal.SAMPLE_VALUE_RANGE[fmt]
+        valid_lower = lower + 1 if marker == lower else lower
+        if marker is not None and converted_min == marker:
+            raise ValueError(
+                f"physical channel {index} has values that collide with "
+                f"format {fmt}'s missing marker {marker}"
+            )
+        if (
+            not np.isfinite(converted_min)
+            or not np.isfinite(converted_max)
+            or converted_min < valid_lower
+            or converted_max > upper
+        ):
+            raise ValueError(
+                f"physical channel {index} exceeds format {fmt}'s "
+                f"valid range {valid_lower} to {upper} after calibration"
+            )
 
 
 def _copy_signal_arrays(signals, dtype=None):

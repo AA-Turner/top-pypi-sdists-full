@@ -17,6 +17,7 @@ import time
 import tracemalloc
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import dbus
 import dbus.mainloop.glib
@@ -41,7 +42,7 @@ class TestAPI(dbusmock.DBusTestCase):
 
     def setUp(self):
         # pylint: disable=consider-using-with
-        self.mock_log = tempfile.NamedTemporaryFile()  # noqa: SIM115
+        self.mock_log = tempfile.NamedTemporaryFile()  # ruff: ignore[open-file-with-context-handler]
         self.p_mock = self.spawn_server(
             "org.freedesktop.Test", "/", "org.freedesktop.Test.Main", stdout=self.mock_log
         )
@@ -340,6 +341,8 @@ assert args[2] == 5
         self.dbus_mock.AddProperty("org.freedesktop.Test.Main", "intarray", dbus.Array([1, 2]))
         self.dbus_mock.AddProperty("org.freedesktop.Test.Main", "vardict", dbus.Dictionary({"a": 1}))
         self.dbus_mock.AddProperty("org.freedesktop.Test.Main", "struct", dbus.Struct((1, "a")))
+        self.dbus_mock.AddProperty("org.freedesktop.Test.Main", "path", dbus.ObjectPath("/a"))
+        self.dbus_mock.AddProperty("org.freedesktop.Test.Main", "sig", dbus.Signature("s"))
 
         changes = [
             {
@@ -354,6 +357,10 @@ assert args[2] == 5
             },
             {
                 "struct": (2, "b"),
+            },
+            {
+                "path": dbus.ObjectPath("/b"),
+                "sig": dbus.Signature("i"),
             },
             {
                 "intarray": [3, 7],
@@ -407,6 +414,69 @@ assert args[2] == 5
         )
         self.assertEqual(self.dbus_props.Get("org.freedesktop.Test.Main", "array"), ["second", "third"])
 
+    def assertPipeFd(self, unix_fd, pipe_write_fd):
+        """Check that a received UnixFd is the read end of the given pipe"""
+
+        fd = unix_fd.take()
+        self.addCleanup(os.close, fd)
+        os.write(pipe_write_fd, b"hello")
+        self.assertEqual(os.read(fd, 10), b"hello")
+
+    def update_properties(self, changes):
+        """Call UpdateProperties() on the main interface, and return the changed properties of the signal"""
+
+        signals = []
+        ml = GLib.MainLoop()
+
+        def catch(_interface, changed, _invalidated):
+            signals.append(changed)
+            ml.quit()
+
+        match = self.dbus_con.add_signal_receiver(catch, "PropertiesChanged", dbus.PROPERTIES_IFACE, path="/")
+        self.dbus_mock.UpdateProperties("org.freedesktop.Test.Main", changes)
+        timeout = GLib.timeout_add(3000, ml.quit)
+        ml.run()
+        GLib.source_remove(timeout)
+        match.remove()
+
+        self.assertEqual(len(signals), 1)
+        return signals[0]
+
+    def test_properties_unixfd(self):
+        """property with UnixFd value"""
+
+        pipe_r, pipe_w = os.pipe()
+        self.addCleanup(os.close, pipe_w)
+        self.dbus_mock.AddProperty("", "fd", dbus.types.UnixFd(pipe_r))
+        os.close(pipe_r)
+
+        self.assertPipeFd(self.dbus_props.Get("org.freedesktop.Test.Main", "fd"), pipe_w)
+        # getting it twice works, the mock keeps its own fd
+        self.assertPipeFd(self.dbus_props.Get("org.freedesktop.Test.Main", "fd"), pipe_w)
+
+        pipe2_r, pipe2_w = os.pipe()
+        self.addCleanup(os.close, pipe2_w)
+        changed = self.update_properties({"fd": dbus.types.UnixFd(pipe2_r)})
+        os.close(pipe2_r)
+        self.assertEqual(list(changed), ["fd"])
+        self.assertPipeFd(changed["fd"], pipe2_w)
+        self.assertPipeFd(self.dbus_props.Get("org.freedesktop.Test.Main", "fd"), pipe2_w)
+
+    def test_properties_nested_variant(self):
+        """property with variant value"""
+
+        self.dbus_mock.AddProperty("", "nested", dbus.Int32(1, variant_level=2))
+        nested = self.dbus_props.Get("org.freedesktop.Test.Main", "nested")
+        self.assertEqual(nested, 1)
+        self.assertEqual(nested.variant_level, 2)
+
+        changed = self.update_properties({"nested": dbus.Int32(2, variant_level=2)})
+        self.assertEqual(changed, {"nested": 2})
+        self.assertEqual(changed["nested"].variant_level, 2)
+        nested = self.dbus_props.Get("org.freedesktop.Test.Main", "nested")
+        self.assertEqual(nested, 2)
+        self.assertEqual(nested.variant_level, 2)
+
     def test_introspection_methods(self):
         """dynamically added methods appear in introspection"""
 
@@ -442,21 +512,27 @@ assert args[2] == 5
 
         self.dbus_mock.AddProperty("", "Color", "yellow")
         self.dbus_mock.AddProperty("org.freedesktop.Test.Sub", "Count", 5)
+        self.dbus_mock.AddProperty("org.freedesktop.Test.Sub", "Names", dbus.Array(["a"], signature="s"))
+        self.dbus_mock.AddProperty("org.freedesktop.Test.Sub", "Map", dbus.Dictionary({"a": 1}, signature="si"))
+        self.dbus_mock.AddProperty("org.freedesktop.Test.Sub", "Any", dbus.Int32(1, variant_level=2))
 
-        xml = self.obj_test.Introspect()
+        xml = ET.fromstring(self.obj_test.Introspect())
 
-        self.assertIn('<interface name="org.freedesktop.Test.Main">', xml)
-        self.assertIn('<interface name="org.freedesktop.Test.Sub">', xml)
-        # various Python versions use different attribute ordering
-        self.assertTrue(
-            '<property access="readwrite" name="Color" type="s" />' in xml
-            or '<property name="Color" type="s" access="readwrite" />' in xml,
-            xml,
-        )
-        self.assertTrue(
-            '<property access="readwrite" name="Count" type="i" />' in xml
-            or '<property name="Count" type="i" access="readwrite" />' in xml,
-            xml,
+        def props(interface):
+            return {
+                p.get("name"): (p.get("type"), p.get("access"))
+                for p in xml.iterfind(f"interface[@name='{interface}']/property")
+            }
+
+        self.assertEqual(props("org.freedesktop.Test.Main"), {"Color": ("s", "readwrite")})
+        self.assertEqual(
+            props("org.freedesktop.Test.Sub"),
+            {
+                "Count": ("i", "readwrite"),
+                "Names": ("as", "readwrite"),
+                "Map": ("a{si}", "readwrite"),
+                "Any": ("v", "readwrite"),
+            },
         )
 
     def test_objects_map(self):
@@ -697,8 +773,7 @@ class TestTemplates(dbusmock.DBusTestCase):
         """Load a local template *.py file"""
 
         with tempfile.NamedTemporaryFile(prefix="answer_", suffix=".py") as my_template:
-            my_template.write(
-                b"""import dbus
+            my_template.write(b"""import dbus
 BUS_NAME = 'universe.Ultimate'
 MAIN_OBJ = '/'
 MAIN_IFACE = 'universe.Ultimate'
@@ -706,10 +781,9 @@ SYSTEM_BUS = False
 
 def load(mock, parameters):
     mock.AddMethods(MAIN_IFACE, [('Answer', 's', 'i', 'ret = 42')])
-"""
-            )
+""")
             my_template.flush()
-            (p_mock, dbus_ultimate) = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE)
+            p_mock, dbus_ultimate = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE)
             self.addCleanup(p_mock.wait)
             self.addCleanup(p_mock.terminate)
             self.addCleanup(p_mock.stdout.close)
@@ -765,8 +839,7 @@ def load(mock, parameters):
             template_dir = Path(xdg_data_dir) / "python-dbusmock" / "templates"
             template_dir.mkdir(parents=True)
 
-            (template_dir / "answer.py").write_text(
-                """
+            (template_dir / "answer.py").write_text("""
 BUS_NAME = 'universe.Ultimate'
 MAIN_OBJ = '/'
 MAIN_IFACE = 'universe.Ultimate'
@@ -774,10 +847,9 @@ SYSTEM_BUS = False
 
 def load(mock, parameters):
     mock.AddMethods(MAIN_IFACE, [('Answer', 's', 'i', 'ret = 42')])
-"""
-            )
+""")
 
-            (p_mock, dbus_ultimate) = self.spawn_server_template("answer", stdout=subprocess.PIPE)
+            p_mock, dbus_ultimate = self.spawn_server_template("answer", stdout=subprocess.PIPE)
             self.addCleanup(p_mock.wait)
             self.addCleanup(p_mock.terminate)
             self.addCleanup(p_mock.stdout.close)
@@ -790,8 +862,7 @@ def load(mock, parameters):
         """Static method in a template"""
 
         with tempfile.NamedTemporaryFile(prefix="answer_", suffix=".py") as my_template:
-            my_template.write(
-                b"""import dbus
+            my_template.write(b"""import dbus
 BUS_NAME = 'universe.Ultimate'
 MAIN_OBJ = '/'
 MAIN_IFACE = 'universe.Ultimate'
@@ -805,10 +876,9 @@ def load(mock, parameters):
                      out_signature='i')
 def Answer(self, string):
     return 42
-"""
-            )
+""")
             my_template.flush()
-            (p_mock, dbus_ultimate) = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE)
+            p_mock, dbus_ultimate = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE)
             self.addCleanup(p_mock.wait)
             self.addCleanup(p_mock.terminate)
             self.addCleanup(p_mock.stdout.close)
@@ -854,18 +924,16 @@ def Answer(self, string):
         """Explicitly set the bus for a template that does not specify SYSTEM_BUS"""
 
         with tempfile.NamedTemporaryFile(prefix="answer_", suffix=".py") as my_template:
-            my_template.write(
-                b"""import dbus
+            my_template.write(b"""import dbus
 BUS_NAME = 'universe.Ultimate'
 MAIN_OBJ = '/'
 MAIN_IFACE = 'universe.Ultimate'
 
 def load(mock, parameters):
     mock.AddMethods(MAIN_IFACE, [('Answer', '', 'i', 'ret = 42')])
-"""
-            )
+""")
             my_template.flush()
-            (p_mock, dbus_ultimate) = self.spawn_server_template(
+            p_mock, dbus_ultimate = self.spawn_server_template(
                 my_template.name, stdout=subprocess.PIPE, system_bus=False
             )
             self.addCleanup(p_mock.wait)
@@ -879,8 +947,7 @@ def load(mock, parameters):
         """Override the bus for a template"""
 
         with tempfile.NamedTemporaryFile(prefix="answer_", suffix=".py") as my_template:
-            my_template.write(
-                b"""import dbus
+            my_template.write(b"""import dbus
 BUS_NAME = 'universe.Ultimate'
 MAIN_OBJ = '/'
 MAIN_IFACE = 'universe.Ultimate'
@@ -888,10 +955,9 @@ SYSTEM_BUS = True
 
 def load(mock, parameters):
     mock.AddMethods(MAIN_IFACE, [('Answer', '', 'i', 'ret = 42')])
-"""
-            )
+""")
             my_template.flush()
-            (p_mock, dbus_ultimate) = self.spawn_server_template(
+            p_mock, dbus_ultimate = self.spawn_server_template(
                 my_template.name, stdout=subprocess.PIPE, system_bus=False
             )
             self.addCleanup(p_mock.wait)
@@ -905,8 +971,7 @@ def load(mock, parameters):
         """Template with ObjectManager API"""
 
         with tempfile.NamedTemporaryFile(prefix="objmgr_", suffix=".py") as my_template:
-            my_template.write(
-                b"""import dbus
+            my_template.write(b"""import dbus
 BUS_NAME = 'org.test.Things'
 MAIN_OBJ = '/org/test/Things'
 IS_OBJECT_MANAGER = True
@@ -916,10 +981,9 @@ def load(mock, parameters):
     mock.AddObject('/org/test/Things/Thing1', 'org.test.Do', {'name': 'one'}, [])
     mock.AddObject('/org/test/Things/Thing2', 'org.test.Do', {'name': 'two'}, [])
     mock.AddObject('/org/test/Peer', 'org.test.Do', {'name': 'peer'}, [])
-"""
-            )
+""")
             my_template.flush()
-            (p_mock, dbus_objmgr) = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE)
+            p_mock, dbus_objmgr = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE)
             self.addCleanup(p_mock.wait)
             self.addCleanup(p_mock.terminate)
             self.addCleanup(p_mock.stdout.close)
@@ -944,8 +1008,7 @@ def load(mock, parameters):
         """Template with DBusMockObject subclass"""
 
         with tempfile.NamedTemporaryFile(prefix="objmgr_", suffix=".py") as my_template:
-            my_template.write(
-                b"""
+            my_template.write(b"""
 import dbus
 import dbusmock
 BUS_NAME = 'org.test.Things'
@@ -966,10 +1029,9 @@ def load(mock, parameters):
     mock.AddObject('/org/test/Things/Thing1', MAIN_IFACE, {}, [],
                    mock_class=Thing1,
                    mock_data=42)
-"""
-            )
+""")
             my_template.flush()
-            (p_mock, _) = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE, system_bus=False)
+            p_mock, _ = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE, system_bus=False)
             self.addCleanup(p_mock.wait)
             self.addCleanup(p_mock.terminate)
             self.addCleanup(p_mock.stdout.close)
@@ -982,7 +1044,7 @@ def load(mock, parameters):
     def test_reset(self):
         """Reset() puts the template back to pristine state"""
 
-        (p_mock, obj_logind) = self.spawn_server_template("logind", stdout=subprocess.PIPE)
+        p_mock, obj_logind = self.spawn_server_template("logind", stdout=subprocess.PIPE)
         self.addCleanup(p_mock.wait)
         self.addCleanup(p_mock.terminate)
         self.addCleanup(p_mock.stdout.close)

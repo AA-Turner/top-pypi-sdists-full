@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: uiautomator2
-Version: 3.8.0
+Version: 3.9.0
 Summary: uiautomator for android device
 Project-URL: Homepage, https://github.com/openatx/uiautomator2
 Author-email: codeskyblue <codeskyblue@gmail.com>
@@ -508,7 +508,7 @@ Note: click, swipe, drag operations support percentage position values. Example:
     d.screenshot("home.jpg")
 
     # get PIL.Image formatted images. Naturally, you need Pillow installed first
-    image = d.screenshot() # default format="pillow"
+    image = d.screenshot() # default format="pillow", JPEG quality=80
     image.save("home.jpg") # or home.png. Currently, only png and jpg are supported
 
     # get OpenCV formatted images. Naturally, you need numpy and cv2 installed first
@@ -516,10 +516,13 @@ Note: click, swipe, drag operations support percentage position values. Example:
     image = d.screenshot(format='opencv')
     cv2.imwrite('home.jpg', image)
 
-    # get raw jpeg data
-    imagebin = d.screenshot(format='raw')
-    with open("some.jpg", "wb") as f:
-        f.write(imagebin)
+    # tune the JPEG quality (1-100) to trade file size for fidelity
+    d.screenshot("small.jpg", quality=50)
+
+    # quality=None asks the uiautomator server for a PNG instead of a JPEG, so
+    # pixel colors stay exact. Save as .png, a .jpg save compresses again.
+    image = d.screenshot(quality=None)
+    image.save("lossless.png")
     ```
 
 * Dump UI hierarchy
@@ -754,7 +757,7 @@ Selector supports the below parameters. Refer to [UiSelector Java doc](http://de
 * Get/Set/Clear text of an editable field (e.g., EditText widgets)
 
     ```python
-    text_content = d(className="android.widget.EditText").get_text()  # get widget text
+    text_content = d(className="android.widget.EditText").text  # same as get_text()
     d(className="android.widget.EditText").set_text("My text...")  # set the text
     d(className="android.widget.EditText").clear_text()  # clear the text
     ```
@@ -929,7 +932,7 @@ d.send_action()
 d.hide_keyboard() # Hide the soft keyboard
 ```
 
-When `send_keys` is used, it prioritizes using the clipboard for input. If the clipboard interface is unavailable, it installs the IME bundled in `u2.apk` and uses it.
+When `send_keys` is used, it prioritizes using the clipboard for input: it reads the current clipboard first, pastes the text, then restores the previous text (best effort; only text clips are restored, and a non-text clip is replaced by an empty one). If the clipboard interface is unavailable, it installs the IME bundled in `u2.apk` and uses it.
 
 ```python
 print(d.current_ime()) # Get current IME ID (package/class)
@@ -1426,6 +1429,7 @@ Reference: https://www.cnblogs.com/insist8089/p/6898181.html (Chinese)
 - <https://github.com/zhangzhao4444/Maxim>: A monkey test tool based on UiAutomator.
 - <http://www.sikulix.com/>: A well-established image-based automation framework.
 - <http://airtest.netease.com/>: The predecessor of this project, later taken over and optimized by NetEase Guangzhou team. Features a good IDE. (archived)
+- <https://benchfleet.com>: A desktop app for running many real Android phones from one computer; it uses uiautomator2 to read and act on each phone's screen for workflows, tests and AI agents (commercial, free for 3 phones).
 
 (Order matters, additions welcome)
 

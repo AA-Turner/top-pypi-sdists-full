@@ -190,7 +190,15 @@ struct PyVrfKey {
 #[pymethods]
 impl PyVrfKey {
     #[classmethod]
-    fn from_seed(
+    fn from_seed(_cls: &Bound<'_, PyType>, py: Python<'_>, seed: &[u8]) -> PyResult<Self> {
+        let seed = fixed(seed, "seed")?;
+        Ok(Self {
+            inner: py.detach(move || vrf::Key::new(seed)),
+        })
+    }
+
+    #[classmethod]
+    fn from_seed_pruned(
         _cls: &Bound<'_, PyType>,
         py: Python<'_>,
         seed: &[u8],
@@ -200,7 +208,7 @@ impl PyVrfKey {
         let seed = fixed(seed, "seed")?;
         Ok(Self {
             inner: py
-                .detach(move || vrf::Key::new(seed, start..end))
+                .detach(move || vrf::Key::pruned(seed, start..end))
                 .map_err(api_error)?,
         })
     }
@@ -301,6 +309,12 @@ impl PyAggregate {
                 .map(|(key, message)| (key.to_bytes(), message)),
         )
     }
+}
+
+/// When `on`, lower peak memory, slower proving. Off by default.
+#[pyfunction]
+fn set_low_memory(on: bool) {
+    lean_pq::set_low_memory(on);
 }
 
 #[pyfunction]
@@ -439,6 +453,7 @@ fn py_lean_pq(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyVrfKey>()?;
     module.add_class::<PyAggregate>()?;
     module.add_function(wrap_pyfunction!(setup, module)?)?;
+    module.add_function(wrap_pyfunction!(set_low_memory, module)?)?;
     module.add_function(wrap_pyfunction!(xmss_verify, module)?)?;
     module.add_function(wrap_pyfunction!(sphincs_verify, module)?)?;
     module.add_function(wrap_pyfunction!(vrf_verify, module)?)?;

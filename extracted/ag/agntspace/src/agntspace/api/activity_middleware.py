@@ -174,6 +174,10 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     ("PUT",    "/api/focus",                           "user",          "focus_goal_updated","User changed the focus daily goal",  "low"),
     ("PUT",    "/api/agent-runs/ci/settings",          "user",          "agent_runs_ci_settings", "User changed which GitHub repositories Agent runs watches", "low"),
     ("POST",   "/api/agent-runs/{run_id}/cancel",      "user",          "agent_run_cancel_requested", "User asked a coding agent run to stop", "medium"),
+    # The routes log their own richer event (run title, repo, PRs) and mark it recorded.
+    ("POST",   "/api/agent-runs/ci/runs/{run_id}/pause",   "user",      "ci_run_pause",   "User paused a GitHub Actions run", "medium"),
+    ("POST",   "/api/agent-runs/ci/runs/{run_id}/resume",  "user",      "ci_run_resume",  "User resumed a paused GitHub Actions run", "medium"),
+    ("POST",   "/api/agent-runs/ci/runs/{run_id}/dismiss", "user",      "ci_run_dismiss", "User dismissed a paused GitHub Actions run", "medium"),
     # Machines (2026-11-13): every route below also records its own, more
     # specific event (machine name, argv, repo) and sets activity_recorded, so
     # these rows are the fallback when that event could not be written.
@@ -415,7 +419,30 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     ("PUT",    "/api/video/brand-kit",                 "user",          "video_brand_kit_set",   "User changed the brand kit of their videos", "medium"),
     ("POST",   "/api/video/projects/{pid}/privacy-review", "user",      "video_privacy_review_requested", "User started the privacy review of a recording", "medium"),
     ("POST",   "/api/video/projects/{pid}/privacy-review/findings/{fid}/decide", "user", "video_privacy_decided", "User decided on a privacy finding in a recording", "medium"),
+    ("POST",   "/api/video/projects/{pid}/quality",    "user",          "video_quality_check_requested", "User asked for a quality check of a video draft", "medium"),
+    ("POST",   "/api/video/projects/{pid}/quality/findings/{fid}/dismiss", "user_override", "video_quality_finding_dismissed", "User dismissed a quality-gate finding", "medium"),
+    ("POST",   "/api/video/projects/{pid}/quality/findings/{fid}/restore", "user", "video_quality_finding_restored", "User restored a quality-gate finding", "medium"),
     ("POST",   "/api/video/projects/{pid}/edit/restore-revision", "user", "video_edit_version_restored", "User went back to an earlier version of a video edit", "medium"),
+    ("POST",   "/api/video/projects/{pid}/review/comments", "user",     "video_review_commented", "User pinned a comment on a video edit",    "medium"),
+    ("PATCH",  "/api/video/projects/{pid}/review/comments/{cid}", "user", "video_review_comment_changed", "User changed a comment on a video edit", "medium"),
+    ("DELETE", "/api/video/projects/{pid}/review/comments/{cid}", "user", "video_review_comment_deleted", "User deleted a comment on a video edit", "low"),
+    ("POST",   "/api/video/projects/{pid}/review/send", "user",         "video_review_sent",     "User sent comments to the video editor",   "medium"),
+    ("POST",   "/api/video/projects/{pid}/review/comments/{cid}/teach", "user", "video_review_taught", "User taught a lesson from a video comment to a skill", "medium"),
+    ("POST",   "/api/video/projects/{pid}/generate",   "user",          "video_media_generated", "User generated an image for a video", "high"),
+    ("POST",   "/api/video/projects/{pid}/narrate",    "user",          "video_narrate_requested", "User asked for a video without a camera from the script", "medium"),
+    ("POST",   "/api/video/projects/{pid}/script-draft", "user",        "video_script_draft_requested", "User asked for a script draft", "medium"),
+    ("PUT",    "/api/video/projects/{pid}/script",     "user",          "video_script_saved",    "User edited a video script", "medium"),
+    ("POST",   "/api/video/projects/{pid}/style-study", "user",         "video_style_study_requested", "User asked for a style study of a video", "medium"),
+    ("POST",   "/api/video/golden",                    "user",          "video_golden_added",    "User added a video project to the golden set", "medium"),
+    ("DELETE", "/api/video/golden/{bid}",              "user",          "video_golden_removed",  "User removed a video project from the golden set", "low"),
+    ("POST",   "/api/video/golden/{bid}/compare",      "user",          "video_golden_compared", "User started a blind golden comparison", "low"),
+    ("POST",   "/api/video/golden/comparisons/{cid}/decide", "user",    "video_golden_decided",  "User picked in a blind golden comparison", "medium"),
+    ("DELETE", "/api/video/approved-work/{aid}",       "user_override", "video_approved_forgotten", "User forgot a saved video example",  "low"),
+    ("DELETE", "/api/video/style-rules/{rule_id}",     "user_override", "video_style_rule_removed", "User removed a video style rule",    "medium"),
+    ("POST",   "/api/video/projects/{pid}/assets",     "user",          "video_asset_added",     "User added an image to a video project",   "medium"),
+    ("POST",   "/api/video/projects/{pid}/assets/from-vault", "user",   "video_asset_added",     "User added a knowledge-base image to a video project", "medium"),
+    ("PATCH",  "/api/video/projects/{pid}/assets/{aid}", "user",        "video_asset_terms_set", "User changed the terms of an image in a video project", "medium"),
+    ("DELETE", "/api/video/projects/{pid}/assets/{aid}", "user",        "video_asset_removed",   "User removed an image from a video project", "low"),
     ("POST",   "/api/video/renders/{pid}",             "user",          "video_render_started",  "User started rendering an edited video",   "medium"),
     ("DELETE", "/api/video/renders/{pid}/{rid}",       "user",          "video_render_deleted",  "User deleted a rendered video (moved to the trash)", "medium"),
     ("POST",   "/api/video/ffmpeg/recheck",            "user",          "ffmpeg_rechecked",      "User asked AgntSpace to check FFmpeg again", "low"),
@@ -983,6 +1010,8 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     # (classified here at push time; the routes landed without Rule-13 rows).
     ("POST",   "/api/category-orphans/proposals",         "user",          "category_orphan_proposal_action",  "User acted on a category-orphan proposal", "medium"),
     ("POST",   "/api/email-style-rules/proposals",        "user",          "email_style_rule_proposal_action", "User acted on an email style-rule proposal", "medium"),
+    ("POST",   "/api/video-style-rules/proposals",        "user",          "video_style_rule_proposal_action", "User acted on a video style-rule proposal", "medium"),
+    ("POST",   "/api/video-style-studies/proposals",      "user",          "video_style_study_proposal_action", "User acted on proposed video style notes", "medium"),
     # Rule 21 duplicate audit (2026-09-01) — the summary card's ack/dismiss.
     ("POST",   "/api/finance-duplicates/proposals",       "user",          "finance_duplicate_proposal_action", "User acted on the duplicate-transaction audit card", "low"),
     # Rule 21 people v2 (2026-08-27) — evidenced persons with no contact card.
@@ -1542,6 +1571,8 @@ def _classify(method: str, path: str) -> tuple[str, str, str, str] | None:
         "/api/contract-drift/proposals/":     "contract_drift",
         "/api/category-orphans/proposals/":   "category_orphan",
         "/api/email-style-rules/proposals/":  "email_style_rule",
+        "/api/video-style-rules/proposals/":  "video_style_rule",
+        "/api/video-style-studies/proposals/": "video_style_study",
         "/api/finance-duplicates/proposals/": "finance_duplicate",
         # Rule 21 people v2 (2026-08-27) — evidenced persons with no card.
         "/api/contact-candidates/proposals/": "contact_candidate",

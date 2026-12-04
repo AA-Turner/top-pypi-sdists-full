@@ -17,8 +17,10 @@ _HOMES = {
     "attach_producer": ".producer",
     "generated_by": ".refs",
     "parse_generated_by": ".refs",
+    "split_log": ".wire",
     "to_failure_reason": ".wire",
     "to_sampling_settings": ".wire",
+    "wait_for_lease": ".producer",
 }
 __all__ = sorted(_HOMES)
 

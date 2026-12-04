@@ -28,7 +28,7 @@ class ScanNowTargetStatus(BaseModel):
     """
     ScanNowTargetStatus
     """ # noqa: E501
-    scanner: Optional[StrictStr] = None
+    scanner: Optional[StrictStr] = Field(default=None, description="Possible values: SCA, Secrets, SAST, Iac, Pipeline, Container, Reachability. Reachability is the reachability analysis phase that follows an SCA scan; it ends after the SCA target does, keeps the request open until then, and its failure does not change the request status.")
     branch: Optional[StrictStr] = None
     commit_sha: Optional[StrictStr] = Field(default=None, alias="commitSha")
     status: Optional[StrictStr] = Field(default=None, description="Possible values: Pending, InProgress, Completed, Failed.")

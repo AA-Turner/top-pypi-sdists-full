@@ -88,6 +88,31 @@ CREATE TABLE IF NOT EXISTS ci_backfill_days (
 );
 """
 
+_LOCAL_READS_SCHEMA = """
+-- The last good read of each WSL distribution's runners (2026-12-02). In memory only, it was lost on
+-- restart: with wsl.exe hung from the first read, the page then saw no WSL runners at all and, until a
+-- repository list is saved, dropped every repository they serve, with no error. One row per
+-- distribution, replaced in place; the probe is the parsed read (no job text beyond what it held).
+CREATE TABLE IF NOT EXISTS ci_local_reads (
+    source TEXT PRIMARY KEY,
+    probe TEXT NOT NULL,
+    read_at TEXT NOT NULL
+);
+"""
+
+_PAUSED_SCHEMA = """
+-- Workflow runs a person paused from the Agent runs page: cancelled on GitHub and
+-- remembered here so the page can offer Resume. A row stays until it is resumed or
+-- dismissed; GitHub keeps the run itself.
+CREATE TABLE IF NOT EXISTS ci_paused_runs (
+    repo TEXT NOT NULL,
+    run_id INTEGER NOT NULL,
+    run_json TEXT NOT NULL,
+    paused_at TEXT NOT NULL,
+    PRIMARY KEY (repo, run_id)
+);
+"""
+
 _SERVES_SCHEMA = """
 -- Lessons served to an agent or a person: one row per repository, local day, way of serving and lesson.
 -- A row with empty lesson fields counts the asks that no lesson answered. Kept for good, like the KPI days:
@@ -123,7 +148,31 @@ class CiStore:
     async def init_schema(self) -> None:
         await self._db.executescript(_SCHEMA)
         await self._db.executescript(_SERVES_SCHEMA)
+        await self._db.executescript(_PAUSED_SCHEMA)
+        await self._db.executescript(_LOCAL_READS_SCHEMA)
         await self._db.commit()
+
+    async def save_local_read(self, source: str, probe: dict, read_at: str) -> None:
+        """Keep ``source``'s last good runner read, replacing the one before."""
+        await self._db.execute(
+            "INSERT OR REPLACE INTO ci_local_reads (source, probe, read_at) VALUES (?, ?, ?)",
+            (source, json.dumps(probe), read_at),
+        )
+        await self._db.commit()
+
+    async def load_local_reads(self) -> dict[str, dict]:
+        """Every kept runner read: ``{source: {"probe": ..., "at": read_at}}``; a corrupt row is skipped."""
+        out: dict[str, dict] = {}
+        async with self._db_read.execute("SELECT source, probe, read_at FROM ci_local_reads") as cur:
+            for source, probe, read_at in await cur.fetchall():
+                try:
+                    parsed = json.loads(probe)
+                except ValueError:
+                    log.warning("ci_local_reads: unreadable probe for %s skipped", source)
+                    continue
+                if isinstance(parsed, dict):
+                    out[str(source)] = {"probe": parsed, "at": str(read_at)}
+        return out
 
     async def save(self, repo: str, run: dict, jobs: list[dict]) -> None:
         """Keep one finished run with its jobs; a second save of the same run replaces it."""
@@ -232,6 +281,38 @@ class CiStore:
         await self._db.execute("DELETE FROM ci_backfill_days WHERE day < ?", (cutoff[:10],))
         await self._db.commit()
         return cur.rowcount or 0
+
+    # Paused runs (kept until resumed or dismissed) -----------------------------
+
+    async def record_pause(self, repo: str, run: dict) -> dict:
+        """Remember a run that was just cancelled from the page; a second pause replaces the row."""
+        row = {**run, "repo": repo, "paused_at": datetime.now(UTC).isoformat()}
+        await self._db.execute(
+            "INSERT OR REPLACE INTO ci_paused_runs (repo, run_id, run_json, paused_at) VALUES (?, ?, ?, ?)",
+            (repo, int(run["id"]), json.dumps(row, separators=(",", ":")), row["paused_at"]),
+        )
+        await self._db.commit()
+        return row
+
+    async def paused_run(self, repo: str, run_id: int) -> dict | None:
+        async with self._db_read.execute(
+            "SELECT run_json FROM ci_paused_runs WHERE repo = ? AND run_id = ?", (repo, int(run_id)),
+        ) as cur:
+            row = await cur.fetchone()
+        return json.loads(row[0]) if row else None
+
+    async def paused_runs(self) -> list[dict]:
+        """Every paused run, newest first. Bounded by what a person pauses by hand."""
+        async with self._db_read.execute(
+            "SELECT run_json FROM ci_paused_runs ORDER BY paused_at DESC",
+        ) as cur:
+            rows = await cur.fetchall()
+        return [json.loads(r[0]) for r in rows]
+
+    async def forget_pause(self, repo: str, run_id: int) -> bool:
+        cur = await self._db.execute("DELETE FROM ci_paused_runs WHERE repo = ? AND run_id = ?", (repo, int(run_id)))
+        await self._db.commit()
+        return bool(cur.rowcount)
 
     # Lessons served (never pruned) ---------------------------------------------
 

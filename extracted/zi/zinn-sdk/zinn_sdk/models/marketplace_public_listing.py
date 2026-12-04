@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..models.marketplace_package import MarketplacePackage
     from ..models.marketplace_public_field import MarketplacePublicField
     from ..models.marketplace_public_listing_guarantee_type_0 import MarketplacePublicListingGuaranteeType0
+    from ..models.marketplace_public_listing_requirements_item import MarketplacePublicListingRequirementsItem
     from ..models.marketplace_verified_badge_type_0 import MarketplaceVerifiedBadgeType0
     from ..models.marketplace_verified_revenue import MarketplaceVerifiedRevenue
     from ..models.marketplace_verified_traffic import MarketplaceVerifiedTraffic
@@ -73,6 +74,11 @@ class MarketplacePublicListing:
             `site****.com`), so `revealMarketplaceListing` has something to return. False for a service listing, which masks
             nothing: a signed-in buyer is offered no "show the full details" panel there, rather than one that always fails
             (s1014 MKTPLACE).
+        requirements (list[MarketplacePublicListingRequirementsItem] | Unset): P5-140 (e): the questions a buyer answers
+            at the buy step, BEFORE paying, in the reader's language: the listing type's brief questions followed by the
+            seller's own (the same document the sale freezes). Send the answers as `requirements` on the
+            `marketplace_package` basket line; the seller's delivery clock then starts the moment the order is paid. Empty
+            when the listing asks nothing.
         published_at (datetime.datetime | None | Unset):
         inclusion_items (list[MarketplaceInclusionItem] | Unset): what a buyer gets, shown BEFORE they pay, translated
             for the reader with `source_locale` on each translated row.
@@ -127,6 +133,7 @@ class MarketplacePublicListing:
     first_party: bool | Unset = UNSET
     guarantee: MarketplacePublicListingGuaranteeType0 | None | Unset = UNSET
     has_reveal: bool | Unset = UNSET
+    requirements: list[MarketplacePublicListingRequirementsItem] | Unset = UNSET
     published_at: datetime.datetime | None | Unset = UNSET
     inclusion_items: list[MarketplaceInclusionItem] | Unset = UNSET
     inclusion_revision: int | Unset = UNSET
@@ -210,6 +217,13 @@ class MarketplacePublicListing:
             guarantee = self.guarantee
 
         has_reveal = self.has_reveal
+
+        requirements: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.requirements, Unset):
+            requirements = []
+            for requirements_item_data in self.requirements:
+                requirements_item = requirements_item_data.to_dict()
+                requirements.append(requirements_item)
 
         published_at: None | str | Unset
         if isinstance(self.published_at, Unset):
@@ -301,6 +315,8 @@ class MarketplacePublicListing:
             field_dict["guarantee"] = guarantee
         if has_reveal is not UNSET:
             field_dict["has_reveal"] = has_reveal
+        if requirements is not UNSET:
+            field_dict["requirements"] = requirements
         if published_at is not UNSET:
             field_dict["published_at"] = published_at
         if inclusion_items is not UNSET:
@@ -333,6 +349,7 @@ class MarketplacePublicListing:
         from ..models.marketplace_package import MarketplacePackage  # noqa: PLC0415
         from ..models.marketplace_public_field import MarketplacePublicField  # noqa: PLC0415
         from ..models.marketplace_public_listing_guarantee_type_0 import MarketplacePublicListingGuaranteeType0  # noqa: PLC0415
+        from ..models.marketplace_public_listing_requirements_item import MarketplacePublicListingRequirementsItem  # noqa: PLC0415
         from ..models.marketplace_verified_badge_type_0 import MarketplaceVerifiedBadgeType0  # noqa: PLC0415
         from ..models.marketplace_verified_revenue import MarketplaceVerifiedRevenue  # noqa: PLC0415
         from ..models.marketplace_verified_traffic import MarketplaceVerifiedTraffic  # noqa: PLC0415
@@ -425,6 +442,15 @@ class MarketplacePublicListing:
         guarantee = _parse_guarantee(d.pop("guarantee", UNSET))
 
         has_reveal = d.pop("has_reveal", UNSET)
+
+        _requirements = d.pop("requirements", UNSET)
+        requirements: list[MarketplacePublicListingRequirementsItem] | Unset = UNSET
+        if _requirements is not UNSET:
+            requirements = []
+            for requirements_item_data in _requirements:
+                requirements_item = MarketplacePublicListingRequirementsItem.from_dict(requirements_item_data)
+
+                requirements.append(requirements_item)
 
         def _parse_published_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -543,6 +569,7 @@ class MarketplacePublicListing:
             first_party=first_party,
             guarantee=guarantee,
             has_reveal=has_reveal,
+            requirements=requirements,
             published_at=published_at,
             inclusion_items=inclusion_items,
             inclusion_revision=inclusion_revision,

@@ -158,6 +158,15 @@ class UploadQueueMixin:
         unstaged_reason: str | None = None
         if stage:
             unstaged_reason = self._staging_headroom(src_path)
+            if unstaged_reason is not None and is_drain_fenced():
+                # A fenced caller's unstaged upload is refused by the service that drains it (H1): it stages down
+                # to the small-op floor, or is dropped here, counted with a capture gap (B-8).
+                unstaged_reason = self._staging_headroom(src_path, floor=self._get_data_floor())
+                if unstaged_reason is not None and not require_staged:
+                    raise OutboxFull(
+                        f"low disk: no room to stage {name!r} in the outbox; a fenced caller's upload is never sent "
+                        "from where it sits, so it is dropped"
+                    )
             if unstaged_reason is not None:
                 if require_staged:
                     # Refuse rather than degrade. No op is appended, so the caller's synchronous
@@ -350,3 +359,4 @@ def _find_names_without_upload(folder: Path) -> set[str]:
             names.add(name)
     return names
 from probe.sdk.delivery.journal.append import _refuse_after_removal, get_anchor_run  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first

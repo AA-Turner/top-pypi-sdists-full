@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from mcp.server.fastmcp.exceptions import ToolError
+from probe.foundation.mcp_sdk.mcp_sdk import ToolError
 
 from ....foundation.compat.compat import StrEnum
 from ....foundation.token_budget.token_budget import Budget

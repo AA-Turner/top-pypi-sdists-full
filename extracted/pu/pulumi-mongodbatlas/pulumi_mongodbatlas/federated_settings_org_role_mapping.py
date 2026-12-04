@@ -236,11 +236,13 @@ class FederatedSettingsOrgRoleMapping(pulumi.CustomResource):
 
         ## Import
 
-        FederatedSettingsOrgRoleMapping can be imported using federation_settings_id-org_id-role_mapping_id, e.g.
+        FederatedSettingsOrgRoleMapping can be imported using federation settings ID, org ID, and role mapping ID, in the format `{federation_settings_id}/{org_id}/{role_mapping_id}`.
 
         ```sh
-        $ pulumi import mongodbatlas:index/federatedSettingsOrgRoleMapping:FederatedSettingsOrgRoleMapping org_group_role_mapping_import 6287a663c7f7f7f71c441c6c-627a96837f7f7f7e306f14-628ae97f7f7468ea3727
+        $ pulumi import mongodbatlas:index/federatedSettingsOrgRoleMapping:FederatedSettingsOrgRoleMapping org_group_role_mapping_import 6287a663c7f7f7f71c441c6c/627a96837f7f7f7e306f14/628ae97f7f7468ea3727
         ```
+
+        The legacy `{federation_settings_id}-{org_id}-{role_mapping_id}` format is still accepted but deprecated.
 
         For more information see: [MongoDB Atlas API Reference.](https://www.mongodb.com/docs/atlas/reference/api/federation-configuration/)
 
@@ -307,11 +309,13 @@ class FederatedSettingsOrgRoleMapping(pulumi.CustomResource):
 
         ## Import
 
-        FederatedSettingsOrgRoleMapping can be imported using federation_settings_id-org_id-role_mapping_id, e.g.
+        FederatedSettingsOrgRoleMapping can be imported using federation settings ID, org ID, and role mapping ID, in the format `{federation_settings_id}/{org_id}/{role_mapping_id}`.
 
         ```sh
-        $ pulumi import mongodbatlas:index/federatedSettingsOrgRoleMapping:FederatedSettingsOrgRoleMapping org_group_role_mapping_import 6287a663c7f7f7f71c441c6c-627a96837f7f7f7e306f14-628ae97f7f7468ea3727
+        $ pulumi import mongodbatlas:index/federatedSettingsOrgRoleMapping:FederatedSettingsOrgRoleMapping org_group_role_mapping_import 6287a663c7f7f7f71c441c6c/627a96837f7f7f7e306f14/628ae97f7f7468ea3727
         ```
+
+        The legacy `{federation_settings_id}-{org_id}-{role_mapping_id}` format is still accepted but deprecated.
 
         For more information see: [MongoDB Atlas API Reference.](https://www.mongodb.com/docs/atlas/reference/api/federation-configuration/)
 
@@ -395,6 +399,22 @@ class FederatedSettingsOrgRoleMapping(pulumi.CustomResource):
         __props__.__dict__["role_assignments"] = role_assignments
         __props__.__dict__["role_mapping_id"] = role_mapping_id
         return FederatedSettingsOrgRoleMapping(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            external_group_name: pulumi.Input[Optional[_builtins.str]] = None,
+            federation_settings_id: pulumi.Input[Optional[_builtins.str]] = None,
+            org_id: pulumi.Input[Optional[_builtins.str]] = None,
+            role_assignments: pulumi.Input[Optional[Sequence[pulumi.Input[Union['FederatedSettingsOrgRoleMappingRoleAssignmentArgs', 'FederatedSettingsOrgRoleMappingRoleAssignmentArgsDict', 'outputs.FederatedSettingsOrgRoleMappingRoleAssignment']]]]] = None,
+            role_mapping_id: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["externalGroupName"] = external_group_name
+        __props__["federationSettingsId"] = federation_settings_id
+        __props__["orgId"] = org_id
+        __props__["roleAssignments"] = role_assignments
+        __props__["roleMappingId"] = role_mapping_id
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/federatedSettingsOrgRoleMapping:FederatedSettingsOrgRoleMapping', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="externalGroupName")

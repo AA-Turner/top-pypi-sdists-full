@@ -10,19 +10,20 @@ dreamscale.policy.bagel_robotics_1_deployment.
 
 from __future__ import annotations
 
+from functools import partial
+
 from dreamscale_core import bagel_robotics_1_deploy as C
 
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
     DeployBase,
-    Detect,
     ExportedBase,
+    Presentation,
     Session,
-    Show,
-    cli,
     cmd,
 )
+from dreamscale.deploy_bases.presentation import joint_camera_summary
 
 NAME = C.BAGEL_ROBOTICS_1_BASE_MODEL
 # The custom preset a create names, and its build's steps, as `deployments create --wait` shows
@@ -35,22 +36,7 @@ CLI = Base({C.PRESET: C.PRESET_LABEL}, (
 ), None)
 
 
-def bagel_robotics_1_robot_line(checkpoint: dict) -> str:
-    """`Bagel-Robotics-1 · 14 joints · 3 cameras · 16 of 32 actions at 25 Hz`, from the
-    checkpoint row's embodiment (what its export declared; before its build, only what its
-    create sent)."""
-    spec = checkpoint.get("embodiment") or {}
-    parts = ["Bagel-Robotics-1"]
-    if spec.get("action_dim") is not None:
-        parts.append(f"{spec['action_dim']} joints" if spec.get("action_space") ==
-                     "absolute_joint_position" else f"{spec['action_dim']} values")
-    if spec.get("cameras"):
-        count = len(spec["cameras"])
-        parts.append(f"{count} camera{'s' if count != 1 else ''}")
-    if spec.get("action_horizon") is not None:
-        parts.append(f"{spec.get('executed_actions')} of {spec['action_horizon']} actions at "
-                     f"{cmd.hz_text(spec.get('action_hz'))} Hz")
-    return " · ".join(parts)
+bagel_robotics_1_robot_line = partial(joint_camera_summary, C.BAGEL_ROBOTICS_1_PUBLIC_NAME)
 
 
 def bagel_robotics_1_found_lines(found: dict) -> list[str]:
@@ -85,25 +71,22 @@ def refuse_import(repo=None) -> None:
     )
 
 
-def _create_bagel_robotics_1(
-    *, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc, rtc_prefix,
-    revision, name, hf_token, region, wait, keep_warm, slug, region_fallback=None,
-) -> None:
-    """`deployments create --base bagel-robotics-1-base`, every option the CLI passes (cli.py's
-    `deployments create`): refused whatever it names, before any request, with the command
-    that deploys a training run (``refuse_import``)."""
-    cli.run_or_exit(refuse_import, repo=repo)
-
-
 EXPORTED = ExportedBase(
     "Bagel-Robotics-1",
     "dreamscale.policy.bagel_robotics_1_deployment:BagelRobotics1SessionDeployment",
     "dreamscale.policy.bagel_robotics_1_deployment:runtime_contract",
 )
 BASE = DeployBase(
-    family="bagel_robotics_1", name=NAME, label=C.BAGEL_ROBOTICS_1_PUBLIC_NAME, cli=CLI,
-    create=Create(command=_create_bagel_robotics_1),
-    show=Show(robot_line=bagel_robotics_1_robot_line),
-    detect=Detect(as_itself=True, found_lines=bagel_robotics_1_found_lines),
-    session=Session(exported=EXPORTED),
+    family="bagel_robotics_1",
+    name=NAME,
+    label=C.BAGEL_ROBOTICS_1_PUBLIC_NAME,
+    cli=CLI,
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=bagel_robotics_1_robot_line,
+            found_lines=bagel_robotics_1_found_lines,
+        ),
+        runtime=Session(exported=EXPORTED),
+        refuse_import=refuse_import,
+    ),
 )

@@ -34,6 +34,18 @@ class BillingApiMock:
         self.mock_list_subscriptions = MagicMock()
         self.mock_list_subscriptions_with_feature = MagicMock()
         self.mock_new_subscription = MagicMock()
+        self.mock_patch_billing_account = MagicMock()
+        self.mock_patch_billing_account_merge = MagicMock()
+        self.mock_patch_billing_account_json = MagicMock()
+        self.mock_patch_feature = MagicMock()
+        self.mock_patch_feature_merge = MagicMock()
+        self.mock_patch_feature_json = MagicMock()
+        self.mock_patch_product = MagicMock()
+        self.mock_patch_product_merge = MagicMock()
+        self.mock_patch_product_json = MagicMock()
+        self.mock_patch_subscription = MagicMock()
+        self.mock_patch_subscription_merge = MagicMock()
+        self.mock_patch_subscription_json = MagicMock()
         self.mock_remove_org_from_billing_account = MagicMock()
         self.mock_remove_org_from_billing_subscription = MagicMock()
         self.mock_replace_billing_account = MagicMock()
@@ -227,6 +239,78 @@ class BillingApiMock:
         This method mocks the original api BillingApi.new_subscription with MagicMock.
         """
         return self.mock_new_subscription(self, *args, **kwargs)
+
+    def patch_billing_account(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_billing_account with MagicMock.
+        """
+        return self.mock_patch_billing_account(self, *args, **kwargs)
+
+    def patch_billing_account_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_billing_account_merge with MagicMock.
+        """
+        return self.mock_patch_billing_account_merge(self, *args, **kwargs)
+
+    def patch_billing_account_json(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_billing_account_json with MagicMock.
+        """
+        return self.mock_patch_billing_account_json(self, *args, **kwargs)
+
+    def patch_feature(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_feature with MagicMock.
+        """
+        return self.mock_patch_feature(self, *args, **kwargs)
+
+    def patch_feature_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_feature_merge with MagicMock.
+        """
+        return self.mock_patch_feature_merge(self, *args, **kwargs)
+
+    def patch_feature_json(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_feature_json with MagicMock.
+        """
+        return self.mock_patch_feature_json(self, *args, **kwargs)
+
+    def patch_product(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_product with MagicMock.
+        """
+        return self.mock_patch_product(self, *args, **kwargs)
+
+    def patch_product_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_product_merge with MagicMock.
+        """
+        return self.mock_patch_product_merge(self, *args, **kwargs)
+
+    def patch_product_json(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_product_json with MagicMock.
+        """
+        return self.mock_patch_product_json(self, *args, **kwargs)
+
+    def patch_subscription(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_subscription with MagicMock.
+        """
+        return self.mock_patch_subscription(self, *args, **kwargs)
+
+    def patch_subscription_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_subscription_merge with MagicMock.
+        """
+        return self.mock_patch_subscription_merge(self, *args, **kwargs)
+
+    def patch_subscription_json(self, *args, **kwargs):
+        """
+        This method mocks the original api BillingApi.patch_subscription_json with MagicMock.
+        """
+        return self.mock_patch_subscription_json(self, *args, **kwargs)
 
     def remove_org_from_billing_account(self, *args, **kwargs):
         """

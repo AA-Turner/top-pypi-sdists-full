@@ -1629,6 +1629,123 @@ class TestConvergence:
         assert still_pending[0]["outcome"] is None
 
 
+class TestConvergenceBypass:
+    """#4291: a cause with its own narrower cap (``convergence_bypass``)
+    gets a chance to act — or deliver its own escalation — BEFORE the
+    generic alert path fires once the row's shared ``convergence_limit``
+    counter runs out, instead of the generic alert pre-empting it.
+    """
+
+    def test_bypass_returning_true_past_the_limit_skips_the_generic_alert(
+        self,
+    ) -> None:
+        dispatch = _Recorder()
+        alert = _Recorder()
+        bypass = _Recorder()
+        key = "repo#4291a"
+        cause = "ci_red"
+
+        report = None
+        for _ in range(3):
+            report = sweep(
+                [_row(key, cause)],
+                tier_of=_always(TIER_AUTO),
+                auto_dispatchers={cause: dispatch},
+                alert_dispatcher=alert,
+                convergence_bypass={cause: bypass},
+                convergence_limit=3,
+            )
+
+        # Sweeps 1-2 take the ordinary auto-dispatch branch (count < 3);
+        # sweep 3 is the first AT the limit, where the bypass fires instead
+        # of the generic alert.
+        assert dispatch.count == 2
+        assert bypass.count == 1
+        assert alert.count == 0
+        assert report.decisions[0].action == "convergence-bypass"
+
+    def test_bypass_returning_false_past_the_limit_falls_back_to_the_alert(
+        self,
+    ) -> None:
+        dispatch = _Recorder()
+        alert = _Recorder()
+        key = "repo#4291b"
+        cause = "ci_red"
+
+        def _declining_bypass(row: StuckRow) -> bool:
+            return False
+
+        report = None
+        for _ in range(3):
+            report = sweep(
+                [_row(key, cause)],
+                tier_of=_always(TIER_AUTO),
+                auto_dispatchers={cause: dispatch},
+                alert_dispatcher=alert,
+                convergence_bypass={cause: _declining_bypass},
+                convergence_limit=3,
+            )
+
+        assert alert.count == 1
+        assert report.decisions[0].action == "alert"
+
+    def test_bypass_is_never_called_in_dry_run(self) -> None:
+        bypass = _Recorder()
+        alert = _Recorder()
+        key = "repo#4291c"
+        cause = "ci_red"
+
+        # Two real sweeps get this row to count=2, still under the limit —
+        # the third (dry-run) call is the first that would be AT the limit.
+        for _ in range(2):
+            sweep(
+                [_row(key, cause)],
+                tier_of=_always(TIER_AUTO),
+                auto_dispatchers={cause: _Recorder()},
+                alert_dispatcher=alert,
+                convergence_bypass={cause: bypass},
+                convergence_limit=3,
+            )
+        # Dry-run's own counter simulates the NEXT observation (count=3)
+        # from the persisted count=2 above without writing it — so this
+        # stays at the SAME `convergence_limit=3` as the real sweeps
+        # above, genuinely testing "AT the limit", rather than switching
+        # to a smaller limit just to reach it.
+        report = sweep(
+            [_row(key, cause)],
+            tier_of=_always(TIER_AUTO),
+            auto_dispatchers={cause: _Recorder()},
+            alert_dispatcher=alert,
+            convergence_bypass={cause: bypass},
+            convergence_limit=3,
+            dry_run=True,
+        )
+
+        assert bypass.count == 0
+        assert report.decisions[0].action == "would-convergence-bypass"
+
+    def test_no_bypass_registered_keeps_the_old_past_limit_behavior(
+        self,
+    ) -> None:
+        dispatch = _Recorder()
+        alert = _Recorder()
+        key = "repo#4291d"
+        cause = "ci_red"
+
+        report = None
+        for _ in range(3):
+            report = sweep(
+                [_row(key, cause)],
+                tier_of=_always(TIER_AUTO),
+                auto_dispatchers={cause: dispatch},
+                alert_dispatcher=alert,
+                convergence_limit=3,
+            )
+
+        assert alert.count == 1
+        assert report.decisions[0].action == "alert"
+
+
 class TestSweepCounterNamespace:
     """#4027 review: a ``counter_namespace``-scoped call's convergence
     counter must be independent of a plain (unnamespaced) call's for the
@@ -5501,8 +5618,28 @@ class TestNextActionUnperformedDispatcher:
     """
 
     @staticmethod
-    def _config() -> Config:
-        return Config(repos=[Repo(name="acme/widgets", github="acme/widgets")], machines=[])
+    def _config(
+        *, investigate: bool = True, triage: bool = True, fixit_leg_budget: int = 1,
+    ) -> Config:
+        # The ci-fix/ci-rerun remedy for an idle `dispatch_ci_fix` row
+        # dispatches through the SAME investigate-tier opt-in and
+        # triage-tier opt-in every other fix-it-leg/triage-first edge
+        # requires — opted IN by default here so the happy-path tests
+        # below keep exercising the remedy itself; the opt-out/budget
+        # tests pass `investigate=False`/`triage=False`/a tight
+        # `fixit_leg_budget` explicitly.
+        return Config(
+            repos=[
+                Repo(
+                    name="acme/widgets", github="acme/widgets",
+                    board_doctor=BoardDoctorRepoConfig(
+                        investigate=investigate, triage=triage,
+                    ),
+                ),
+            ],
+            machines=[],
+            board_doctor=BoardDoctorConfig(fixit_leg_budget=fixit_leg_budget),
+        )
 
     def _wire_board_and_config(self, monkeypatch, board: Board, config: Config) -> None:
         import coord.board_doctor_policy as policy
@@ -5655,6 +5792,447 @@ class TestNextActionUnperformedDispatcher:
 
         assert performed is False
         assert restage_calls == []
+
+    def test_dispatch_ci_fix_reruns_ci_for_an_infra_triaged_failure(
+        self, monkeypatch,
+    ) -> None:
+        # #4290: a row idle on `next_action=dispatch_ci_fix` whose live CI
+        # failure triages as a lost/cancelled runner gets a plain CI
+        # rerun, never an ordinary fix-it leg.
+        from coord.board_doctor_policy import _ci_infra_rerun_counter_key
+        from coord.ci_store import CIFailureDetail
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_CI_FIX
+
+        board = Board()
+        config = self._config()
+        self._wire_board_and_config(monkeypatch, board, config)
+
+        monkeypatch.setattr(
+            "coord.entry_truth.reconcile_entry",
+            lambda *a, **k: SimpleNamespace(
+                next_action=NEXT_ACTION_DISPATCH_CI_FIX,
+                next_action_reason="a required CI check failed",
+                pr_number=7, head_sha="sha-infra",
+            ),
+        )
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.ci_github as ci_github
+        import coord.ci_store as ci_store_mod
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+
+        class _FakeStore:
+            def __init__(self) -> None:
+                self.calls: list[tuple] = []
+
+            def rerun_failed_for_pr(self, repo: str, number: int) -> bool:
+                self.calls.append((repo, number))
+                return True
+
+        store = _FakeStore()
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", lambda *a, **k: store)
+        monkeypatch.setattr(
+            board_doctor_permissions, "_in_flight_work_detail", lambda *a, **k: None,
+        )
+
+        fixit_calls: list[tuple] = []
+        monkeypatch.setattr(
+            board_doctor_permissions, "sweep_dispatch_fixit_leg",
+            lambda *a, **k: fixit_calls.append((a, k))
+            or {"dispatched": True, "assignment_id": "x", "machine": "m", "detail": "x"},
+        )
+
+        row = _row("acme/widgets#4290", CAUSE_NEXT_ACTION_UNPERFORMED)
+        performed = self._dispatch(row)
+
+        assert performed is True
+        assert store.calls == [("acme/widgets", 7)]
+        assert fixit_calls == []
+        counter = state.board_doctor_row_state(
+            "drive-queue", _ci_infra_rerun_counter_key(row, "sha-infra"),
+        )
+        assert counter.get("count") == 1
+
+    def test_dispatch_ci_fix_past_the_rerun_cap_declines_without_rerunning(
+        self, monkeypatch,
+    ) -> None:
+        # #4290 acceptance: respect the existing per-head-SHA rerun cap.
+        from coord.board_doctor_policy import _ci_infra_rerun_counter_key
+        from coord.ci_store import CIFailureDetail
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_CI_FIX
+        from coord.merge_queue import MAX_CI_INFRA_RERUNS
+
+        board = Board()
+        config = self._config()
+        self._wire_board_and_config(monkeypatch, board, config)
+
+        monkeypatch.setattr(
+            "coord.entry_truth.reconcile_entry",
+            lambda *a, **k: SimpleNamespace(
+                next_action=NEXT_ACTION_DISPATCH_CI_FIX,
+                next_action_reason="a required CI check failed",
+                pr_number=8, head_sha="sha-infra-capped",
+            ),
+        )
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.ci_github as ci_github
+        import coord.ci_store as ci_store_mod
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+
+        class _FakeStore:
+            def __init__(self) -> None:
+                self.calls: list[tuple] = []
+
+            def rerun_failed_for_pr(self, repo: str, number: int) -> bool:
+                self.calls.append((repo, number))
+                return True
+
+        store = _FakeStore()
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", lambda *a, **k: store)
+        monkeypatch.setattr(
+            board_doctor_permissions, "_in_flight_work_detail", lambda *a, **k: None,
+        )
+
+        row = _row("acme/widgets#4291", CAUSE_NEXT_ACTION_UNPERFORMED)
+        counter_key = _ci_infra_rerun_counter_key(row, "sha-infra-capped")
+        for _ in range(MAX_CI_INFRA_RERUNS):
+            state.record_board_doctor_observation("drive-queue", counter_key, "ci_infra_rerun")
+
+        performed = self._dispatch(row)
+
+        assert performed is False
+        assert store.calls == []
+
+    def test_dispatch_ci_fix_dispatches_a_fixit_leg_for_a_substantive_failure(
+        self, monkeypatch,
+    ) -> None:
+        # #4290 acceptance: a substantive (non-infra) CI-red failure
+        # dispatches the ordinary ci-fix leg, within the fix-round ceiling.
+        from coord.ci_store import CIFailureDetail
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_CI_FIX
+
+        board = Board()
+        config = self._config()
+        self._wire_board_and_config(monkeypatch, board, config)
+
+        monkeypatch.setattr(
+            "coord.entry_truth.reconcile_entry",
+            lambda *a, **k: SimpleNamespace(
+                next_action=NEXT_ACTION_DISPATCH_CI_FIX,
+                next_action_reason="a required CI check failed",
+                pr_number=9, head_sha="sha-substantive",
+            ),
+        )
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.ci_github as ci_github
+        import coord.drive_queue as drive_queue_mod
+
+        detail = CIFailureDetail(
+            check_name="tests", job_name="tests", step_name="pytest",
+            log_excerpt=(
+                "FAILED tests/test_widget.py::test_shape\n"
+                "E   AssertionError: widget shape is wrong\n"
+            ),
+        )
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+        monkeypatch.setattr(
+            drive_queue_mod, "fix_round_ceiling_blocked_for_issue", lambda *a, **k: False,
+        )
+
+        fixit_calls: list[tuple] = []
+        monkeypatch.setattr(
+            board_doctor_permissions, "sweep_dispatch_fixit_leg",
+            lambda *a, **k: fixit_calls.append((a, k))
+            or {
+                "dispatched": True, "assignment_id": "fix-aid", "machine": "m1",
+                "detail": "dispatched",
+            },
+        )
+
+        row = _row("acme/widgets#4292", CAUSE_NEXT_ACTION_UNPERFORMED)
+        performed = self._dispatch(row)
+
+        assert performed is True
+        assert len(fixit_calls) == 1
+        args, kwargs = fixit_calls[0]
+        assert args[:2] == ("acme/widgets", 4292)
+        assert kwargs["cause"] == CAUSE_NEXT_ACTION_UNPERFORMED
+
+    def test_dispatch_ci_fix_respects_the_fix_round_ceiling(self, monkeypatch) -> None:
+        # #4290 acceptance: respect the existing fix-round ceiling — a
+        # substantive failure on a ceiling-blocked issue is a confirmed
+        # no-op, never a second fix-it leg.
+        from coord.ci_store import CIFailureDetail
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_CI_FIX
+
+        board = Board()
+        config = self._config()
+        self._wire_board_and_config(monkeypatch, board, config)
+
+        monkeypatch.setattr(
+            "coord.entry_truth.reconcile_entry",
+            lambda *a, **k: SimpleNamespace(
+                next_action=NEXT_ACTION_DISPATCH_CI_FIX,
+                next_action_reason="a required CI check failed",
+                pr_number=10, head_sha="sha-ceiling",
+            ),
+        )
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.ci_github as ci_github
+        import coord.drive_queue as drive_queue_mod
+
+        detail = CIFailureDetail(
+            check_name="tests", job_name="tests", step_name="pytest",
+            log_excerpt=(
+                "FAILED tests/test_widget.py::test_shape\n"
+                "E   AssertionError: widget shape is wrong\n"
+            ),
+        )
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+        monkeypatch.setattr(
+            drive_queue_mod, "fix_round_ceiling_blocked_for_issue", lambda *a, **k: True,
+        )
+
+        fixit_calls: list[tuple] = []
+        monkeypatch.setattr(
+            board_doctor_permissions, "sweep_dispatch_fixit_leg",
+            lambda *a, **k: fixit_calls.append((a, k)) or {"dispatched": True},
+        )
+
+        row = _row("acme/widgets#4293", CAUSE_NEXT_ACTION_UNPERFORMED)
+        performed = self._dispatch(row)
+
+        assert performed is False
+        assert fixit_calls == []
+
+    def test_dispatch_ci_fix_declines_the_fixit_leg_when_investigate_tier_not_opted_in(
+        self, monkeypatch,
+    ) -> None:
+        # `CAUSE_NEXT_ACTION_UNPERFORMED` is a mechanical-tier cause, so
+        # nothing upstream already checks the investigate tier's per-repo
+        # opt-in before this falls through to an ordinary fix-it leg — a
+        # repo that never opted into `board_doctor.investigate` must get
+        # no leg, same as every other investigate-tier dispatch.
+        from coord.ci_store import CIFailureDetail
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_CI_FIX
+
+        board = Board()
+        config = self._config(investigate=False)
+        self._wire_board_and_config(monkeypatch, board, config)
+
+        monkeypatch.setattr(
+            "coord.entry_truth.reconcile_entry",
+            lambda *a, **k: SimpleNamespace(
+                next_action=NEXT_ACTION_DISPATCH_CI_FIX,
+                next_action_reason="a required CI check failed",
+                pr_number=11, head_sha="sha-no-investigate",
+            ),
+        )
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.ci_github as ci_github
+        import coord.drive_queue as drive_queue_mod
+
+        detail = CIFailureDetail(
+            check_name="tests", job_name="tests", step_name="pytest",
+            log_excerpt=(
+                "FAILED tests/test_widget.py::test_shape\n"
+                "E   AssertionError: widget shape is wrong\n"
+            ),
+        )
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+        monkeypatch.setattr(
+            drive_queue_mod, "fix_round_ceiling_blocked_for_issue", lambda *a, **k: False,
+        )
+
+        fixit_calls: list[tuple] = []
+        monkeypatch.setattr(
+            board_doctor_permissions, "sweep_dispatch_fixit_leg",
+            lambda *a, **k: fixit_calls.append((a, k)) or {"dispatched": True},
+        )
+
+        row = _row("acme/widgets#4294", CAUSE_NEXT_ACTION_UNPERFORMED)
+        performed = self._dispatch(row)
+
+        assert performed is False
+        assert fixit_calls == []
+
+    def test_dispatch_ci_fix_declines_the_fixit_leg_at_its_own_budget(
+        self, monkeypatch,
+    ) -> None:
+        # The fix-it-leg dispatch below respects the SAME per-repo
+        # `fixit_leg_budget` `InvestigateCapacityGate` enforces for every
+        # `INVESTIGATE_CAUSES` row — a repo already at its budget gets no
+        # leg for this cause either, even though
+        # `CAUSE_NEXT_ACTION_UNPERFORMED` is outside `INVESTIGATE_CAUSES`
+        # and so `InvestigateCapacityGate` itself never sees (or defers)
+        # this row.
+        from coord.ci_store import CIFailureDetail
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_CI_FIX
+
+        board = Board()
+        config = self._config(fixit_leg_budget=1)
+        self._wire_board_and_config(monkeypatch, board, config)
+
+        monkeypatch.setattr(
+            "coord.entry_truth.reconcile_entry",
+            lambda *a, **k: SimpleNamespace(
+                next_action=NEXT_ACTION_DISPATCH_CI_FIX,
+                next_action_reason="a required CI check failed",
+                pr_number=12, head_sha="sha-at-budget",
+            ),
+        )
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.board_doctor_policy as policy
+        import coord.ci_github as ci_github
+        import coord.drive_queue as drive_queue_mod
+
+        detail = CIFailureDetail(
+            check_name="tests", job_name="tests", step_name="pytest",
+            log_excerpt=(
+                "FAILED tests/test_widget.py::test_shape\n"
+                "E   AssertionError: widget shape is wrong\n"
+            ),
+        )
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+        monkeypatch.setattr(
+            drive_queue_mod, "fix_round_ceiling_blocked_for_issue", lambda *a, **k: False,
+        )
+        # Simulate the repo already at its one-leg budget — the real
+        # signal is a `fixit_leg_dispatched` audit entry for a still
+        # running/pending assignment; stubbing `_at_fixit_leg_capacity`
+        # itself keeps this test independent of the audit-log plumbing
+        # `tests/test_board_doctor_policy.py` already covers directly.
+        monkeypatch.setattr(policy, "_at_fixit_leg_capacity", lambda *a, **k: True)
+
+        fixit_calls: list[tuple] = []
+        monkeypatch.setattr(
+            board_doctor_permissions, "sweep_dispatch_fixit_leg",
+            lambda *a, **k: fixit_calls.append((a, k)) or {"dispatched": True},
+        )
+
+        row = _row("acme/widgets#4295", CAUSE_NEXT_ACTION_UNPERFORMED)
+        performed = self._dispatch(row)
+
+        assert performed is False
+        assert fixit_calls == []
+
+    def test_dispatch_ci_fix_skips_classification_when_triage_tier_not_opted_in(
+        self, monkeypatch,
+    ) -> None:
+        # The classifier itself does not run ahead of the triage-tier
+        # opt-in — a repo that has not opted into `board_doctor.triage`
+        # gets NO verdict at all, so an infra-shaped failure falls
+        # through to the ordinary fix-it leg instead of a CI rerun
+        # (mirrors `_ci_red_infra_rerun_bypass`'s own upstream gate).
+        from coord.ci_store import CIFailureDetail
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_CI_FIX
+
+        board = Board()
+        config = self._config(triage=False)
+        self._wire_board_and_config(monkeypatch, board, config)
+
+        monkeypatch.setattr(
+            "coord.entry_truth.reconcile_entry",
+            lambda *a, **k: SimpleNamespace(
+                next_action=NEXT_ACTION_DISPATCH_CI_FIX,
+                next_action_reason="a required CI check failed",
+                pr_number=13, head_sha="sha-no-triage",
+            ),
+        )
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.ci_github as ci_github
+        import coord.drive_queue as drive_queue_mod
+
+        classify_calls: list[tuple] = []
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        monkeypatch.setattr(
+            ci_github, "build_ci_failure_detail",
+            lambda *a, **k: classify_calls.append((a, k)) or detail,
+        )
+        monkeypatch.setattr(
+            drive_queue_mod, "fix_round_ceiling_blocked_for_issue", lambda *a, **k: False,
+        )
+
+        fixit_calls: list[tuple] = []
+        monkeypatch.setattr(
+            board_doctor_permissions, "sweep_dispatch_fixit_leg",
+            lambda *a, **k: fixit_calls.append((a, k))
+            or {
+                "dispatched": True, "assignment_id": "fix-aid", "machine": "m1",
+                "detail": "dispatched",
+            },
+        )
+
+        row = _row("acme/widgets#4296", CAUSE_NEXT_ACTION_UNPERFORMED)
+        performed = self._dispatch(row)
+
+        assert performed is True
+        assert classify_calls == []
+        assert len(fixit_calls) == 1
+
+    def test_dispatch_ci_fix_infra_rerun_refuses_with_no_head_sha(
+        self, monkeypatch,
+    ) -> None:
+        # An empty head SHA must not share a single counter bucket across
+        # every row that ever reads one — refuse rather than rerun.
+        from coord.ci_store import CIFailureDetail
+        from coord.entry_truth import NEXT_ACTION_DISPATCH_CI_FIX
+
+        board = Board()
+        config = self._config()
+        self._wire_board_and_config(monkeypatch, board, config)
+
+        monkeypatch.setattr(
+            "coord.entry_truth.reconcile_entry",
+            lambda *a, **k: SimpleNamespace(
+                next_action=NEXT_ACTION_DISPATCH_CI_FIX,
+                next_action_reason="a required CI check failed",
+                pr_number=14, head_sha="",
+            ),
+        )
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.ci_github as ci_github
+        import coord.ci_store as ci_store_mod
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+
+        class _FakeStore:
+            def rerun_failed_for_pr(self, repo: str, number: int) -> bool:
+                raise AssertionError("must not rerun with no head SHA")
+
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", lambda *a, **k: _FakeStore())
+        monkeypatch.setattr(
+            board_doctor_permissions, "_in_flight_work_detail", lambda *a, **k: None,
+        )
+
+        row = _row("acme/widgets#4297", CAUSE_NEXT_ACTION_UNPERFORMED)
+        performed = self._dispatch(row)
+
+        assert performed is False
 
 
 class TestStrandedPrereqDep:
@@ -7157,6 +7735,37 @@ class TestRunFollowthroughSweep:
         # Addressed GitHub by the SLUG (`acme/quadraui`), never the local
         # `coordinator.yml` name (`quadraui`).
         assert seen_repos and all(r == "acme/quadraui" for r in seen_repos)
+
+    def test_after_edge_to_closed_issue_dropped_through_the_wired_path(
+        self, monkeypatch,
+    ) -> None:
+        """#4293: `issue_closed` is forwarded to `run_followthrough` as its
+        own `issue_closed` — a follow-up's `after` edge naming an issue
+        this confirms CLOSED is dropped rather than rejecting the whole
+        plan over it not being declared in the epic's `## Work order`."""
+        self._stub_build_partial_merge(monkeypatch)
+        monkeypatch.setattr("coord.state.build_board", lambda: Board())
+        writer = _FakeFollowThroughWriter()
+        plan = {
+            "items": [{"item": "B", "verified_still_missing": True}],
+            "follow_ups": [
+                {"key": "a", "title": "t1", "body": "", "after": ["#4270"]},
+            ],
+        }
+
+        dispositions = run_followthrough_sweep(
+            [self._row()], config=self._config(),
+            plan_leg_dispatcher=self._fake_plan_leg(plan),
+            writer=writer, issue_open=lambda repo, number: True,
+            issue_closed=lambda repo, number: number == 4270,
+        )
+
+        assert len(dispositions) == 1
+        assert dispositions[0].action == ft.ACTION_FILED
+        assert any(
+            "4270" in r and "dropped" in r for r in dispositions[0].reasons
+        ), dispositions[0].reasons
+        assert writer.closed == [2180]
 
     def test_milestone_missing_rejects_through_the_wired_path(self, monkeypatch) -> None:
         self._stub_build_partial_merge(monkeypatch)

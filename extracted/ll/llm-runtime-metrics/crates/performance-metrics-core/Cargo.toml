@@ -20,8 +20,8 @@ blake3 = { workspace = true }
 bytes = { workspace = true }
 futures = { workspace = true }
 object_store = { workspace = true }
-arrow = { version = "53.0", default-features = false, features = ["ipc"] }
-parquet = { version = "53.0", default-features = false, features = ["arrow", "flate2", "snap", "lz4", "zstd"] }
+arrow = { version = "54.3", default-features = false, features = ["ipc"] }
+parquet = { version = "54.3", default-features = false, features = ["arrow", "flate2", "snap", "lz4", "zstd"] }
 rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

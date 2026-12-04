@@ -1,12 +1,11 @@
 """Rapidata Python SDK: human feedback at scale through ``RapidataClient``.
 
 Coding agents: do not infer usage from this source tree. Read the guide that
-ships with this version first: ``python -m rapidata skill`` (``--install`` keeps
-it in the project). Check authentication with
+ships with this version first: ``python -m rapidata skill``. Check authentication with
 ``python -m rapidata status`` and log the user in with ``python -m rapidata login``.
 """
 
-__version__ = "3.31.7"
+__version__ = "3.31.8"
 
 from ._agent_hint import print_agent_hint as _print_agent_hint
 

@@ -355,6 +355,7 @@ class ArtTracker:
         model = self._model
         rewind = get_rewind_step(step) if step > 0 else None
         run, owns = _rl_owner.open_run(
+            guard=self.guard,
             name=getattr(model, "name", None),
             external_id=f"art:{getattr(model, 'project', '')}/{getattr(model, 'name', '')}",
             rewind_step=rewind,

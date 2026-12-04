@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{t as e}from"./workflowStore-BQ5tvYUJ.js";function recordModelChange(){e().activeWorkflow?.changeTracker.captureCanvasState()}window.comfyAPI=window.comfyAPI||{},window.comfyAPI.recordModelChange=window.comfyAPI.recordModelChange||{},window.comfyAPI.recordModelChange.recordModelChange=recordModelChange;export{recordModelChange as t};

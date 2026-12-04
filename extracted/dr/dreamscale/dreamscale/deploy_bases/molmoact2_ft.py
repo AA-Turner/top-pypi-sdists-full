@@ -12,19 +12,18 @@ from dreamscale_core import molmoact2_ft_deploy as C
 
 from dreamscale.control import ControlPlaneClient
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     ExportedBase,
-    Rtc,
+    Presentation,
     Session,
-    Show,
-    Upload,
-    cli,
     cmd,
     create_flags,
+    deployment_command,
 )
+from dreamscale.deploy_bases.presentation import prefix_part, preset_parts
 
 NAME = C.MOLMOACT2_FT_BASE_MODEL
 CLI = Base(
@@ -43,7 +42,7 @@ def _actions(spec: dict) -> str:
     executed = f"{spec.get('executed_actions')} of {spec['action_horizon']} actions"
     rate = spec.get("action_hz")
     return (
-        f"{executed} at {cmd._hz(rate)} Hz"
+        f"{executed} at {cmd.hz_text(rate)} Hz"
         if rate is not None
         else f"{executed}, rate not recorded"
     )
@@ -52,15 +51,10 @@ def _actions(spec: dict) -> str:
 def molmoact2_ft_robot_line(checkpoint: dict) -> str:
     """One line for a MolmoAct2 deployment: robot, widths, geometry, rate and RTC."""
     spec = checkpoint.get("embodiment") or {}
-    parts = [C.MOLMOACT2_FT_PUBLIC_NAME]
-    if spec.get("preset"):
-        parts.append(CLI.presets.get(spec["preset"], "Custom"))
-    if spec.get("state_dim") is not None:
-        parts.append(cmd._widths(spec))
+    parts = preset_parts(C.MOLMOACT2_FT_PUBLIC_NAME, CLI.presets, spec)
     if spec.get("action_horizon") is not None:
         parts.append(_actions(spec))
-    if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
-        parts.append(f"RTC {rtc}")
+    parts.extend(prefix_part(checkpoint))
     return " · ".join(parts)
 
 
@@ -117,32 +111,32 @@ def run_add_molmoact2_ft(
 ):
     """Inspect a MolmoAct2 HF export (Hub repo or local folder), pin the resolved commit, and
     deploy it."""
-    region = cmd._check_region(
+    region = cmd.check_region(
         client_factory, NAME, C.MOLMOACT2_FT_PUBLIC_NAME, region, print_fn=print_fn
     )
     if rtc not in (None, "off", "trained"):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "MolmoAct2 runs RTC off or trained", "use --rtc off or --rtc trained"
         )
     if rtc_prefix is not None and rtc == "off":
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "--rtc-prefix goes with trained RTC", "omit --rtc-prefix, or --rtc off"
         )
-    folder = cmd._local_source(repo, NAME)
+    folder = cmd.local_source(repo, NAME)
     if folder and (revision is not None or hf_token is not None):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "a local checkpoint has no Hub revision or token",
             "omit --revision and --hf-token",
         )
     token = cmd.hugging_face.token(hf_token) if folder is None else None
     if folder:
-        found = cmd._inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
+        found = cmd.inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME, path=path
         )
     if found.get("source_format") != C.MOLMOACT2_FT_SOURCE_FORMAT:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "the server did not read a MolmoAct2 export", "update the SDK and retry"
         )
     for line in molmoact2_ft_found_lines(found):
@@ -150,14 +144,14 @@ def run_add_molmoact2_ft(
     trained = (found.get("rtc") or {}).get("trained_max_delay") or 0
     method = rtc or ("trained" if rtc_prefix is not None else None)
     if method == "trained" and not trained:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "this export records no prefix training, so it can't run trained RTC",
             "omit --rtc (it runs RTC off)",
         )
     detected = found.get("detected") or {}
     robot = preset or ("custom" if cameras is not None else detected.get("preset"))
     if robot == "custom" and hz is None and detected.get("action_hz") is None:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "a custom MolmoAct2 robot names its control rate",
             "pass --hz, the rate its dataset was recorded at",
             cause="the export doesn't record it",
@@ -187,7 +181,7 @@ def run_add_molmoact2_ft(
     local: dict[str, Any] = {}
     if folder:
         local = {
-            "upload_id": cmd._upload_checkpoint(
+            "upload_id": cmd.upload_checkpoint(
                 client_factory, folder, found, print_fn, base_model=NAME
             ),
             "source_format": C.MOLMOACT2_FT_SOURCE_FORMAT,
@@ -218,86 +212,27 @@ def run_add_molmoact2_ft(
     )
 
 
-def _create_molmoact2_ft(
-    *,
-    repo,
-    given,
-    preset,
-    camera,
-    hz,
-    path,
-    executed,
-    steps,
-    joint_unit,
-    rtc,
-    rtc_prefix,
-    revision,
-    name,
-    hf_token,
-    region,
-    wait,
-    keep_warm,
-    slug,
-    region_fallback=None,
-) -> None:
-    from dreamscale.checkpoints_cmd import KEEP_WARM_VALUES, parse_region
-
-    if given.get("rtc_max_delay") is not None:
-        raise cli.typer.BadParameter(
-            "--rtc-max-delay doesn't apply to MolmoAct2 deployments, whose RTC flags are --rtc "
-            "and --rtc-prefix.",
-            param_hint="'--rtc-max-delay'",
-        )
-    if keep_warm is not None and keep_warm not in KEEP_WARM_VALUES:
-        raise cli.typer.BadParameter(
-            f"use one of {', '.join(KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
-        )
-    robot = create_flags.embodiment(
-        BASE,
-        given,
-        preset=preset,
-        camera=camera,
-        hz=hz,
-        executed=executed,
-        steps=steps,
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
+    robot, region, method = create_flags.prefix_options(
+        BASE, given, region=region, rtc=rtc, keep_warm=keep_warm,
+        preset_error=f"--preset is one of {', '.join(CLI.presets)} for MolmoAct2",
+        preset=preset, camera=camera, hz=hz, executed=executed, steps=steps,
         joint_unit=joint_unit,
     )
-    try:
-        region = parse_region(region)
-        if robot.get("preset") not in (None, *CLI.presets):
-            raise ValueError(
-                f"--preset is one of {', '.join(CLI.presets)} for MolmoAct2"
-            )
-        if rtc is not None and rtc.strip().lower() not in ("off", "trained"):
-            raise ValueError(f"--rtc is off or trained for MolmoAct2, got {rtc!r}")
-    except ValueError as error:
-        raise cli.typer.BadParameter(str(error)) from None
-    result: dict = {}
-    cli._run(
-        lambda **kwargs: result.update(run_add_molmoact2_ft(**kwargs)),
-        repo=repo,
-        revision=revision,
-        name=name,
-        hf_token=hf_token,
-        path=path,
-        preset=robot.get("preset"),
-        cameras=robot.get("cameras"),
-        horizon=robot.get("action_horizon"),
-        executed=robot.get("executed_actions"),
-        hz=robot.get("action_hz"),
-        joint_unit=robot.get("joint_unit"),
-        joint_frame=robot.get("joint_frame"),
-        norm_tag=robot.get("norm_tag"),
-        rtc=None if rtc is None else rtc.strip().lower(),
-        rtc_prefix=rtc_prefix,
-        region=region,
-        wait=wait,
-        keep_warm=keep_warm,
-        slug=slug,
-        region_fallback=region_fallback,
-    )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "preset": robot.get("preset"),
+        "cameras": robot.get("cameras"),
+        "horizon": robot.get("action_horizon"),
+        "executed": robot.get("executed_actions"),
+        "hz": robot.get("action_hz"),
+        "joint_unit": robot.get("joint_unit"),
+        "joint_frame": robot.get("joint_frame"),
+        "norm_tag": robot.get("norm_tag"),
+        "rtc": method,
+        "rtc_prefix": rtc_prefix,
+        "region": region,
+    }
 
 
 def runner(embodiment: Any, checkpoint_id: str, row: dict, model: Any = None) -> str:
@@ -315,28 +250,14 @@ def runner(embodiment: Any, checkpoint_id: str, row: dict, model: Any = None) ->
             f'drive it from Python: dreamscale.connect("{NAME}", '
             f'deployment="{checkpoint_id}"), then policy.next_action(...)'
         )
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a MolmoAct2 deployment for {built_for}, not {embodiment.label}",
         fix,
         cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
     )
 
 
-def run_command(deployment: dict) -> str | None:
-    expected = C.runner_for(deployment.get("embodiment") or {})
-    return None if expected is None else expected.command(deployment["id"])
-
-
-def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> dict:
-    return cmd._set_prefix_rtc(
-        row,
-        checkpoint_id,
-        method,
-        max_delay,
-        client_factory,
-        print_fn,
-        label=C.MOLMOACT2_FT_PUBLIC_NAME,
-    )
+run_command = deployment_command(C.runner_for)
 
 
 EXPORTED = ExportedBase(
@@ -349,10 +270,13 @@ BASE = DeployBase(
     name=NAME,
     label=C.MOLMOACT2_FT_PUBLIC_NAME,
     cli=CLI,
-    create=Create(command=_create_molmoact2_ft),
-    show=Show(robot_line=molmoact2_ft_robot_line, lists_rtc=True),
-    detect=Detect(as_itself=True, found_lines=molmoact2_ft_found_lines),
-    rtc=Rtc(set=set_rtc),
-    session=Session(exported=EXPORTED, runner=runner, run_command=run_command),
-    upload=Upload(local_archive=True),
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=molmoact2_ft_robot_line,
+            found_lines=molmoact2_ft_found_lines,
+        ),
+        runtime=Session(exported=EXPORTED, runner=runner, run_command=run_command),
+        checkpoint=CheckpointImport(f"{__name__}:run_add_molmoact2_ft", _create_options),
+        local_archive=True,
+    ),
 )

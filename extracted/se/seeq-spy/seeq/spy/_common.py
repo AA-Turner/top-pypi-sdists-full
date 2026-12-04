@@ -60,6 +60,9 @@ GLOBALS_AND_ALL_WORKBOOKS = None
 JOB_RESULTS_FOLDER_NAME = '_Job Results'
 JOB_DATAFRAMES_FOLDER_NAME = '_Job DataFrames'
 
+# This is chosen to not run afoul of Cloudflare's 414 (Request-URI Too Long) error for GET requests that search by ID
+search_by_id_helper_page_size = 500
+
 
 def present(row, column):
     return (column in row) and not (pd.api.types.is_scalar(row[column]) and pd.isnull(row[column]))

@@ -20,7 +20,16 @@
 #include "es/score/score_calculator.hpp"
 #include "es/solver.hpp"
 #include "optimaru/python/constraint_binding.hpp"
+#include "optimaru/python/placement_binding.hpp"
 #include "optimaru/python/score_binding.hpp"
+
+// Constraints a build scores beyond the factory below: es::ext::build(name, params, unit,
+// global) in this header builds one by its Python name and returns true, or returns false.
+// This repository has none: the header exists only in builds that add them.
+#if __has_include("es/ext/constraints.hpp")
+#include "es/ext/constraints.hpp"
+#define ES_CONSTRAINT_EXTENSION 1
+#endif
 
 namespace py = pybind11;
 using namespace es;
@@ -251,16 +260,38 @@ py::dict paramsOf(const py::handle& pick) {
 void addConstraintByName(DecomposedCalculator& calc, const py::handle& pick,
                          const py::dict& params) {
     const std::string name = pick.attr("name").cast<std::string>();
+    if (name == opy::kDisruptionName) {
+        // The engine's disruption constraint, built from the pick's reference
+        // (opy::disruption_of; a spec's params() and add()'s keywords carry
+        // it): no factory entry, no scope.
+        const py::object none = py::none();
+        calc.add(opy::disruption_of<EmployeeSchedule>(
+                pick, params.contains("reference") ? py::object(params["reference"]) : none,
+                params.contains("predecessor_weight") ? py::object(params["predecessor_weight"])
+                                                      : none));
+        return;
+    }
     const FactoryEntry* entry = nullptr;
     for (const FactoryEntry& candidate : factory())
         if (name == candidate.name) entry = &candidate;
-    if (entry == nullptr) {
+    Built built;
+    if (entry != nullptr) {
+        built = entry->build(params);
+    }
+#ifdef ES_CONSTRAINT_EXTENSION
+    else {
+        es::ext::build(name, params, built.unit, built.global);
+    }
+#endif
+    const bool scored = built.unit || built.global;
+    opy::refuse_unscored(pick, scored);
+    if (!scored) {
         std::string known;
         for (const FactoryEntry& candidate : factory())
             known += (known.empty() ? "" : ", ") + std::string(candidate.name);
+        known += ", " + std::string(opy::kDisruptionName);
         throw py::value_error("unknown constraint '" + name + "'; available: " + known);
     }
-    Built built = entry->build(params);
     if (opy::python_name(built.metadata().name) != name) {
         throw std::logic_error("factory entry '" + name + "' builds '" + built.metadata().name +
                                "'");
@@ -534,6 +565,25 @@ PYBIND11_MODULE(_core, m) {
             "level_flippable, name, label[, units]}}. The k-th instance of a name "
             "picked more than once is keyed '<name>#<k>'; a worker-scoped rule "
             "carries the employees it evaluates as 'units'.");
+
+    // recommend_placements() and explain_placements() on the objective of
+    // constraint_costs(). A value is an employee name; a pinned shift is
+    // answered by recommend_placements() and skipped by explain_placements().
+    opy::PlacementNames<EmployeeSchedule> names;
+    names.noun = "shift";
+    names.element = [](const EmployeeSchedule& schedule, int i) {
+        return py::cast(schedule.shifts[static_cast<std::size_t>(i)].id);
+    };
+    names.value = [](const EmployeeSchedule& schedule, int, int v) {
+        return py::cast(schedule.employees[static_cast<std::size_t>(v)].name);
+    };
+    opy::bind_placement_analysis<EmployeeSchedule, Score>(
+            m, "schedule",
+            [](EmployeeSchedule& schedule, const py::object& constraints) {
+                ScoreCalculator::prepare(schedule);
+                return calculatorFor(constraints);
+            },
+            names);
 
     // The constraint catalog: the eight defaults (default_enabled=True),
     // then every other constraint the factory builds (default_enabled=False),

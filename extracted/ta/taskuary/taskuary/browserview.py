@@ -418,6 +418,13 @@ def to_cdp(m: dict) -> tuple | None:
     return INPUT[m['type']], {**{k: v for k, v in m.items() if k not in ('type', 'eventType')}, 'type': m.get('eventType')}
 
 
+def went_to(r: dict, tab: str) -> str:
+    "The address tab `tab`'s DevTools event `r` says its page is now at - a top-frame navigation, or a route its page changed in place - else ''."
+    p = r.get('params') or {}
+    if r.get('method') == 'Page.frameNavigated': f = p.get('frame') or {}; return '' if f.get('parentId') else str(f.get('url') or '')
+    return str(p.get('url') or '') if r.get('method') == 'Page.navigatedWithinDocument' and p.get('frameId') == tab else ''
+
+
 async def _cast(ws, sid: str, tab: str, inbox):
     "Tab `tab`'s own screencast to the view, as agent-browser's frames read, and the view's input and acks to that tab - until cancelled."
     import asyncio, websockets
@@ -429,12 +436,16 @@ async def _cast(ws, sid: str, tab: str, inbox):
             async def call(method, params=None):
                 nonlocal n
                 n += 1; await cd.send(json.dumps({'id': n, 'method': method, 'params': params or {}}))
-            await call('Page.bringToFront')
+            await call('Page.enable'); await call('Page.bringToFront')
             await call('Page.startScreencast', {'format': 'jpeg', 'quality': 80, 'everyNthFrame': 1})
             async def frames():
                 nonlocal seq, owed
                 async for raw in cd:
                     r = json.loads(raw)
+                    # ...AND WHERE ITS PAGE WENT, as the stream says it (walk 2, 2026-12-03: the pane read /code on the /device page): its top
+                    # frame's navigations and a route the page changed in place
+                    if u := went_to(r, tab):
+                        out = json.dumps({'type': 'url', 'url': u}); remember(sid, out); await ws.send_text(out); continue
                     if r.get('method') != 'Page.screencastFrame': continue
                     p, seq = r.get('params') or {}, seq + 1
                     md = dict(p.get('metadata') or {}); md['timestamp'] = float(md.get('timestamp') or time.time()) * 1000   # agent-browser's ms
@@ -661,6 +672,29 @@ def put_away(store, tid: int, sid: str) -> list:
         was = {t['id']: t.get('url') or 'a blank tab' for t in pages(sid) if t.get('id')}
         return [was[i] for i in tidy(store, tid, sid) if i in was]
     except Exception as e: logger.debug(f"task {tid}: the tabs its last turn left were not closed - {e}"); return []
+
+
+# ...AND WHEN THE WORK IS OVER AND NOTHING OF THE TASK WAITS ON HIM, ITS BROWSER CLOSES WHOLE (the recorded re-walk, 2026-12-02: the posted page
+# and a portal's last page stood open after the turn ended - tidy keeps the tab worked). Its last frame and sign-ins are kept (close); the next
+# turn that browses opens it again. Where a card or a step still waits, or a turn is at work, only the tabs left behind go (put_away).
+def done_with(store, tid: int, sid: str) -> bool:
+    "The turn on task `tid` is over: every tab of session `sid`'s browser closes where nothing of the task waits. True when it closed."
+    from . import browsergate, card, general
+    try:
+        if sid in FILLING or not state(sid, fresh=True).get('open'): return False
+        if general.at_work(tid) or browsergate.owner_tabs(store, tid, sid) or any(c['state'] == 'pending' for c in card.waiting(store, tid)):
+            put_away(store, tid, sid); return False
+        close(sid, tid); logger.info(f'browser {sid}: closed with its tabs - the work on task {tid} is over')
+        return True
+    except Exception as e: logger.debug(f"task {tid}: its browser was not closed as its work ended - {e}"); return False
+
+
+# ...AND ONE LEFT OPEN UNDER A CARD CLOSES ONCE THAT CARD IS SETTLED (walk 5: the page a post went up on stood open after his last press - the
+# turn had ended under the card, and nothing ended after it): the turn's end keeps its browser (turnend), the press that ends the row closes it
+LEFT: dict = {}                 # task id -> the browser its last turn ended with, under a card that still waited
+def row_over(store, tid: int) -> None:
+    "Nothing of task `tid` waits for his press any more: the browser its last turn left under a card closes, off the caller's thread (done_with)."
+    if sid := LEFT.pop(int(tid), None): threading.Thread(target=done_with, args=(store, int(tid), sid), daemon=True, name=f'tidy-row-{tid}').start()
 
 
 def tidy_soon(store, tid: int, sid: str) -> None:
@@ -1044,9 +1078,10 @@ def hand_over(store, tid: int, what: str = '', site: str = '', sid: str = None, 
     # ...THE STEP IS ON THE TAB OF THE SITE IT NAMES (walk 9, CLI 8: three sites in three tabs, and "Sign in to Reddit" was handed over as "Your
     # turn in the browser on linkedin.com" - the tab in front): that tab comes to the front, so what he is shown and named is that page's own
     if site: front_tab(sid, signin.clean_claim(site))
-    # ...AND AN ERROR PAGE IS THE AGENT'S, NEVER HIS (CLI 4: LinkedIn's own error page was handed to him as a "security check")
+    # ...AND AN ERROR PAGE IS THE AGENT'S, NEVER HIS (CLI 4: LinkedIn's own error page was handed to him as a "security check") - but a page
+    # that turned a sign-in away (401/403) is his to get past (a recorded walk, 2026-12-03: refused there, the agent had no way on for 5 minutes)
     from .browsergate import page_error
-    if (bad := page_error(sid)): return {'ok': False, 'why': f'nothing was handed to him - {bad.removeprefix("TASKUARY: ")}'}
+    if (bad := page_error(sid, his=True)): return {'ok': False, 'why': f'nothing was handed to him - {bad.removeprefix("TASKUARY: ")}'}
     # ...NOR, WHERE A SERVICE WITH A CARD IS NOT CONNECTED, BEFORE HIS PRESS ON ITS CARD HANDED THE ACT OVER (browsergate.card_first). A connected
     # one's sign-in, where reading his own page needs it, is his step like any other (the owner, 2026-11-25: "if it can read my posts, then it
     # should read it") - only its act is its card's (browsergate.card_site) - unless Taskuary reads that service itself (browsergate.read_card:

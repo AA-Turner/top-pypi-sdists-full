@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "anomalo"
-version = "0.59.1"
+version = "0.59.2"
 description = "Python bindings for the Anomalo API"
 readme = "README.public.md"
 license = "Apache-2.0"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [{ name = "Anomalo", email = "support@anomalo.com" }]
 classifiers = [
     "Operating System :: OS Independent",
@@ -20,7 +20,7 @@ dependencies = [
     "requests>=2.20.0",
     "tenacity>=8.1.0",
     "casefy>=1.1.0",
-    # `typing.Self` is 3.11+ and this package supports 3.9.
+    # `typing.Self` is 3.11+ and this package supports 3.10.
     "typing-extensions>=4.0.0",
 ]
 

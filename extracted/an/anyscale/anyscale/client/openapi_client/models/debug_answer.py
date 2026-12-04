@@ -253,7 +253,7 @@ class DebugAnswer(object):
     def handoff_prompt(self):
         """Gets the handoff_prompt of this DebugAnswer.  # noqa: E501
 
-        The answer as a prompt for a coding assistant (Copy prompt).  # noqa: E501
+        The answer as a prompt for a coding assistant (Copy fix prompt). Null when the answer has no FIX step: there is no fix to hand over.  # noqa: E501
 
         :return: The handoff_prompt of this DebugAnswer.  # noqa: E501
         :rtype: str
@@ -264,7 +264,7 @@ class DebugAnswer(object):
     def handoff_prompt(self, handoff_prompt):
         """Sets the handoff_prompt of this DebugAnswer.
 
-        The answer as a prompt for a coding assistant (Copy prompt).  # noqa: E501
+        The answer as a prompt for a coding assistant (Copy fix prompt). Null when the answer has no FIX step: there is no fix to hand over.  # noqa: E501
 
         :param handoff_prompt: The handoff_prompt of this DebugAnswer.  # noqa: E501
         :type: str

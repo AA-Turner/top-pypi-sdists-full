@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -12,14 +13,37 @@ from probe.sdk.delivery.status_fields import QueueStatus, StatusField, WrittenSt
 
 
 #: Counts a root's `read_status` adds up from its delivery namespace, and from its credential queues.
-_SUMMED_FROM_DELIVERY = (StatusField.PENDING, StatusField.PENDING_BYTES, StatusField.FAILED, StatusField.HELD)
+_SUMMED_FROM_DELIVERY = (
+    StatusField.PENDING,
+    StatusField.PENDING_BYTES,
+    StatusField.FAILED,
+    StatusField.HELD,
+    StatusField.DISCARDED,
+)
 _SUMMED_FROM_CREDENTIAL_QUEUES = (
     StatusField.PENDING,
     StatusField.PENDING_BYTES,
     StatusField.FAILED,
     StatusField.WAITING,
     StatusField.HELD,
+    StatusField.DISCARDED,
 )
+#: Writes a drain set aside for good show in the banner until a day after the last one (B-7).
+DISCARDS_SHOWN_FOR = timedelta(days=1)
+
+
+def count_recent_discards(status: Any) -> int:
+    """status.json's `discarded` (writes the drains set aside, refused for good), 0 once a day passed since the
+    last one: `discarded/` is never pruned, so the banner shows news, not the folder."""
+    if not isinstance(status, dict):
+        return 0
+    try:
+        last = datetime.fromisoformat(str(status.get(StatusField.DISCARDED_AT)))
+    except ValueError:
+        return 0
+    if last.tzinfo is None or datetime.now(timezone.utc) - last > DISCARDS_SHOWN_FOR:
+        return 0
+    return _status_count(status.get(StatusField.DISCARDED))
 
 
 def auth_blocked_since(status: QueueStatus | None, fingerprints=None) -> str | None:
@@ -145,6 +169,7 @@ class StatusFileMixin:
         sync: str = SYNC_FULL,
         new_dead_letters: list | None = None,
         torn_delta: int = 0,
+        discarded_delta: int = 0,
         **extra: Any,
     ) -> int:
         """Rewrite status.json; returns the pending count written. An append carries its own delta
@@ -218,6 +243,9 @@ class StatusFileMixin:
             ),
             # Tally of torn op files moved to failed/ (plan T6), carried like the one above.
             torn=int(previous.get(StatusField.TORN) or 0) + int(torn_delta),
+            # Writes a drain set aside to discarded/ in the last day, for the banner (B-7).
+            discarded=count_recent_discards(previous) + max(0, int(discarded_delta)),
+            discarded_at=now_iso() if discarded_delta > 0 else previous.get(StatusField.DISCARDED_AT),
         )
         status.update(extra)
         # scanning disabled: if recount or extra:
@@ -263,6 +291,7 @@ class StatusFileMixin:
         except (OSError, json.JSONDecodeError, ValueError):
             status = None
         if isinstance(status, dict):
+            status[StatusField.DISCARDED] = count_recent_discards(status)
             if not keep_idle_refusals:
                 _forget_idle_refusals(status, root)
             status.update(_blocked_marker(status))

@@ -8,13 +8,11 @@ import shutil
 import subprocess
 import sys
 import sysconfig
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
 from setuptools.command.build_py import build_py
-from setuptools.errors import CompileError
 
 try:  # setuptools >= 70.1 vendors bdist_wheel; older installs get it from wheel
     from setuptools.command.bdist_wheel import bdist_wheel
@@ -59,17 +57,17 @@ class build_py_with_headers(build_py):
 
 
 # A free-threaded CPython (3.14t, 3.15t) has no limited API: its wheel is built against its own version, the module
-# declaring that it runs without the GIL (SciForge's binding). Every other CPython takes the one cp310-abi3 wheel.
+# declaring that it runs without the GIL (SciForge's binding). Every other CPython takes the one cp311-abi3 wheel.
 FREE_THREADED = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
 
 
 class abi3_wheel(bdist_wheel):
-    """Forces the stable-ABI tag so one cp310-abi3 wheel serves CPython 3.10+ (not a free-threaded one)."""
+    """Forces the stable-ABI tag so one cp311-abi3 wheel serves CPython 3.11+ (not a free-threaded one)."""
 
     def finalize_options(self):
         super().finalize_options()
         if not FREE_THREADED:
-            self.py_limited_api = "cp310"
+            self.py_limited_api = "cp311"
 
 
 if sys.platform == "win32":
@@ -80,11 +78,11 @@ else:
     # unrolling and vectorising took 7-18 % off the decompositions of order 64 to 512 (solve, inverse,
     # cholesky, qr, eigh, svd); on arm64 it moved some up and some down, so -O2 stays there.
     level = "-O3" if platform.machine().lower() in ("x86_64", "amd64") else "-O2"
-    # -ffp-contract=on (Clang's default) fuses a multiply-add within one expression only. GCC's default, fast, fuses
-    # across statements as its passes find them, so a loop's vectorised version and its scalar one (which runs,
-    # chosen at run time by the operands' addresses) could round the same element differently: an eigvalsh of
-    # order 6 answered with other bits after other allocations (AVX-512, GCC 15 -O3).
-    compile_args = ["-std=c++20", level, "-g0", "-fvisibility=hidden", "-pthread", "-ffp-contract=on"]
+    # -ffp-contract=off: no multiply-add fused that the code does not write (std::fma), so that GCC and Clang, and a
+    # loop's vectorised and scalar versions, round alike. GCC's default, fast, fuses across statements as its passes
+    # find them (an eigvalsh of order 6 answered with other bits after other allocations, AVX-512, GCC 15 -O3), and
+    # Clang's, on, within one expression: a wheel (GCC 14) and an sdist build (GCC 13) differed in the last bits.
+    compile_args = ["-std=c++20", level, "-g0", "-fvisibility=hidden", "-pthread", "-ffp-contract=off"]
     link_args = ["-pthread"]  # parallel.hpp uses std::thread
     # NUMERICAL_SANITIZE=1 (make python-sanitize): the extension and the BLAS library under ASan and UBSan, at the
     # wheels' optimisation level; -fno-sanitize-recover: undefined behaviour stops the run, where recovering it
@@ -93,14 +91,6 @@ else:
         sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
         compile_args = [arg for arg in compile_args if arg != "-g0"] + sanitizers + ["-g", "-fno-omit-frame-pointer"]
         link_args += sanitizers
-
-# Clang's loop vectoriser takes a loop that sums products (`s += a[i] * b[i]`, one fused multiply-add under
-# -ffp-contract=on) as an in-order reduction on arm64: its vectors' products rounded apart, its scalar remainder's
-# fused. Whether a loop is vectorised depends on where it is inlined, so the same sum rounded otherwise from one
-# caller to the next: a complex128 matrix times a vector, row by row, against each row's own dot product (732 of
-# 1680 shapes). Kept scalar, every such sum is fused; in order, the vectors were no faster (300 drawn cases, M1 Pro:
-# 1.002). A compiler that does not take the option (GCC, which fuses none of these sums) builds without it.
-ordered_reductions_off = ["-mllvm", "-force-ordered-reductions=false"]
 
 
 class build_ext_with_blas(build_ext):
@@ -112,8 +102,6 @@ class build_ext_with_blas(build_ext):
     def build_extensions(self):
         self._compile_sources_in_parallel()
         self.cxx_args = list(compile_args)  # the extension's, and the library's in run()
-        if sys.platform != "win32" and self._compiles_with(ordered_reductions_off):
-            self.cxx_args += ordered_reductions_off
         for extension in self.extensions:
             extension.extra_compile_args = self.cxx_args
         super().build_extensions()
@@ -131,18 +119,6 @@ class build_ext_with_blas(build_ext):
                 return [path for built in objects for path in built]
 
         self.compiler.compile = compile
-
-    def _compiles_with(self, flags):
-        """Whether the extensions' compiler builds a translation unit with `flags`."""
-        with tempfile.TemporaryDirectory() as directory:
-            source = os.path.join(directory, "probe.cpp")
-            with open(source, "w") as out:
-                out.write("int main() { return 0; }\n")
-            try:
-                self.compiler.compile([source], output_dir=directory, extra_postargs=[*compile_args, *flags])
-            except CompileError:
-                return False
-        return True
 
     def run(self):
         super().run()
@@ -172,7 +148,7 @@ setup(
             include_dirs=["include", _sciforge_include()],
             extra_compile_args=compile_args,
             extra_link_args=link_args,
-            define_macros=[] if FREE_THREADED else [("Py_LIMITED_API", "0x030A0000")],
+            define_macros=[] if FREE_THREADED else [("Py_LIMITED_API", "0x030B0000")],
             py_limited_api=not FREE_THREADED,
         )
     ],

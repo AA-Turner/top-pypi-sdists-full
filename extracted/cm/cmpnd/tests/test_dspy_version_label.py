@@ -13,7 +13,7 @@ import importlib.metadata
 import dspy
 import pytest
 
-from cmpnd import authored, labels, packaging
+from cmpnd import authored, labels
 
 
 @pytest.fixture
@@ -33,7 +33,6 @@ def test_the_dspy_label_reads_the_installed_release():
 @pytest.mark.usefixtures("lagging_module_version")
 def test_every_client_reader_states_the_same_dspy():
     assert labels.dspy_version() == "3.5.0"
-    assert packaging.manifest_dependency_versions()["dspy"] == "3.5.0"
     assert authored._dependency_versions()["dspy"] == "3.5.0"
 
 

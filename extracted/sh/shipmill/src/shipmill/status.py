@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from shipmill import gh_call
 from shipmill.agent_as_person import NAME as AGENT_AS_PERSON
 from shipmill.agent_as_person import Flagged
 from shipmill.agents import MAINTAINER, AgentsConfig, Filler, Mode, app_id_of
@@ -30,7 +31,7 @@ from shipmill.catch_up import read_main as read_main
 from shipmill.claude_auth import FIX as AUTH_FIX
 from shipmill.claude_auth import MISSING_FIX
 from shipmill.claude_token import FIX_SHAPE as TOKEN_FIX
-from shipmill.claude_token import HOST, Credential, TokenFs, TokenSource, inspect, shown
+from shipmill.claude_token import HOST, Credential, KeySource, TokenFs, inspect, job_source, shown
 from shipmill.claude_token import REJECTED as TOKEN_REJECTED
 from shipmill.config import CONFIG_PATH, Table, config_path, policy_branch, read
 from shipmill.errors import ReleaseError
@@ -40,6 +41,7 @@ from shipmill.gate import (
     PruneRecord,
     StateRunner,
     TickRecord,
+    for_mode,
     minutes_between,
     refused_suffix,
     skills_dir,
@@ -73,16 +75,18 @@ UV_CAUSE = re.compile(r"^\s+Caused by: (.*)$")  # the chain uv prints under its 
 # #848: uv couldn't reach the index: its fetch failed on DNS or on the connection itself
 UV_OFFLINE = re.compile(r"^(?:dns error\b|client error \(Connect\)$)")
 PYPI_WAIT = re.compile(r"^PYPI_WAIT: plugin (\d+\.\d+\.\d+\S*) waits for PyPI\b")  # gate.Action.PYPI_WAIT's line
-NEVER_EXITED = "(never exited)"  # launchctl's last exit code before a job's first run
-# a gh read failing on one of these is run once more (S-011-11): watch_state.py's
-# GH_TRANSIENT and GH_CLIENT_ERROR (tests/test_ship_watch.py keeps them equal)
-GH_TRANSIENT = re.compile(
-    r"\bHTTP 5\d\d\b|\btime(?:d )?out\b|deadline exceeded|connection (?:reset|refused)|unexpected EOF",
-    re.IGNORECASE,
+# spec 100: the fixes the gate writes after "; fix: " for an API key file, as claude_token
+# writes them: KEY_REJECTED a key's authentication failure (key_rejected_fix: the preflight's,
+# a dead session's, an auth pause's), and KEY_FIX every CLAUDE_AUTH fix a key file brings
+KEY_REJECTED_SHAPE = r"the key in (?P<path>.+) was not accepted; create a Console API key and save it to (?P=path)"
+KEY_REJECTED = re.compile(KEY_REJECTED_SHAPE)
+KEY_FIX = re.compile(
+    rf"(?:{KEY_REJECTED_SHAPE}|create a Console API key and save it to .+"
+    r"|chown \d+ .+, or save a new Console API key there|create .+, or drop --anthropic-api-key"
+    r"|pass that file with --claude-token instead, or create a Console API key and save it to .+"
+    r'|set \[agents\] mode = "headless", or drop --anthropic-api-key)'
 )
-GH_CLIENT_ERROR = re.compile(r"\bHTTP 4\d\d\b")  # auth, not found, a bad query: never retried
-GH_PAUSE = 5.0  # seconds before the one rerun
-GH_RERUN = "transient GitHub API error: rerun"
+NEVER_EXITED = "(never exited)"  # launchctl's last exit code before a job's first run
 
 # watch_state.py's rows by the verdict they bring (S-009-2, S-009-5)
 STUCK_ROWS = (
@@ -603,23 +607,10 @@ def read_issues(repo: str, run: StateRunner, bot_login: str | None, roles: Seque
     return parse_issues(proc.stdout)
 
 
-def _transient(proc: subprocess.CompletedProcess[str]) -> bool:
-    """A failed gh read's server or network error, never auth, not found, or a bad query"""
-    failed = proc.returncode != 0 and not GH_CLIENT_ERROR.search(proc.stderr)
-    return failed and GH_TRANSIENT.search(proc.stderr) is not None
-
-
 def gh_read(cmd: list[str], run: StateRunner, what: str, pause: Callable[[float], None] = time.sleep) -> str:
-    """A gh read's output, run once more after GH_PAUSE seconds when it fails on a transient
-    error; a second failure names it (S-011-11)"""
-    proc = run(cmd)
-    if _transient(proc):
-        pause(GH_PAUSE)
-        proc = run(cmd)
-        if _transient(proc):
-            error = " ".join(proc.stderr.split())[-500:]
-            raise ReleaseError(f"{what} failed (exit {proc.returncode}): {error}; {GH_RERUN}")
-    return _checked(proc, what)
+    """A gh read's output through gh_call: run once more after a pause when it fails on a
+    transient error, a second failure named with the rerun (S-011-11)"""
+    return _checked(gh_call.run(cmd, execute=run, pause=pause), what)
 
 
 def read_pulls(repo: str, run: StateRunner, pause: Callable[[float], None] = time.sleep) -> list[Pull]:
@@ -920,8 +911,9 @@ def read_gate(
     """[agents] from the checkout's config; on a Mac, the gate's launchd job, its log, and the
     last wake; with an app_id, the App check, with the key the job passes the gate
     (`--app-key`), else the App's default key, unless that key isn't on this host. With
-    [agents], the Claude token file the gate would read (spec 035): the job's --claude-token,
-    else the default one, read with fs as the gate's user, uid"""
+    [agents], the credential file the gate would read: the job's --anthropic-api-key (spec
+    100), refused as the tick refuses it on an interactive gate, else its --claude-token, else
+    the default token file (spec 035), read with fs as the gate's user, uid"""
     raw = _raw(root)
     agents = AgentsConfig.load(root) if "agents" in raw else None
     table = raw.get("agents")
@@ -959,7 +951,7 @@ def read_gate(
                 identity = app(agents.app_id, path)
             except ReleaseError as exc:  # the check's failure is the report's finding (S-009-4)
                 error = str(exc)
-    credential = None if agents is None else inspect(TokenSource.of_job(job_args, home), fs, uid)
+    credential = None if agents is None else for_mode(inspect(job_source(job_args, home), fs, uid), agents.mode)
     return Gate(
         agents,
         mode_set,
@@ -1312,12 +1304,14 @@ def job_problems(gate: Gate, job: Job, repo: str, now: dt.datetime) -> list[JobP
         found.append(JobProblem(Verdict.WAITS, f"the gate: {last}", shown, publish_fix(Version.parse(version))))
     elif last.startswith("CLAUDE_AUTH"):  # #500: no session starts until Claude Code can authenticate
         shown = "paused: Claude Code can't authenticate"
-        named = last.rpartition("; fix: ")[2]  # spec 035: a token file's fix names the file
-        fix = MISSING_FIX if named == MISSING_FIX else named if TOKEN_FIX.fullmatch(named) else AUTH_FIX
+        named = last.rpartition("; fix: ")[2]  # spec 035, spec 100: a token or key file's fix names the file
+        passed = named == MISSING_FIX or TOKEN_FIX.fullmatch(named) or KEY_FIX.fullmatch(named)
+        fix = named if passed else AUTH_FIX
         found.append(JobProblem(Verdict.WAITS, f"the gate: {last}", shown, fix))
     elif last.startswith("PAUSED: auth"):  # spec 089: a refused credential starts no session until a person acts
         named = last.rpartition("; fix: ")[2]  # the gate writes its fix last
-        fix = named if named == AUTH_FIX or TOKEN_REJECTED.fullmatch(named) else AUTH_FIX
+        passed = named == AUTH_FIX or TOKEN_REJECTED.fullmatch(named) or KEY_REJECTED.fullmatch(named)
+        fix = named if passed else AUTH_FIX
         found.append(
             JobProblem(Verdict.WAITS, f"the gate: {last}", "paused: Claude Code's credential was refused", fix)
         )
@@ -1331,6 +1325,7 @@ def job_problems(gate: Gate, job: Job, repo: str, now: dt.datetime) -> list[JobP
         gates = (
             named == AUTH_FIX
             or TOKEN_REJECTED.fullmatch(named)  # spec 035: a token's authentication failure
+            or KEY_REJECTED.fullmatch(named)  # S-100-12: a key's
             or re.fullmatch(r"tail -n 20 \S+\.log|claude logs [\w-]+", named)
         )
         fix = named if gates else _log_fix(job, repo)  # claude logs: an interactive session leaves no log
@@ -1989,14 +1984,16 @@ def factory_lines(facts: Facts) -> list[str]:
 
 def auth_detail(gate: Gate) -> Detail | None:
     """S-035-15: what the gate's sessions authenticate with, `token file <path>`, `login`, or
-    the refused file with its fix; never the token"""
+    the refused file with its fix; S-100-17: `API key file <path>` for a key file its launchd
+    job names, or its refusal with its fix; never the token or the key"""
     found = gate.credential
     if found is None:
         return None
     path = found.source.path if gate.home is None else shown(found.source.path, gate.home)
+    kind = "API key file" if isinstance(found.source, KeySource) else "token file"
     if found.refused is not None:
-        return Detail("claude auth", f"token file {path}: {found.refused.reason}", found.refused.fix)
-    return Detail("claude auth", "login" if found.token is None else f"token file {path}")
+        return Detail("claude auth", f"{kind} {path}: {found.refused.reason}", found.refused.fix)
+    return Detail("claude auth", "login" if found.token is None else f"{kind} {path}")
 
 
 def agent_as_person_lines(facts: Facts) -> list[str]:

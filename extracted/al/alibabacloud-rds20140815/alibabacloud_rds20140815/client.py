@@ -3194,6 +3194,8 @@ class Client(OpenApiClient):
             query['DeletionProtection'] = request.deletion_protection
         if not DaraCore.is_null(request.dry_run):
             query['DryRun'] = request.dry_run
+        if not DaraCore.is_null(request.enable_lakehouse):
+            query['EnableLakehouse'] = request.enable_lakehouse
         if not DaraCore.is_null(request.encryption_key):
             query['EncryptionKey'] = request.encryption_key
         if not DaraCore.is_null(request.engine):
@@ -3350,6 +3352,8 @@ class Client(OpenApiClient):
             query['DeletionProtection'] = request.deletion_protection
         if not DaraCore.is_null(request.dry_run):
             query['DryRun'] = request.dry_run
+        if not DaraCore.is_null(request.enable_lakehouse):
+            query['EnableLakehouse'] = request.enable_lakehouse
         if not DaraCore.is_null(request.encryption_key):
             query['EncryptionKey'] = request.encryption_key
         if not DaraCore.is_null(request.engine):

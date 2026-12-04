@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";function handsPopupsToSystemBrowser(){return window.__comfyDesktop2!==void 0}export{handsPopupsToSystemBrowser as t};

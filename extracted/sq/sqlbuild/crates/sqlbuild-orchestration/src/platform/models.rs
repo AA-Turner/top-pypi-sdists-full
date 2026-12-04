@@ -32,6 +32,40 @@ pub struct RetentionPolicies {
     pub run_output: Option<(crate::run_output::models::OutputStore, u16)>,
 }
 
+/// Progress reports on one claimed plan or republish, sent from their own thread until dropped.
+#[derive(Debug)]
+pub struct WorkProgressPings {
+    pub(crate) step: std::sync::Arc<std::sync::Mutex<String>>,
+    pub(crate) fenced: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) stop: tokio::sync::watch::Sender<bool>,
+    pub(crate) thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl WorkProgressPings {
+    /// Report `step` from the next ping on.
+    pub fn set_step(&self, step: &str) {
+        let mut current = self
+            .step
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        step.clone_into(&mut current);
+    }
+
+    /// Whether the server refused a ping because the claim ended or the work stalled.
+    pub fn fenced(&self) -> bool {
+        self.fenced.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl Drop for WorkProgressPings {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// One pooled outbound connection; the location never receives a store handle.
 #[derive(Clone, Debug)]
 pub struct LocationWorkClient {
@@ -672,6 +706,25 @@ pub struct LocationWorkRecord {
     pub generation: i64,
     pub result_json: Option<LocationWorkResult>,
     pub completed_at: Option<DateTime<Utc>>,
+    /// While the work waits: the step its location last reported and how long ago it was requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<WorkProgress>,
+}
+
+/// Unfinished work's last reported step, absent until its location reports one, and its age.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WorkProgress {
+    pub step: Option<String>,
+    pub elapsed_seconds: i64,
+}
+
+/// A location's report that it is still working on a claimed plan or republish.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocationWorkProgress {
+    pub claim_id: Uuid,
+    pub session_id: Uuid,
+    pub step: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -681,6 +734,10 @@ pub(crate) struct StoredLocationWork {
     pub(crate) claim_id: Option<Uuid>,
     pub(crate) session_id: Option<Uuid>,
     pub(crate) claimed_until: Option<DateTime<Utc>>,
+    pub(crate) last_progress_at: Option<DateTime<Utc>>,
+    pub(crate) progress_step: Option<String>,
+    /// 1 when the work stalled at the transaction's time.
+    pub(crate) stalled: i64,
 }
 
 #[derive(
@@ -728,9 +785,16 @@ impl PlatformEventKind {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlatformEvent {
     Heartbeat {
+        /// This server's ID, which it also holds the scheduler lease under.
         replica_id: Uuid,
         /// The control store's database size on disk when the replica checked in.
         store_bytes: i64,
+        /// Whether this server runs a scheduler; absent from servers that predate it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scheduler: Option<bool>,
+        /// The server's SQLBuild version; absent from servers that predate it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     SchedulerNoLeader,
     TickOverdue {
@@ -1001,6 +1065,15 @@ pub struct PlatformProblems {
     pub scheduler_leader: bool,
     /// When the last scheduler lease ran out, or will run out; absent until a server first leads.
     pub scheduler_lease_expires_at: Option<DateTime<Utc>>,
+    /// The server that holds, or last held, the scheduler lease; absent until a server first leads.
+    #[serde(default)]
+    pub scheduler_lease_holder: Option<Uuid>,
+    /// How many times a server has taken the lease; absent until a server first leads.
+    #[serde(default)]
+    pub scheduler_lease_epoch: Option<i64>,
+    /// Servers that checked in within the last few minutes, newest first.
+    #[serde(default)]
+    pub servers: Vec<ServerCheckIn>,
     pub broken_locations: Vec<BrokenLocation>,
     /// Checking-in locations whose latest load, plan of what changed, discovery or connection check failed.
     #[serde(default)]
@@ -1409,7 +1482,23 @@ pub struct OverdueTick {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct SchedulerLease {
+    pub(crate) holder: Uuid,
+    pub(crate) epoch: i64,
     pub(crate) expires_at: DateTime<Utc>,
+}
+
+/// A server as its newest heartbeat describes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ServerCheckIn {
+    /// The ID it checks in and holds the scheduler lease under.
+    pub server_id: Uuid,
+    pub last_seen_at: DateTime<Utc>,
+    /// Whether it runs a scheduler; absent for servers that predate reporting it.
+    #[serde(default)]
+    pub scheduler: Option<bool>,
+    /// Its SQLBuild version; absent for servers that predate reporting it.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1423,6 +1512,7 @@ pub(crate) struct LateTarget {
 pub(crate) struct ProblemScan {
     pub(crate) now: DateTime<Utc>,
     pub(crate) lease: Option<SchedulerLease>,
+    pub(crate) servers: Vec<ServerCheckIn>,
     pub(crate) broken: Vec<BrokenLocation>,
     pub(crate) failing: Vec<FailingLocation>,
     pub(crate) failing_syncs: Vec<FailingSync>,
@@ -1649,6 +1739,9 @@ pub struct PlanSummaryRead {
     /// How long the location took to plan, step by step; `None` until it planned, or when planning failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timings: Option<PlanTimings>,
+    /// While the plan waits: the step its location last reported and how long ago it was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<WorkProgress>,
 }
 
 /// How long one plan took: its steps in pipeline order with `Other` last, and what it read.
@@ -1706,6 +1799,9 @@ pub struct RepublishStatus {
     pub generation: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// While the republish waits: the step its location last reported and how long ago it was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<WorkProgress>,
 }
 
 /// One discovered set of the current snapshot, as a deploy reads it back.

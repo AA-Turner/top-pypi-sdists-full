@@ -2,6 +2,7 @@
 // numpy's operation as `bspline.py` spells it, one IEEE operation at a time.
 #include "_bspline_front_core.h"
 #include "_nec5_seam_core.h"
+#include "_soil_ends_inline.h"
 
 #if defined(_MSC_VER)
 #pragma float_control(precise, on)
@@ -308,6 +309,16 @@ int64_t search_right(const std::vector<double> &t, double x) {
 
 }  // namespace
 
+void soil_free_ends(WireArgs &args, double gz) {
+    std::vector<std::vector<double>> &pls = args.polylines;
+    const int64_t n_w = static_cast<int64_t>(pls.size());
+    std::vector<double> tol(pls.size());
+    for (size_t w = 0; w < pls.size(); w++) tol[w] = polyline_touch_tol(pls[w]);
+    mw::soil::move_free_ends(
+        n_w, [&](int64_t w) { return static_cast<int64_t>(pls[static_cast<size_t>(w)].size() / 3); },
+        [&](int64_t w, int64_t i) { return pls[static_cast<size_t>(w)].data() + 3 * i; }, tol, gz);
+}
+
 // `_medium_spec.wire_media` over the DECLARED junctions (bs2's
 // `_grounded_junction_ends`: `grounded_crossing_exemption`), then
 // `_below_interface.crossing_junctions`' census: per wire 1 when BELOW, the
@@ -315,7 +326,7 @@ int64_t search_right(const std::vector<double> &t, double x) {
 // (the crossing mid-span, a buried wire with no lower medium, a ground
 // contact beside a buried wire) declines instead: step 4 ports the labels,
 // not the sentences.
-const double kMinCrossingNodeSeparationM = 1.0;  // _below_interface.MIN_CROSSING_NODE_SEPARATION_M
+const double kMinCrossingNodeSeparationM = 0.25;  // _below_interface.MIN_CROSSING_NODE_SEPARATION_M
 
 std::vector<uint8_t> wire_media(const std::vector<std::vector<double>> &polylines,
                                 const std::vector<std::vector<std::pair<int64_t, bool>>> &junctions,
@@ -435,9 +446,10 @@ std::vector<uint8_t> wire_media(const std::vector<std::vector<double>> &polyline
             refuse("crossing junctions " + std::to_string(crossing[bi]) + " and " + std::to_string(crossing[bj]) +
                    ", at (" + g6(pts[bi][0]) + ", " + g6(pts[bi][1]) + ") and (" + g6(pts[bj][0]) + ", " +
                    g6(pts[bj][1]) + "), stand " + g6(best) +
-                   " m apart: the crossing serve completes several crossing nodes per deck from 1 m apart, the "
-                   "closest separation its two-node collapse was gated at (antennaknobs plan U9), and closer "
-                   "crossing nodes have no measured completion");
+                   " m apart: the crossing serve completes several crossing nodes per deck from " +
+                   g6(kMinCrossingNodeSeparationM) +
+                   " m apart, the closest separation its two-node collapse was gated at (antennaknobs plan U9, "
+                   "momwire#2209), and closer crossing nodes have no measured completion");
     }
     for (int64_t j : crossing) {
         int64_t n_above = 0;
@@ -468,18 +480,34 @@ std::vector<uint8_t> wire_media(const std::vector<std::vector<double>> &polyline
     if (rmax - rmin > 0.0) {
         // `crossing_side_radii(media, radii, crossing_above_member(...),
         // crossing_below_member(...))`: each side is the node's member on it
-        // when there is one (the below side's only when the node has ONE
-        // below member, momwire#2192); otherwise the side's spread refuses
+        // when there is one (the below side's only when the deck has ONE node
+        // with ONE below member, momwire#2192; the above side's with several
+        // nodes when every node's above member has one radius, momwire#2209);
+        // otherwise the side's spread refuses
         int64_t above_member = -1, below_member = -1;
+        for (size_t c = 0; c < crossing.size(); c++) {
+            int64_t mine = -1;
+            for (const auto &m : junctions[static_cast<size_t>(crossing[c])])
+                if (!below[static_cast<size_t>(m.first)]) {
+                    mine = m.first;
+                    break;
+                }
+            if (c == 0)
+                above_member = mine;
+            else if (mine < 0 || above_member < 0 ||
+                     radii[static_cast<size_t>(mine)] != radii[static_cast<size_t>(above_member)])
+                above_member = -1;
+        }
+        if (above_member < 0 && crossing.size() > 1)
+            refuse("a TWO-RADIUS crossing deck with " + std::to_string(crossing.size()) +
+                   " crossing junctions whose above members differ in radius: the node's above radius a_above is "
+                   "one value per deck, measured with several crossing nodes only when every node's above member "
+                   "has one radius (momwire#2209); crossing nodes whose above members disagree have no measured "
+                   "completion");
         if (crossing.size() == 1) {
             int64_t n_below = 0;
-            for (const auto &m : junctions[static_cast<size_t>(crossing[0])]) {
-                if (!below[static_cast<size_t>(m.first)]) {
-                    if (above_member < 0) above_member = m.first;
-                } else if (n_below++ == 0) {
-                    below_member = m.first;
-                }
-            }
+            for (const auto &m : junctions[static_cast<size_t>(crossing[0])])
+                if (below[static_cast<size_t>(m.first)] && n_below++ == 0) below_member = m.first;
             if (n_below != 1) below_member = -1;
         }
         for (int side = 0; side < 2; side++) {
@@ -497,11 +525,6 @@ std::vector<uint8_t> wire_media(const std::vector<std::vector<double>> &polyline
                        "tests at the buried radius, antennaknobs plan U5); a spread within one side has no measured "
                        "node radius");
         }
-        if (crossing.size() > 1)
-            refuse("a TWO-RADIUS crossing deck with " + std::to_string(crossing.size()) +
-                   " crossing junctions: the two-radius node (antennaknobs plan U5) and more than one crossing node "
-                   "(plan U9) were each measured alone, and a two-radius deck with several nodes has no measured "
-                   "completion");
     }
     return below;
 }
@@ -580,7 +603,8 @@ Basis build_basis(const Geometry &g, const std::vector<std::vector<double>> &pol
                     ", below the h/a = 2 validity floor for a BARE conductor, which is mesh stability rather than "
                     "physics: the check moves 4 % at the floor itself. Raise the wire, or give it the jacket it "
                     "really has \xe2\x80\x94 an insulated conductor lying on soil is served down to h = b, and for "
-                    "No. 18 with a 0.4 mm wall that is h/a = 1.76, below this bare bound. See "
+                    "No. 18 with a 0.4 mm wall that is h/a = 1.76, below this bare bound; the razor2p and sg "
+                    "bases serve a wire this low (this floor is the B-spline bases' own, momwire#1687). See "
                     "stevenmburns/momwire#865");
             }
             if (b.start_status[w] == FREE && z_at[0]) b.start_status[w] = GROUND;

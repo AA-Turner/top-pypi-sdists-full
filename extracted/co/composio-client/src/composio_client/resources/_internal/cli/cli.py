@@ -203,6 +203,8 @@ class CliResource(SyncAPIResource):
         *,
         scope: Literal["project", "user"] | Omit = omit,
         source: str | Omit = omit,
+        code_challenge: str | Omit = omit,
+        code_challenge_method: Literal["S256"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -213,6 +215,8 @@ class CliResource(SyncAPIResource):
             {
                 "scope": scope,
                 "source": source,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -233,16 +237,19 @@ class CliResource(SyncAPIResource):
             options=options_data,
         )
 
+    # Declared header parameter(s): x-cli-session-secret.
     @overload
     def get_session(
         self,
         *,
         id: str,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> CliGetSessionResponse: ...
 
@@ -251,11 +258,13 @@ class CliResource(SyncAPIResource):
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> CliGetSessionResponse: ...
 
@@ -263,11 +272,13 @@ class CliResource(SyncAPIResource):
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> CliGetSessionResponse:
         query_fields = compact(
@@ -282,6 +293,12 @@ class CliResource(SyncAPIResource):
             "query",
         )
         query_data = merge_mapping(query, query_fields)
+        header_fields = compact(
+            {
+                "x-cli-session-secret": x_cli_session_secret,
+            }
+        )
+        headers_data = merge_mapping(headers, header_fields)
         options_data = make_request_options(
             request_options,
             extra_headers=extra_headers,
@@ -295,6 +312,7 @@ class CliResource(SyncAPIResource):
             cast_to=CliGetSessionResponse,
             operation=_GET_SESSION_OPERATION,
             query=query_data,
+            headers=headers_data,
             options=options_data,
         )
 
@@ -460,6 +478,8 @@ class AsyncCliResource(AsyncAPIResource):
         *,
         scope: Literal["project", "user"] | Omit = omit,
         source: str | Omit = omit,
+        code_challenge: str | Omit = omit,
+        code_challenge_method: Literal["S256"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -470,6 +490,8 @@ class AsyncCliResource(AsyncAPIResource):
             {
                 "scope": scope,
                 "source": source,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -490,16 +512,19 @@ class AsyncCliResource(AsyncAPIResource):
             options=options_data,
         )
 
+    # Declared header parameter(s): x-cli-session-secret.
     @overload
     async def get_session(
         self,
         *,
         id: str,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> CliGetSessionResponse: ...
 
@@ -508,11 +533,13 @@ class AsyncCliResource(AsyncAPIResource):
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> CliGetSessionResponse: ...
 
@@ -520,11 +547,13 @@ class AsyncCliResource(AsyncAPIResource):
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> CliGetSessionResponse:
         query_fields = compact(
@@ -539,6 +568,12 @@ class AsyncCliResource(AsyncAPIResource):
             "query",
         )
         query_data = merge_mapping(query, query_fields)
+        header_fields = compact(
+            {
+                "x-cli-session-secret": x_cli_session_secret,
+            }
+        )
+        headers_data = merge_mapping(headers, header_fields)
         options_data = make_request_options(
             request_options,
             extra_headers=extra_headers,
@@ -552,6 +587,7 @@ class AsyncCliResource(AsyncAPIResource):
             cast_to=CliGetSessionResponse,
             operation=_GET_SESSION_OPERATION,
             query=query_data,
+            headers=headers_data,
             options=options_data,
         )
 
@@ -707,6 +743,8 @@ class CliResourceWithRawResponse:
         *,
         scope: Literal["project", "user"] | Omit = omit,
         source: str | Omit = omit,
+        code_challenge: str | Omit = omit,
+        code_challenge_method: Literal["S256"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -717,6 +755,8 @@ class CliResourceWithRawResponse:
             {
                 "scope": scope,
                 "source": source,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -737,16 +777,19 @@ class CliResourceWithRawResponse:
             options=options_data,
         )
 
+    # Declared header parameter(s): x-cli-session-secret.
     @overload
     def get_session(
         self,
         *,
         id: str,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> APIResponse[CliGetSessionResponse]: ...
 
@@ -755,11 +798,13 @@ class CliResourceWithRawResponse:
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> APIResponse[CliGetSessionResponse]: ...
 
@@ -767,11 +812,13 @@ class CliResourceWithRawResponse:
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> APIResponse[CliGetSessionResponse]:
         query_fields = compact(
@@ -786,6 +833,12 @@ class CliResourceWithRawResponse:
             "query",
         )
         query_data = merge_mapping(query, query_fields)
+        header_fields = compact(
+            {
+                "x-cli-session-secret": x_cli_session_secret,
+            }
+        )
+        headers_data = merge_mapping(headers, header_fields)
         options_data = make_request_options(
             request_options,
             extra_headers=extra_headers,
@@ -799,6 +852,7 @@ class CliResourceWithRawResponse:
             cast_to=CliGetSessionResponse,
             operation=_GET_SESSION_OPERATION,
             query=query_data,
+            headers=headers_data,
             options=options_data,
         )
 
@@ -954,6 +1008,8 @@ class AsyncCliResourceWithRawResponse:
         *,
         scope: Literal["project", "user"] | Omit = omit,
         source: str | Omit = omit,
+        code_challenge: str | Omit = omit,
+        code_challenge_method: Literal["S256"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -964,6 +1020,8 @@ class AsyncCliResourceWithRawResponse:
             {
                 "scope": scope,
                 "source": source,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -984,16 +1042,19 @@ class AsyncCliResourceWithRawResponse:
             options=options_data,
         )
 
+    # Declared header parameter(s): x-cli-session-secret.
     @overload
     async def get_session(
         self,
         *,
         id: str,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> AsyncAPIResponse[CliGetSessionResponse]: ...
 
@@ -1002,11 +1063,13 @@ class AsyncCliResourceWithRawResponse:
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> AsyncAPIResponse[CliGetSessionResponse]: ...
 
@@ -1014,11 +1077,13 @@ class AsyncCliResourceWithRawResponse:
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> AsyncAPIResponse[CliGetSessionResponse]:
         query_fields = compact(
@@ -1033,6 +1098,12 @@ class AsyncCliResourceWithRawResponse:
             "query",
         )
         query_data = merge_mapping(query, query_fields)
+        header_fields = compact(
+            {
+                "x-cli-session-secret": x_cli_session_secret,
+            }
+        )
+        headers_data = merge_mapping(headers, header_fields)
         options_data = make_request_options(
             request_options,
             extra_headers=extra_headers,
@@ -1046,6 +1117,7 @@ class AsyncCliResourceWithRawResponse:
             cast_to=CliGetSessionResponse,
             operation=_GET_SESSION_OPERATION,
             query=query_data,
+            headers=headers_data,
             options=options_data,
         )
 
@@ -1204,6 +1276,8 @@ class CliResourceWithStreamingResponse:
         *,
         scope: Literal["project", "user"] | Omit = omit,
         source: str | Omit = omit,
+        code_challenge: str | Omit = omit,
+        code_challenge_method: Literal["S256"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -1214,6 +1288,8 @@ class CliResourceWithStreamingResponse:
             {
                 "scope": scope,
                 "source": source,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -1237,16 +1313,19 @@ class CliResourceWithStreamingResponse:
             )
         )
 
+    # Declared header parameter(s): x-cli-session-secret.
     @overload
     def get_session(
         self,
         *,
         id: str,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> ResponseContextManager[APIResponse[CliGetSessionResponse]]: ...
 
@@ -1255,11 +1334,13 @@ class CliResourceWithStreamingResponse:
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> ResponseContextManager[APIResponse[CliGetSessionResponse]]: ...
 
@@ -1267,11 +1348,13 @@ class CliResourceWithStreamingResponse:
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> ResponseContextManager[APIResponse[CliGetSessionResponse]]:
         query_fields = compact(
@@ -1286,6 +1369,12 @@ class CliResourceWithStreamingResponse:
             "query",
         )
         query_data = merge_mapping(query, query_fields)
+        header_fields = compact(
+            {
+                "x-cli-session-secret": x_cli_session_secret,
+            }
+        )
+        headers_data = merge_mapping(headers, header_fields)
         options_data = make_request_options(
             request_options,
             extra_headers=extra_headers,
@@ -1300,6 +1389,7 @@ class CliResourceWithStreamingResponse:
                 cast_to=CliGetSessionResponse,
                 operation=_GET_SESSION_OPERATION,
                 query=query_data,
+                headers=headers_data,
                 options=options_data,
                 stream=True,
             )
@@ -1460,6 +1550,8 @@ class AsyncCliResourceWithStreamingResponse:
         *,
         scope: Literal["project", "user"] | Omit = omit,
         source: str | Omit = omit,
+        code_challenge: str | Omit = omit,
+        code_challenge_method: Literal["S256"] | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -1470,6 +1562,8 @@ class AsyncCliResourceWithStreamingResponse:
             {
                 "scope": scope,
                 "source": source,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -1493,16 +1587,19 @@ class AsyncCliResourceWithStreamingResponse:
             )
         )
 
+    # Declared header parameter(s): x-cli-session-secret.
     @overload
     def get_session(
         self,
         *,
         id: str,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> AsyncResponseContextManager[AsyncAPIResponse[CliGetSessionResponse]]: ...
 
@@ -1511,11 +1608,13 @@ class AsyncCliResourceWithStreamingResponse:
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> AsyncResponseContextManager[AsyncAPIResponse[CliGetSessionResponse]]: ...
 
@@ -1523,11 +1622,13 @@ class AsyncCliResourceWithStreamingResponse:
         self,
         *,
         id: str | Omit = omit,
+        x_cli_session_secret: str | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
         query: QueryParam | None = None,
+        headers: HeaderParam | None = None,
         request_options: RequestOptions | None = None,
     ) -> AsyncResponseContextManager[AsyncAPIResponse[CliGetSessionResponse]]:
         query_fields = compact(
@@ -1542,6 +1643,12 @@ class AsyncCliResourceWithStreamingResponse:
             "query",
         )
         query_data = merge_mapping(query, query_fields)
+        header_fields = compact(
+            {
+                "x-cli-session-secret": x_cli_session_secret,
+            }
+        )
+        headers_data = merge_mapping(headers, header_fields)
         options_data = make_request_options(
             request_options,
             extra_headers=extra_headers,
@@ -1556,6 +1663,7 @@ class AsyncCliResourceWithStreamingResponse:
                 cast_to=CliGetSessionResponse,
                 operation=_GET_SESSION_OPERATION,
                 query=query_data,
+                headers=headers_data,
                 options=options_data,
                 stream=True,
             )

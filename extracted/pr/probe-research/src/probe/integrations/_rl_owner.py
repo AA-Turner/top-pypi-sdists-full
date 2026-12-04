@@ -20,8 +20,10 @@ from probe.generated.records import CommandKind, RunType
 from probe.sdk import errors
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 from probe.sdk.agent_session import ComposedName
+from probe.sdk.run.losses import HeldLosses, LossKind
 from probe.sdk.settings.settings import LAUNCH_ID_ENV
 from probe.sdk.settings.settings import env_run_id as _env_run_id
+
 
 
 logger = logging.getLogger(__name__)
@@ -37,14 +39,21 @@ SECRET_WORDS = ("TOKEN", "SECRET", "PASSWORD", "KEY")
 
 
 class HookGuard:
-    """Fail open: a hook body that raises warns once per hook, is counted, and never reaches training."""
+    """Fail open: a hook body that raises warns once per hook, is counted on the run's `run.losses` (kind
+    `recordings`, detail "the <adapter> adapter could not record <what>"; held until `bind`), and never reaches
+    training."""
 
     def __init__(self, adapter: str, *, what_continues: str = "training") -> None:
         self.adapter = adapter
         #: What a warning promises keeps running: training, or a Harbor eval job.
         self.what_continues = what_continues
         self.failures = 0
+        self.losses = HeldLosses()
         self._warned: set[str] = set()
+
+    def bind(self, run: Any) -> None:
+        """Count this guard's failures, earlier ones included, on ``run``'s losses (its close reads them)."""
+        self.losses.bind(run)
 
     def call(self, what: str, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         try:
@@ -66,6 +75,7 @@ class HookGuard:
 
     def record_failure(self, what: str, exc: BaseException) -> None:
         self.failures += 1
+        self.losses.add(LossKind.RECORDINGS, 1, f"the {self.adapter} adapter could not record {what}")
         if what in self._warned:
             return
         self._warned.add(what)
@@ -85,6 +95,7 @@ def open_run(
     init_kwargs: Mapping[str, Any],
     resume_from: str | None = None,
     should_stamp_checkpoints: bool = False,
+    guard: HookGuard | None = None,
 ) -> tuple[Any, bool]:
     """The run an adapter writes to and whether it opened it (so finishes it). A run the script opened
     with `probe.init()` is adopted; a launcher's (`PROBE_RUN_ID`) is joined. Otherwise a new run, keyed
@@ -95,14 +106,15 @@ def open_run(
     SkyRL), and ``resume_from`` is the checkpoint folder a resume loads, so the resume reopens exactly the attempt
     that wrote it. A checkpoint with no stamp of this job (an older CLI's) is found by name, as before. A job
     whose sent name and adapter name are both none or a library default (a ComposedName) gets a key nobody else
-    has, so it is never filed as a retry of someone else's run. TRL keys its runs itself (`trl/run_key.py`) and opts out."""
+    has, so it is never filed as a retry of someone else's run. TRL keys its runs itself (`trl/run_key.py`) and opts out.
+    ``guard``: the adapter's `HookGuard`, bound to the run so its failures count on `run.losses`."""
     import probe
 
     active = probe.active_run()
     if active is not None and getattr(active, "_closed_status", None) is not None:
         active = None  # finished, but still bound in this scope: never written to again
     if active is not None and str(active.id) not in OPENED_RUNS:
-        return active, False
+        return _bind_guard(active, guard), False
     kwargs: dict[str, Any] = {"name": name, **dict(init_kwargs)}
     if _env_run_id():
         for key in _LAUNCHER_DROPPED:
@@ -110,7 +122,7 @@ def open_run(
         run = probe.init(**{key: value for key, value in kwargs.items() if value is not None})
         if config is not None:
             send_missing_config(run, config)
-        return run, False
+        return _bind_guard(run, guard), False
     if config is not None:
         kwargs.setdefault("config", dict(config))
     owns_key = should_stamp_checkpoints and external_id is not None and "external_id" not in init_kwargs
@@ -146,7 +158,13 @@ def open_run(
         # An offline run's handle carries no external_id. A minted key cannot collide when `probe sync` delivers
         # it, so it is the attempt's; a chosen name may become `-r2` there, so it is never stamped from here.
         OPENED_KEYS[str(run.id)] = external_id
-    return run, True
+    return _bind_guard(run, guard), True
+
+
+def _bind_guard(run: Any, guard: HookGuard | None) -> Any:
+    if guard is not None:
+        guard.bind(run)
+    return run
 
 
 def setup_pause(run: Any, guard: HookGuard) -> None:
@@ -200,9 +218,10 @@ def close_run(
     """The owner's close: the terminal manifest, this producer's held parts journaled, the barrier that
     waits (``wait_seconds``, default `PROBE_SAMPLES_CLOSE_WAIT`; 0 skips it) for every declared producer's last
     seal, then the run's own finish when this adapter opened it. ``should_release_workers`` (a Ray launcher, whose
-    job has ended): behind the barrier, the leases its workers still hold are released with ``status``
-    (`release_worker_leases`), so the run ends at this close. ``flush_timeout`` bounds the whole close: the release
-    takes at most a quarter of what is left, the finish's delivery the rest."""
+    job has ended): behind the barrier, it waits (bounded) for its workers that are still delivering
+    (`wait_for_worker_leases`, D30), then releases the leases they still hold with ``status``
+    (`release_worker_leases`), so the run ends at this close. ``flush_timeout`` bounds the whole close: the wait and
+    the release each take at most a quarter of what is left, the finish's delivery the rest."""
     import time
 
     # One deadline for the whole close (a SIGTERM's `PROBE_SIGTERM_FLUSH_SECONDS`): the release and the finish
@@ -216,10 +235,8 @@ def close_run(
     if wait_seconds is None or wait_seconds > 0:
         samples.wait_for_producers(timeout=wait_seconds)
     if should_release_workers and status is not None:
-        seconds = WORKER_RELEASE_SECONDS
-        if deadline is not None:  # at most a quarter of what is left: the finish delivers the run's own backlog
-            seconds = min(seconds, max(deadline - time.monotonic(), 0.0) / 4)
-        release_worker_leases(run, status, seconds=seconds)
+        wait_for_worker_leases(run, seconds=_get_share_left(WORKER_WAIT_SECONDS, deadline))
+        release_worker_leases(run, status, seconds=_get_share_left(WORKER_RELEASE_SECONDS, deadline))
     if should_finish:
         import probe
         from probe.sdk import fluent
@@ -233,8 +250,83 @@ def close_run(
         OPENED_RUNS.discard(str(run.id))
 
 
+def _get_share_left(seconds: float, deadline: float | None) -> float:
+    """``seconds``, but at most a quarter of what is left before ``deadline``: the finish delivers the run's own
+    backlog."""
+    import time
+
+    return seconds if deadline is None else min(seconds, max(deadline - time.monotonic(), 0.0) / 4)
+
+
 #: The most a launcher's close spends releasing its workers' leases (one request, `release_worker_leases`).
 WORKER_RELEASE_SECONDS = 10.0
+#: The most a launcher's close waits for its workers still delivering (`wait_for_worker_leases`), how often it looks,
+#: and how often it says so.
+WORKER_WAIT_SECONDS = 120.0
+WORKER_POLL_SECONDS = 2.0
+WORKER_PROGRESS_SECONDS = 30.0
+#: The lease state of a writer that finished and is still delivering its backlog (`GET /v1/runs/{id}/writers`).
+DRAINING = "draining"
+#: The most a Ray training worker waits, after queueing an update, for it to reach its disk journal (D30).
+STEP_FLUSH_SECONDS = 5.0
+
+
+def flush_worker_points(sender: Any) -> None:
+    """A Ray training worker queued an update on ``sender`` (a `PointsSender`): wait, bounded, until it is journaled
+    (N1). Ray stops its workers before their exit flush runs, so what sits in the sender's memory at the job's end
+    would be lost; on disk the outbox still delivers it. Only once joined: training never waits on a join."""
+    if getattr(sender, "run", None) is not None:
+        sender.flush(STEP_FLUSH_SECONDS)
+
+
+def wait_for_worker_leases(run: Any, *, seconds: float = WORKER_WAIT_SECONDS,
+                           say: Callable[[str], None] | None = None) -> int:
+    """The job ended: wait up to ``seconds`` while a lease stamped with this launcher's launch id (`build_worker_env`)
+    on the run's current epoch is `draining` (its worker finished and is still delivering what it logged), a line
+    every `WORKER_PROGRESS_SECONDS`. Past it, one warning names each host left and `probe outbox drain`, the command
+    that sends what those hosts still hold (D30). A run with no workers of ours, not on leases, offline or disabled
+    sends nothing. Never raises. Returns the workers still delivering."""
+    import time
+
+    if run is None or getattr(run, "disabled", False):
+        return 0
+    run_id, launch_id = str(getattr(run, "id", "")), LAUNCH_IDS.get(str(getattr(run, "id", "")))
+    client, leased = getattr(run, "_client", None), getattr(run, "_leased", None)
+    if not launch_id or client is None or not callable(leased) or not leased():
+        return 0
+    from probe.sdk.delivery.transport.deadlines import deadline_scope
+
+    say = say or (lambda line: logger.warning("%s", line))
+    deadline, next_line = time.monotonic() + max(seconds, 0.0), time.monotonic() + WORKER_PROGRESS_SECONDS
+    draining: list[Mapping[str, Any]] = []
+    while True:
+        try:
+            with deadline_scope(max(deadline, time.monotonic() + WORKER_POLL_SECONDS)):  # one read never outlasts it
+                draining = _list_draining_workers(client, run_id, launch_id)
+        except Exception as exc:  # noqa: BLE001 -- the release and the server's sweep still end the run
+            logger.debug("probe: could not read this job's workers on run %s (%s: %s)", run_id, type(exc).__name__,
+                         exc)
+            return 0
+        now = time.monotonic()
+        if not draining or now >= deadline:
+            break
+        if now >= next_line:
+            next_line = now + WORKER_PROGRESS_SECONDS
+            say(f"probe: {len(draining)} of this job's workers are still sending what they logged "
+                f"(waiting up to {deadline - now:.0f} s more)")
+        time.sleep(min(WORKER_POLL_SECONDS, max(deadline - now, 0.0)))
+    if draining:
+        hosts = sorted({str(writer.get("host") or "an unnamed host") for writer in draining})
+        say(f"probe: {len(draining)} of this job's workers did not finish sending what they logged on run {run_id}; "
+            f"it waits in their outbox. Send it with `probe outbox drain` on: {', '.join(hosts)}")
+    return len(draining)
+
+
+def _list_draining_workers(client: Any, run_id: str, launch_id: str) -> list[Mapping[str, Any]]:
+    """This launch's leases on the current epoch whose writer is still delivering."""
+    writers = client.list_writers(run_id) or []
+    return [writer for writer in writers if isinstance(writer, Mapping) and writer.get("current")
+            and str(writer.get("launch_id") or "") == launch_id and writer.get("state") == DRAINING]
 #: The launch id this process's Ray workers carry, by run id (`build_worker_env` -> `PROBE_LAUNCH_ID`): their
 #: leases are stamped with it, so the launcher releases its own workers' leases and nobody else's.
 LAUNCH_IDS: dict[str, str] = {}

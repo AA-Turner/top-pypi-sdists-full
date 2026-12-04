@@ -24,6 +24,7 @@ from .sdk.client.resources.projects.pins import KeyMetricsView as KeyMetricsView
 from .sdk.client.resources.projects.pins import PaneView as PaneView
 from .sdk.client.resources.projects.pins import ParallelView as ParallelView
 from .sdk.client.resources.projects.pins import Pin as Pin
+from .sdk.client.resources.projects.pins import RunPinView as RunPinView
 from .sdk.client.resources.runs.edits import Edit as Edit
 from .sdk.client.resources.runs.home import FROM_ENV as FROM_ENV
 from .sdk.client.resources.runs.reopen.conflict import Rewind as Rewind
@@ -61,6 +62,7 @@ __all__ = [
     "KeyMetricsView",
     "PaneView",
     "ParallelView",
+    "RunPinView",
     "Pin",
     "Reader",
     "Reference",

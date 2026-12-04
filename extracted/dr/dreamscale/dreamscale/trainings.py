@@ -28,12 +28,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import httpx
 from dreamscale_core.training_data import split_columns
 from dreamscale_core.training_families import ACTION_ERROR
+from dreamscale_core.training_inputs import TrainingOptions
 
 from dreamscale import errors
 from dreamscale._training_families import families as training_families
@@ -355,14 +357,22 @@ def held_out_metric(run_or_quote: dict) -> tuple[str, str, str]:
     return f"held-out {metric.replace('_', ' ')}", f"eval_{metric}", metric
 
 
+class _Unset(Enum):
+    value_missing = 0
+
+
 def run_settings(
     *, base: str | None, steps: int | None, max_usd: Any, rtc: bool | None, name: str | None,
-    learning_rate: float | None, prompt: str | None, hardware_check: bool, trim_idle: bool,
+    learning_rate: float | None, prompt: str | None, hardware_check: bool,
+    trim_idle: bool | None = None,
+    allow_high_drop_rate: bool = False,
+    image_cache: str = "jpeg",
     mapping: dict[str, Any] | None = None, eval_fraction: float | None = None,
     base_step: int | None = None, normalization: str | None = None,
     batch_size: int | None = None, warmup_steps: int | None = None,
     lr_schedule: str | None = None, checkpoint_every: int | None = None,
     inputs: dict[str, dict[str, Any]] | None = None,
+    training_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The create body's fields besides the dataset (only what was chosen). ``inputs``: the
     run's inputs beside its dataset that its base's family takes, by name (a JSON object each,
@@ -378,8 +388,17 @@ def run_settings(
     }
     if not hardware_check:
         settings["hardware_check"] = False
-    if not trim_idle:
+    if trim_idle is False:
         settings["trim_idle"] = False
+    elif trim_idle is True and not hardware_check:
+        settings["trim_idle"] = True
+    if allow_high_drop_rate:
+        settings["allow_high_drop_rate"] = True
+    if image_cache != "jpeg":
+        settings["image_cache"] = image_cache
+    if training_options:
+        chosen = TrainingOptions.model_validate(training_options)
+        settings.update(chosen.model_dump(exclude_defaults=True))
     # RTC only when chosen: unset trains what the base does by default (experimental: off).
     body: dict[str, Any] = {} if rtc is None else {"rtc": rtc}
     for key, value in (
@@ -870,12 +889,19 @@ def outcome_lines(run: dict) -> list[str]:
             else f"Refunded {usd(refunded)}; you weren't charged" if refunded
             else "You weren't charged"
         )
-        return [
+        lines = [
             f"✗ {error.get('message') or 'Training failed'}",
             f"  cause: training run {run_id} failed ({error.get('code') or 'unknown'})",
             f"  fix:   {error.get('fix') or _SUPPORT_FIX}",
-            f"{money}.",
         ]
+        check = (run.get("dataset") or {}).get("check")
+        if isinstance(check, dict) and check.get("episodes"):
+            lines.append(f"  check: {check_line(check)}")
+            for warning in check.get("warnings") or []:
+                label = warning.get("label", warning.get("code"))
+                lines.append(f"  ! {label}: {warning.get('detail', '')}")
+        lines.append(f"{money}.")
+        return lines
     if status == "stopped":
         resume = run.get("resume") or {}
         lines = [
@@ -1097,7 +1123,19 @@ def create(
     rtc: bool | None = None,
     name: str | None = None,
     hf_token: str | None = None,
+    hardware_check: bool = True,
+    trim_idle: bool | None = None,
+    allow_high_drop_rate: bool = False,
     eval_fraction: float | None = None,
+    obs_hz: float | None = None,
+    image_resize: str | None = None,
+    image_cache: str | None = None,
+    clip_state: bool | None = None,
+    state_dropout: float | None = None,
+    aug_rotation: bool | None = None,
+    weight_decay: float | None = None,
+    ema_decay: float | None | _Unset = _Unset.value_missing,
+    seed: int | None = None,
     inputs: dict[str, dict[str, Any]] | None = None,
     mapping: dict[str, Any] | None = None,
     client_factory: Callable[..., Any] = ControlPlaneClient,
@@ -1125,8 +1163,17 @@ def create(
     limit = Decimal(str(max_usd))
     body = run_settings(
         base=base, steps=steps, max_usd=None, rtc=rtc, name=name or default_name(source),
-        learning_rate=None, prompt=None, hardware_check=True, trim_idle=True,
+        learning_rate=None, prompt=None, hardware_check=hardware_check, trim_idle=trim_idle,
+        allow_high_drop_rate=allow_high_drop_rate,
         eval_fraction=eval_fraction, inputs=inputs, mapping=mapping,
+        training_options={
+            **{k: v for k, v in {
+                "obs_hz": obs_hz, "image_resize": image_resize, "image_cache": image_cache,
+                "clip_state": clip_state, "state_dropout": state_dropout,
+                "aug_rotation": aug_rotation, "weight_decay": weight_decay, "seed": seed,
+            }.items() if v is not None},
+            **({"ema_decay": ema_decay} if ema_decay is not _Unset.value_missing else {}),
+        },
     )
     fp = fingerprint(source, body)
     existing = active_run(client_factory, fp)

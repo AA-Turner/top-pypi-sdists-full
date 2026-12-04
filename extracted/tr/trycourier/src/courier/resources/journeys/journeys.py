@@ -112,7 +112,11 @@ class JourneysResource(SyncAPIResource):
     ) -> JourneyResponse:
         """
         Creates a journey from a set of nodes, in draft state unless you pass a
-        published state. Send nodes cannot be included until their templates exist.
+        published state. The top-level `nodes` list needs exactly one trigger node and
+        must end with an exit node (an early exit inside a branch path is fine). Don't
+        send node ids: the server generates them, and a request that includes one is
+        rejected. Send nodes can't be included until their templates exist, so create
+        the journey, add its templates, then replace the journey with the send nodes.
 
         Args:
           cancelation_token: Cancelation token stored on the journey definition. It tags every run the
@@ -472,7 +476,7 @@ class JourneysResource(SyncAPIResource):
     ) -> JourneyVersionsListResponse:
         """
         Lists a journey's published versions, most recent first, so you have a version
-        id to roll back to. Paged by cursor.
+        id to roll back to. Every version comes back in one page.
 
         Args:
           extra_headers: Send extra headers
@@ -509,7 +513,8 @@ class JourneysResource(SyncAPIResource):
     ) -> JourneyResponse:
         """
         Publishes a journey's current draft as a new version, making it live for new
-        runs. Pass a version instead to roll back to an earlier one.
+        runs. Pass a version instead to roll back to an earlier one. A rollback also
+        replaces the draft with that version, so unpublished changes are lost.
 
         Args:
           extra_headers: Send extra headers
@@ -558,7 +563,9 @@ class JourneysResource(SyncAPIResource):
     ) -> JourneyResponse:
         """
         Replaces a journey's working draft, leaving the published version live until you
-        publish. Reach for this when editing a journey already running.
+        publish. Reach for this when editing a journey already running. Start from the
+        draft (`GET /journeys/{templateId}?version=draft`), not the published version,
+        or unpublished changes are lost.
 
         Args:
           cancelation_token: Cancelation token stored on the journey definition. It tags every run the
@@ -655,7 +662,11 @@ class AsyncJourneysResource(AsyncAPIResource):
     ) -> JourneyResponse:
         """
         Creates a journey from a set of nodes, in draft state unless you pass a
-        published state. Send nodes cannot be included until their templates exist.
+        published state. The top-level `nodes` list needs exactly one trigger node and
+        must end with an exit node (an early exit inside a branch path is fine). Don't
+        send node ids: the server generates them, and a request that includes one is
+        rejected. Send nodes can't be included until their templates exist, so create
+        the journey, add its templates, then replace the journey with the send nodes.
 
         Args:
           cancelation_token: Cancelation token stored on the journey definition. It tags every run the
@@ -1015,7 +1026,7 @@ class AsyncJourneysResource(AsyncAPIResource):
     ) -> JourneyVersionsListResponse:
         """
         Lists a journey's published versions, most recent first, so you have a version
-        id to roll back to. Paged by cursor.
+        id to roll back to. Every version comes back in one page.
 
         Args:
           extra_headers: Send extra headers
@@ -1052,7 +1063,8 @@ class AsyncJourneysResource(AsyncAPIResource):
     ) -> JourneyResponse:
         """
         Publishes a journey's current draft as a new version, making it live for new
-        runs. Pass a version instead to roll back to an earlier one.
+        runs. Pass a version instead to roll back to an earlier one. A rollback also
+        replaces the draft with that version, so unpublished changes are lost.
 
         Args:
           extra_headers: Send extra headers
@@ -1101,7 +1113,9 @@ class AsyncJourneysResource(AsyncAPIResource):
     ) -> JourneyResponse:
         """
         Replaces a journey's working draft, leaving the published version live until you
-        publish. Reach for this when editing a journey already running.
+        publish. Reach for this when editing a journey already running. Start from the
+        draft (`GET /journeys/{templateId}?version=draft`), not the published version,
+        or unpublished changes are lost.
 
         Args:
           cancelation_token: Cancelation token stored on the journey definition. It tags every run the

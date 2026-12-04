@@ -64,8 +64,9 @@ class SiteCdnSecurity:
             other fields are real. Empty when everything was read.
         flood_hold_until (datetime.datetime | None | Unset): s1014 L04. While the flood guard holds this site's zone in
             Under Attack, the earliest it may lift it (the hold restarts on every pass that still sees the flood); `null`
-            when it holds nothing. Meanwhile `security_level` cannot be lowered (`409`) — a client renders the reason
-            instead of the level control.
+            when it holds nothing. Meanwhile `security_level` reads `under_attack` (the level in force, whatever the zone
+            setting underneath says) and cannot be lowered (`409`) — a client renders the reason instead of the level
+            control.
         under_attack_until (datetime.datetime | None | Unset): P6e-016. When the customer's TIMED Under Attack ends and
             the zone goes back to `under_attack_restore_level` by itself; `null` when no timer runs (never set, set "until I
             turn it off", or the zone is not under attack).

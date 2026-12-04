@@ -64,7 +64,7 @@ from pydantic import (
     model_validator,
 )
 
-from .. import _api
+from .. import _api, _placements
 from .._config import set_nested
 from .._constraint import ParameterUse, _check_literal_offset, require_costs
 from .._models import (
@@ -77,6 +77,7 @@ from .._models import (
     apply_solver_parameters,
     write_groups,
 )
+from .._solve import DisruptionReport, compile_references, disruption_report
 from . import _core
 from . import constraints as _specs
 
@@ -99,7 +100,11 @@ __all__ = [
     "constraint_model",
     "default_constraints",
     "default_rules",
+    "disruption",
+    "disruption_reference",
+    "explain_request",
     "parameter_uses",
+    "recommend_request",
     "rule_model",
     "solve_request",
     "to_schedule",
@@ -251,7 +256,11 @@ class ConstraintModelBase(BaseModel):
         # The spec's own checks (bounds) surface as a ValidationError, and so do
         # the level settings the C++ component declares (constraint_info()).
         spec = self.to_spec()
-        row = _catalog()[spec.name]
+        row = _catalog().get(spec.name)
+        if row is None:  # an Enterprise constraint: checked by its spec, scored on the API only
+            level = spec.default_level if spec.level is None else str(spec.level)
+            _check_literal_offset(spec.name, level, spec.offset, spec.clip, None)
+            return self
         if spec.level == "hard" and row.reward:
             raise ValueError(f"constraint {spec.name!r} is a reward (raw cost <= 0) and cannot be hard")
         if spec.level is not None and spec.level != row.default_level and not row.level_flippable:
@@ -290,9 +299,13 @@ def _constraint_model(spec_class: type) -> type[ConstraintModelBase]:
     return model
 
 
-#: {constraint name: its JSON constraint model}, in factory order (= CONSTRAINT_NAMES).
+#: {constraint name: its JSON constraint model}, in factory order (= CONSTRAINT_NAMES), then
+#: ``disruption_cost`` (built from its pick's reference plan, not by the factory), then the
+#: Enterprise ones (`constraints.ENTERPRISE_SPEC_CLASSES`): a request may name them and is sent to
+#: the optimaru API as it is; a local solve raises optimaru.EnterpriseOnlyError.
 CONSTRAINT_MODELS: dict[str, type[ConstraintModelBase]] = {
-    spec.name: _constraint_model(spec) for spec in _specs.SPEC_CLASSES
+    spec.name: _constraint_model(spec)
+    for spec in (*_specs.SPEC_CLASSES, _specs.DisruptionCost, *_specs.ENTERPRISE_SPEC_CLASSES)
 }
 # Each model is also a module attribute under its own name (<SpecClass>Model,
 # e.g. MaxConsecutiveDaysCostModel), so constraints pickle (multi-start processes).
@@ -722,6 +735,50 @@ def with_initial_solution(
     return seeded
 
 
+def disruption(
+    request: ScheduleRequest,
+    solution: "ScheduleSolution | Mapping[str, Any]",
+    reference: "ScheduleSolution | Mapping[str, Any]",
+) -> DisruptionReport:
+    """How far `solution` moved from `reference`, two solutions of `request` matched by shift and worker id.
+
+    ``changed`` is the shifts with another employee than in `reference`, or now unassigned (what
+    `DisruptionCost` counts), ``by_unit`` the same by the worker id who had them. `reference` may be
+    a plan of an earlier request (`disruption_reference`)."""
+    plan = to_schedule(with_initial_solution(request, solution).model_input)
+    earlier = disruption_reference(request, reference)
+    units = [worker.id for worker in request.model_input.workers]
+    return disruption_report(_core.constraint_costs, _specs.DisruptionCost, plan, earlier, units)
+
+
+def disruption_reference(
+    request: ScheduleRequest, reference: "ScheduleSolution | Mapping[str, Any]"
+) -> "_core.EmployeeSchedule":
+    """The reference of a ``DisruptionCost`` pick on `request`: `reference` (a solution of an earlier
+    request, or its JSON) as the engine reads it, matched by worker and shift id.
+
+    What the request no longer has drops out: the assignments of a worker it does not list, and
+    shifts it does not list. So does what a pin of `request` decides (a pinned shift keeps its
+    worker whatever the reference said: that change is the planner's, not the solve's). Shifts the
+    reference does not assign (new ones, or unassigned there) never count. The solve calls it for a
+    ``DisruptionCost`` reference given as a solution."""
+    data = reference.model_dump(mode="json") if isinstance(reference, BaseModel) else dict(reference)
+    workers = {worker.id for worker in request.model_input.workers}
+    shifts = {shift.id: shift for shift in request.model_input.shifts}
+
+    def kept(shift_id: str, worker: str | None) -> bool:
+        shift = shifts.get(shift_id)
+        return shift is not None and not (shift.pinned and shift.worker != worker)
+
+    data["schedule"] = {
+        worker: [item for item in items if kept(item["shift_id"], worker)]
+        for worker, items in data.get("schedule", {}).items()
+        if worker in workers
+    }
+    data["unassigned"] = [shift_id for shift_id in data.get("unassigned", []) if kept(shift_id, None)]
+    return to_schedule(with_initial_solution(request, data).model_input)
+
+
 def _constraint_specs(constraints: list) -> list[_specs.Constraint]:
     """The specs of a constraint list, also when items reached it without validation.
 
@@ -748,7 +805,11 @@ def _build_and_solve(request: ScheduleRequest, seed: int, overrides: dict | None
     different late_acceptance_size / ruin fraction). Applied last, so it wins."""
     model_input = request.model_input
     schedule = to_schedule(model_input)
-    calc = _core.DecomposedCalculator(_constraint_specs(model_input.constraints))
+    specs = compile_references(
+        _constraint_specs(model_input.constraints),
+        lambda plan: disruption_reference(request, plan),
+    )
+    calc = _core.DecomposedCalculator(specs)
 
     cfg = _core.SolverConfig()
     cfg.stop.time_limit_seconds = request.time_limit_seconds
@@ -969,3 +1030,37 @@ RuleTotal = ConstraintTotal
 RULE_MODELS = CONSTRAINT_MODELS
 rule_model = constraint_model
 default_rules = default_constraints
+
+
+def recommend_request(
+    request: ScheduleRequest, shift_id: str, *, top: int = 5, constraints=None
+) -> list[dict[str, Any]]:
+    """The best ``top`` workers for one shift in the request's schedule, best first, as JSON values.
+
+    The schedule is the shifts' ``worker`` (`with_initial_solution` writes a solved schedule
+    into them); a shift without one is unassigned. Each row is
+    `optimaru.employee_scheduling.recommend_placements`'s: ``"value"`` (the worker id),
+    ``"score"`` (as a string), ``"score_change"`` ([hard, soft]) and ``"constraints"``.
+    ``constraints`` replaces the request's own constraints, as for `solve_request`. Local and
+    read-only: never sent to the optimaru API.
+    """
+    if constraints is not None:
+        request = _with_constraints(request, constraints)
+    schedule = to_schedule(request.model_input)
+    specs = _constraint_specs(request.model_input.constraints)
+    return _placements.as_json(_core.recommend_placements(schedule, shift_id, top=top, constraints=specs))
+
+
+def explain_request(request: ScheduleRequest, *, constraints=None) -> dict[str, Any]:
+    """What each assigned shift costs and what keeps each unassigned one out, as JSON values.
+
+    `optimaru.employee_scheduling.explain_placements` on the request's schedule (the shifts'
+    ``worker``): an assigned shift's row moves it to its best other worker
+    (``"alternative"``), an unassigned one's is its best worker and the constraints in the
+    way (``"blocked_by"``); pinned shifts are listed under ``"skipped"``. Local and read-only.
+    """
+    if constraints is not None:
+        request = _with_constraints(request, constraints)
+    schedule = to_schedule(request.model_input)
+    specs = _constraint_specs(request.model_input.constraints)
+    return _placements.as_json(_core.explain_placements(schedule, constraints=specs))

@@ -1,4 +1,3 @@
-import contextlib
 import os
 import tempfile
 import time
@@ -34,7 +33,6 @@ class TestGalaxyInvocations(GalaxyTestBase.GalaxyTestBase):
     def tearDown(self):
         self.gi.histories.delete_history(self.history_id, purge=True)
 
-    @test_util.skip_unless_galaxy("release_19.09")
     def test_cancel_invocation(self):
         invocation = self._invoke_pause_workflow()
         invocation_id = invocation["id"]
@@ -47,7 +45,6 @@ class TestGalaxyInvocations(GalaxyTestBase.GalaxyTestBase):
         invocation = self.gi.invocations.cancel_invocation(invocation_id)
         assert invocation["state"] in ["cancelled", "cancelling"]
 
-    @test_util.skip_unless_galaxy("release_20.01")
     def test_get_invocations(self):
         invoc1 = self._invoke_workflow()
 
@@ -98,17 +95,21 @@ class TestGalaxyInvocations(GalaxyTestBase.GalaxyTestBase):
         assert len(invocs) == 1
         assert invocs[0]["id"] == invocation["id"]
 
-    @test_util.skip_unless_galaxy("release_19.09")
     def test_get_invocation_report(self):
         invocation = self._invoke_workflow()
 
         invocation_id = invocation["id"]
         report = self.gi.invocations.get_invocation_report(invocation_id)
         assert "paste_columns" in report["markdown"]
-        with contextlib.suppress(Exception):
-            # This can fail if dependencies as weasyprint are not installed on the Galaxy server
-            ret = self.gi.invocations.get_invocation_report_pdf(invocation_id, "report.pdf")
-            assert ret is None
+
+    def test_get_invocation_report_pdf(self):
+        if not self.gi.config.get_config().get("markdown_to_pdf_available"):
+            self.skipTest("The Galaxy server cannot convert Markdown to PDF")
+        invocation = self._invoke_workflow()
+        self.gi.invocations.wait_for_invocation(invocation["id"])
+        with tempfile.NamedTemporaryFile(prefix="bioblend_test_") as f:
+            self.gi.invocations.get_invocation_report_pdf(invocation["id"], f.name)
+            assert f.read(4) == b"%PDF"
 
     @test_util.skip_unless_galaxy("release_23.0")
     def test_get_invocation_archive(self):
@@ -121,8 +122,7 @@ class TestGalaxyInvocations(GalaxyTestBase.GalaxyTestBase):
                 model_store_format="rocrate.zip",
             )
             with open(file, "bw") as archive:
-                for chunk in response.iter_content(chunk_size=8192):
-                    archive.write(chunk)
+                archive.writelines(response.iter_content(chunk_size=8192))
             # Verify file is not empty
             assert zipfile.is_zipfile(file)
 
@@ -134,7 +134,6 @@ class TestGalaxyInvocations(GalaxyTestBase.GalaxyTestBase):
         biocompute_object = self.gi.invocations.get_invocation_biocompute_object(invocation["id"])
         assert len(biocompute_object["description_domain"]["pipeline_steps"]) == 1
 
-    @test_util.skip_unless_galaxy("release_19.09")
     def test_get_invocation_jobs_summary(self):
         invocation = self._invoke_workflow()
         self.gi.invocations.wait_for_invocation(invocation["id"])
@@ -144,7 +143,6 @@ class TestGalaxyInvocations(GalaxyTestBase.GalaxyTestBase):
         assert len(step_jobs_summary) == 1
         assert step_jobs_summary[0]["populated_state"] == "ok"
 
-    @test_util.skip_unless_galaxy("release_19.09")
     @test_util.skip_unless_tool("cat1")
     @test_util.skip_unless_tool("cat")
     def test_workflow_scheduling(self):

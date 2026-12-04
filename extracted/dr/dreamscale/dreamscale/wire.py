@@ -4,7 +4,7 @@ transport Observations / decodes ActionChunks — transport drift lands here."""
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -43,6 +43,55 @@ from dreamscale.constants import (
 )
 
 LIBERO_POLICY_IMAGE_SIZE = 224
+
+
+class StreamFrameIndex:
+    """One camera stream's acknowledged keys; never retains AUs or pixel buffers."""
+
+    def __init__(self, stream_id: str) -> None:
+        self.stream_id = stream_id
+        self.keys: dict[int, tuple[int, int]] = {}
+
+    def accept(self, ns: int, width: int, height: int) -> None:
+        self.keys.setdefault(ns, (width, height))
+        if len(self.keys) > 256:
+            del self.keys[min(self.keys)]
+
+
+def stream_descriptors(
+    streams: Mapping[str, StreamFrameIndex], refs: tuple[tuple[str, int], ...],
+    past: Sequence[Mapping[str, int]], *, offsets: tuple[int, ...], period_ns: float,
+) -> tuple[list[CameraFrame], int]:
+    cameras = []
+    padded = 0
+    for camera, ns in refs:
+        stream = streams.get(camera)
+        if stream is None or ns not in stream.keys:
+            raise ValueError(f"camera_refs: no acknowledged frame for {camera!r} at {ns}")
+        if past:
+            if any(camera not in tick or tick[camera] not in stream.keys for tick in past):
+                raise ValueError(f"camera_refs: history for {camera!r} was not acknowledged")
+            older = [tick[camera] for tick in past]
+        else:
+            available = [key for key in stream.keys if key <= ns]
+            oldest = min(available)
+            older = []
+            missing = 0
+            for offset in offsets:
+                target = ns - round(offset * period_ns)
+                match = min(available, key=lambda key: abs(key - target))
+                if abs(match - target) > period_ns / 2:
+                    if target >= oldest:
+                        raise ValueError(f"camera_refs: missing history for {camera!r} at {target}")
+                    missing += 1
+                older.append(match)
+            padded = max(padded, missing)
+        width, height = stream.keys[ns]
+        cameras.append(CameraFrame(
+            camera_id=camera, width=width, height=height, encoding="h264_stream",
+            capture_time_ns=ns, payload_bytes=0, history_ns=older or None, frames=1 + len(older),
+        ))
+    return cameras, padded
 
 
 def encode_jpeg(frame: np.ndarray, quality: int = OBS_JPEG_QUALITY, chroma: str = "420") -> bytes:

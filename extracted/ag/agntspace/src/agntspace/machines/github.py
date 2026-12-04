@@ -126,10 +126,15 @@ class GitHubClient:
             return "token"
         return "gh" if shutil.which("gh") else "none"
 
-    async def request(self, method: str, endpoint: str, body: dict[str, Any] | None = None, *, allow_404: bool = False) -> Any:
+    async def request(
+        self, method: str, endpoint: str, body: dict[str, Any] | None = None, *, allow_404: bool = False,
+        rights: str = "admin rights",
+    ) -> Any:
+        """``rights`` names what a refusal means for this call: runner changes need admin
+        rights, cancelling or re-running a workflow run needs write access."""
         if self._transport is not None:
             status, data = await self._transport(method, endpoint, body)
-            return self._check(status, data, endpoint, allow_404)
+            return self._check(status, data, endpoint, allow_404, rights)
         token = self._token()
         if token:
             import httpx  # noqa: PLC0415
@@ -146,7 +151,7 @@ class GitHubClient:
                     data = resp.json()
                 except ValueError:
                     data = {"message": resp.text[:300]}
-            return self._check(resp.status_code, data, endpoint, allow_404)
+            return self._check(resp.status_code, data, endpoint, allow_404, rights)
         gh = shutil.which("gh")
         if gh is None:
             raise GitHubError("github_not_connected", "No GitHub token is saved and the GitHub CLI is not installed")
@@ -165,27 +170,45 @@ class GitHubClient:
             if "auth login" in text or "not logged" in text.lower():
                 raise GitHubError("github_not_connected", "The GitHub CLI is not signed in; run `gh auth login` or save a token")
             if "HTTP 403" in text or "HTTP 401" in text:
-                raise GitHubError("github_forbidden", f"GitHub refused {method} {endpoint}: you need admin rights on the repository ({text[:200]})")
+                raise GitHubError("github_forbidden", f"GitHub refused {method} {endpoint}: you need {rights} on the repository ({text[:200]})")
+            if "HTTP 409" in text:
+                raise GitHubError("github_conflict", f"GitHub refused {method} {endpoint}: {text[:200]}")
             if "HTTP 404" in text:
                 raise GitHubError("github_not_found", f"GitHub has no {endpoint} for this login")
             raise GitHubError("github_error", text[:300] or f"gh api {endpoint} failed")
         return json.loads(out) if out.strip() else None
 
     @staticmethod
-    def _check(status: int, data: Any, endpoint: str, allow_404: bool) -> Any:
+    def _check(status: int, data: Any, endpoint: str, allow_404: bool, rights: str = "admin rights") -> Any:
         if status == 404 and allow_404:
             return None
         message = str((data or {}).get("message") or "") if isinstance(data, dict) else ""
         if status in (403, 429) and "rate limit" in message.lower():
             raise _rate_limited()
         if status in (401, 403):
-            raise GitHubError("github_forbidden", f"GitHub refused {endpoint}: you need admin rights on the repository")
+            raise GitHubError("github_forbidden", f"GitHub refused {endpoint}: you need {rights} on the repository")
+        if status == 409:
+            message = (data or {}).get("message") if isinstance(data, dict) else None
+            raise GitHubError("github_conflict", f"GitHub refused {endpoint}" + (f": {message}" if message else ""))
         if status == 404:
             raise GitHubError("github_not_found", f"GitHub has no {endpoint} for this login")
         if status >= 400:
             message = (data or {}).get("message") if isinstance(data, dict) else None
             raise GitHubError("github_error", f"GitHub answered {status}" + (f": {message}" if message else ""))
         return data
+
+    # ── workflow runs ───────────────────────────────────────────────
+    async def get_run(self, repo: str, run_id: int) -> dict[str, Any]:
+        data = await self.request("GET", f"repos/{check_repo(repo)}/actions/runs/{int(run_id)}", rights="read access")
+        return data if isinstance(data, dict) else {}
+
+    async def cancel_run(self, repo: str, run_id: int) -> None:
+        """Stop a queued or running workflow run. GitHub answers 409 when it has already finished."""
+        await self.request("POST", f"repos/{check_repo(repo)}/actions/runs/{int(run_id)}/cancel", rights="write access")
+
+    async def rerun_unfinished_jobs(self, repo: str, run_id: int) -> None:
+        """Run again the jobs of a finished run that failed or were cancelled; passed jobs keep their result."""
+        await self.request("POST", f"repos/{check_repo(repo)}/actions/runs/{int(run_id)}/rerun-failed-jobs", rights="write access")
 
     # ── runners ─────────────────────────────────────────────────────
     async def registration_token(self, repo: str) -> str:

@@ -110,10 +110,15 @@ class OFXTree(ET.ElementTree):
             header, message = parse_header(source)
         return header, message
 
-    def convert(self) -> Aggregate:
+    def convert(self) -> Any:
         """
         Transform tree of `ElementTree.Element` instances into hierarchy of
         `ofxtools.models.base.Aggregate` & `ofxtools.Types.Element` instances.
+
+        For a parsed OFX document, returns an ``ofxtools.models.OFX`` instance;
+        the return type is ``Any`` because the class depends on the parsed data.
+        Annotate the result (e.g. ``ofx: OFX = tree.convert()``) for static
+        type checking.
         """
         if not isinstance(self._root, ET.Element):
             raise ValueError("Must first call parse() to have data to convert")
@@ -134,11 +139,11 @@ class TreeBuilder(ET.TreeBuilder):
     # and optionally an end tag (not mandatory for OFXv1 syntax).
     regex = re.compile(
         r"""<(?P<tag>[A-Z0-9./_ ]+?)>
-                ((<!\[CDATA\[(?P<cdata>.+)\]\]>)|(?P<text>[^<]+))?
+                ((<!\[CDATA\[(?P<cdata>.*?)\]\]>)|(?P<text>[^<]+))?
             (</(?P<closetag>(?P=tag))>)?
             (?P<tail>[^<]+)?
         """,
-        re.VERBOSE,
+        re.VERBOSE | re.DOTALL,
     )
 
     def feed(self, data: str) -> None:

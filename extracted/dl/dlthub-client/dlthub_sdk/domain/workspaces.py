@@ -24,6 +24,7 @@ from dlthub_sdk._glue.keep import KEEP, Keep
 from dlthub_sdk._glue.urls import segment, web_ui_base
 from dlthub_sdk.domain.configurations import Configurations
 from dlthub_sdk.domain.deployments import Deployments
+from dlthub_sdk.domain.external_job_runs import ExternalJobRuns
 from dlthub_sdk.domain.job_runs import JobRuns
 from dlthub_sdk.domain.jobs import Jobs
 from dlthub_sdk.domain.telemetry import Telemetry
@@ -334,6 +335,15 @@ class Workspace(Entity[M]):
             methods selects one job.
         """
         return JobRuns(self._ctx)
+
+    @property
+    def external_job_runs(self) -> ExternalJobRuns[M]:
+        """The runs external runners report in this workspace; a preview.
+
+        Returns:
+            A collection scoped to this workspace.
+        """
+        return ExternalJobRuns(self._ctx)
 
     @property
     def deployments(self) -> Deployments[M]:

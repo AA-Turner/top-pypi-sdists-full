@@ -37,34 +37,31 @@ def _create_and_upload_real_module(serve: httpx.Client, stub_url: str) -> str:
     the deployment id once status reaches `ready`. Skips on parser failure."""
     import dspy
 
-    from cmpnd.field_types import describe_signature
-    from cmpnd.packaging import _get_module_signature, _signature_to_string, generate_source_zip
-    from tests._identity_helpers import program_hash_for_sig
+    from cmpnd import packaging
 
-    module = dspy.Predict("question -> answer")
-    sig = _get_module_signature(module)
+    prepared = packaging.prepare_module(dspy.Predict("question -> answer"))
+    zip_bytes = prepared.bundle
+    resolved = serve.put("/api/v1/programs/by-name/integration-logs-renders-traces")
+    resolved.raise_for_status()
     body = {
-        "program_signature_hash": program_hash_for_sig(sig),
-        "signature_name": _signature_to_string(sig),
-        "module_class": type(module).__name__,
-        "input_fields": list(sig.input_fields.keys()),
-        "output_fields": list(sig.output_fields.keys()),
-        "input_field_types": [field.annotation for field in describe_signature(sig).inputs],
-        "output_field_types": [field.annotation for field in describe_signature(sig).outputs],
+        **prepared.facts.deploy_body(),
+        "program_id": resolved.json()["program_id"],
+        "dependency_versions": prepared.dependency_versions,
+        "declared_content_length": len(zip_bytes),
         # Declare the program's own LM, because the dspy.Predict module above
         # has none attached. On a worker that spends egress tokens, serve
         # refuses a deployment that declares no model ("lm.model is required").
         # A deploy carries no key: the run spends the org's default
         # credential, or the operator's own key on a serve with no credential service.
         "lm": {"model": os.environ.get("CMPND_SMOKE_LM_MODEL", "openai/stub")},
+        "source_format": "authored",
     }
     resp = serve.post("/api/v1/deployments", json=body)
     resp.raise_for_status()
     created = resp.json()
     deployment_id = created["deployment_id"]
 
-    # PUT the real source ZIP to the slot the create response names.
-    zip_bytes = generate_source_zip(module, None)
+    # PUT the authored bundle to the slot the create response names.
     upload_deploy_zip(created, zip_bytes)
 
     # Poll until ready or failed.

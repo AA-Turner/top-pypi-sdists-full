@@ -10,8 +10,12 @@ from attrs import field as _attrs_field
 
 from ..models.extra_fulfilment_type import ExtraFulfilmentType
 from ..models.extra_interval import ExtraInterval
+from ..models.extra_purchase_failure_class_type_1 import ExtraPurchaseFailureClassType1
+from ..models.extra_purchase_failure_class_type_2_type_1 import ExtraPurchaseFailureClassType2Type1
+from ..models.extra_purchase_failure_class_type_3_type_1 import ExtraPurchaseFailureClassType3Type1
 from ..models.extra_purchase_recurrence import ExtraPurchaseRecurrence
 from ..models.extra_purchase_status import ExtraPurchaseStatus
+from ..models.payment_decline_class import PaymentDeclineClass
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -45,6 +49,19 @@ class PurchaseExtraResponse202:
             never recurred (a one-off); `active` = a scheduled charge exists; `ended` = it recurred and no longer does.
             Three values rather than a boolean because a one-off and a lapsed subscription are opposite facts that
             `recurring: false` would report identically — only `ended` belongs in an expired section.
+        name (str): P2-110: what was bought, in the reader's language (`?locale=`, else the account's stored language).
+            Resolved from the add-on whatever its catalogue state, so a withdrawn or staff-only add-on is still named; falls
+            back to the name captured at purchase time.
+        money_taken (bool | None): P2-110: `true` money was taken for this purchase, `false` none was (a $0 purchase, or
+            its order was never paid), `null` this cannot be said (an order refunded since, or a purchase paid from credit).
+            A failed purchase's message is chosen from it.
+        failure_class (ExtraPurchaseFailureClassType1 | ExtraPurchaseFailureClassType2Type1 |
+            ExtraPurchaseFailureClassType3Type1 | None): Why the purchase ended, as a class a client translates (`null` when
+            it carries no reason). `failure_reason` is engine prose in English, sometimes a staff note, and is kept for
+            support only: show this instead. `other` asserts no cause. `our_side`: it could not be set up on our side; never
+            a vendor's name.
+        payment_class (None | PaymentDeclineClass): For `failure_class: payment_declined`, the refused payment's class
+            when the gateway said why, so the screen can use the same sentence as checkout. `null` otherwise.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         payment (PaymentStep): The order a one-click purchase was placed as, waiting for an on-session payment (Q225).
@@ -84,6 +101,15 @@ class PurchaseExtraResponse202:
     interval: ExtraInterval
     price: MoneyAmount
     recurrence: ExtraPurchaseRecurrence
+    name: str
+    money_taken: bool | None
+    failure_class: (
+        ExtraPurchaseFailureClassType1
+        | ExtraPurchaseFailureClassType2Type1
+        | ExtraPurchaseFailureClassType3Type1
+        | None
+    )
+    payment_class: None | PaymentDeclineClass
     created_at: datetime.datetime
     updated_at: datetime.datetime
     payment: PaymentStep
@@ -122,6 +148,27 @@ class PurchaseExtraResponse202:
         price = self.price.to_dict()
 
         recurrence = self.recurrence.value
+
+        name = self.name
+
+        money_taken: bool | None
+        money_taken = self.money_taken
+
+        failure_class: None | str
+        if isinstance(self.failure_class, ExtraPurchaseFailureClassType1):
+            failure_class = self.failure_class.value
+        elif isinstance(self.failure_class, ExtraPurchaseFailureClassType2Type1):
+            failure_class = self.failure_class.value
+        elif isinstance(self.failure_class, ExtraPurchaseFailureClassType3Type1):
+            failure_class = self.failure_class.value
+        else:
+            failure_class = self.failure_class
+
+        payment_class: None | str
+        if isinstance(self.payment_class, PaymentDeclineClass):
+            payment_class = self.payment_class.value
+        else:
+            payment_class = self.payment_class
 
         created_at = self.created_at.isoformat()
 
@@ -232,6 +279,10 @@ class PurchaseExtraResponse202:
                 "interval": interval,
                 "price": price,
                 "recurrence": recurrence,
+                "name": name,
+                "money_taken": money_taken,
+                "failure_class": failure_class,
+                "payment_class": payment_class,
                 "created_at": created_at,
                 "updated_at": updated_at,
                 "payment": payment,
@@ -289,6 +340,74 @@ class PurchaseExtraResponse202:
         price = MoneyAmount.from_dict(d.pop("price"))
 
         recurrence = ExtraPurchaseRecurrence(d.pop("recurrence"))
+
+        name = d.pop("name")
+
+        def _parse_money_taken(data: object) -> bool | None:
+            if data is None:
+                return data
+            return cast(bool | None, data)
+
+        money_taken = _parse_money_taken(d.pop("money_taken"))
+
+        def _parse_failure_class(
+            data: object,
+        ) -> (
+            ExtraPurchaseFailureClassType1
+            | ExtraPurchaseFailureClassType2Type1
+            | ExtraPurchaseFailureClassType3Type1
+            | None
+        ):
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                failure_class_type_1 = ExtraPurchaseFailureClassType1(data)
+
+                return failure_class_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                failure_class_type_2_type_1 = ExtraPurchaseFailureClassType2Type1(data)
+
+                return failure_class_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                failure_class_type_3_type_1 = ExtraPurchaseFailureClassType3Type1(data)
+
+                return failure_class_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                ExtraPurchaseFailureClassType1
+                | ExtraPurchaseFailureClassType2Type1
+                | ExtraPurchaseFailureClassType3Type1
+                | None,
+                data,
+            )
+
+        failure_class = _parse_failure_class(d.pop("failure_class"))
+
+        def _parse_payment_class(data: object) -> None | PaymentDeclineClass:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                payment_class_type_0 = PaymentDeclineClass(data)
+
+                return payment_class_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | PaymentDeclineClass, data)
+
+        payment_class = _parse_payment_class(d.pop("payment_class"))
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
@@ -495,6 +614,10 @@ class PurchaseExtraResponse202:
             interval=interval,
             price=price,
             recurrence=recurrence,
+            name=name,
+            money_taken=money_taken,
+            failure_class=failure_class,
+            payment_class=payment_class,
             created_at=created_at,
             updated_at=updated_at,
             payment=payment,

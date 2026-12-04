@@ -59,10 +59,11 @@ from typing import Any, Callable, Coroutine, Iterator
 
 from croniter import croniter
 
-from . import auth, envvars
+from . import auth, envvars, mail
 from .arrowstream import ArrowStream
 from .artifacts import artifact_key, artifact_store, cache_limit, trim_cache
 from .events import EventBus
+from .presence import Presence
 from . import runners as runners_mod
 from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, make_executor
 from .pool import WarmPool
@@ -271,6 +272,8 @@ class Workspace:
         self.inherited_env: Callable[[], dict[str, Any] | None] | None = None
         self._seal_env_vars()
         self.bus = EventBus()
+        # Who has the workbench open, on which node (presence.py).
+        self.presence = Presence(self.bus.publish)
         # sql_tables' last answer, with the (bus version, params) it is for.
         self._sql_tables: tuple[tuple[int, str], list[dict[str, Any]]] | None = None
         self._sql_tables_lock = threading.Lock()
@@ -1814,21 +1817,37 @@ class Workspace:
         return status
 
     def _notify_failure(self, run_id: str) -> None:
-        """POST the failure webhook, if one is configured for this run's
-        trigger (see notify.py). Never raises: notifying is not the run."""
+        """POST the failure webhook and send the failure email, each if one is
+        configured for this run's trigger (see notify.py and mail.py). Never
+        raises: notifying is not the run."""
         try:
             hook = failure_webhook(self.project.config)
-            if hook is None:
+            emails = mail.failure_email(self.project.config)
+            if hook is None and emails is None:
                 return
-            url, triggers = hook
             run = self.store.run(run_id)
-            if run is None or (triggers is not None and run.get("trigger") not in triggers):
+            if run is None:
                 return
             base = os.environ.get("EXUVIA_PUBLIC_URL", "").strip().rstrip("/")
             link = f"{base}{self.api_prefix}/runs/{run_id}" if base else None
-            send(url, payload(self.project.name, run, link))
-        except Exception as e:  # noqa: BLE001 - a webhook that fails must never fail the run it reports
+        except Exception as e:  # noqa: BLE001 - a report that fails must never fail the run it reports
+            print(f"exuvia: failure reports skipped for run {run_id}: {e}", file=sys.stderr)
+            return
+        try:
+            if hook is not None:
+                url, triggers = hook
+                if triggers is None or run.get("trigger") in triggers:
+                    send(url, payload(self.project.name, run, link))
+        except Exception as e:  # noqa: BLE001 - nor may one channel's failure stop the other
             print(f"exuvia: failure webhook skipped for run {run_id}: {e}", file=sys.stderr)
+        try:
+            if emails is not None:
+                to, triggers = emails
+                if triggers is None or run.get("trigger") in triggers:
+                    ui = f"{base}{self.api_prefix.removesuffix('api')}" if base else None
+                    mail.run_failed(to, self.project.name, run, ui=ui, api=link)
+        except Exception as e:  # noqa: BLE001 - nor may one channel's failure stop the other
+            print(f"exuvia: failure email skipped for run {run_id}: {e}", file=sys.stderr)
 
     def _rel(self, path: str | None) -> str | None:
         """Artifact paths are stored relative to the project root so a project
@@ -2159,8 +2178,7 @@ class Workspace:
                     on_log(f"exuvia: the output was not stored: {error}\n")
                     return self._finish(run_id, name, key, status="failed", error=error)
                 status = self._finish(run_id, name, key, status="success", **fields)
-                if res.posts:
-                    await asyncio.to_thread(timeline.record, self, run_id, res.posts, params)
+                await self._published(run_id, res, params)
                 return status
         finally:
             if node.partition_by:
@@ -2196,9 +2214,16 @@ class Workspace:
             rows=res.rows,
             schema=res.schema,
         )
-        if res.posts:  # what the node published: kept now that its run succeeded (timeline.py)
-            await asyncio.to_thread(timeline.record, self, run_id, res.posts, params)
+        await self._published(run_id, res, params)
         return status
+
+    async def _published(self, run_id: str, res: ExecResult, params: dict[str, Any]) -> None:
+        """What a node published, now that its run succeeded: its posts are
+        kept (timeline.py) and its emails sent (mail.send_run)."""
+        if res.posts:
+            await asyncio.to_thread(timeline.record, self, run_id, res.posts, params)
+        if res.emails:
+            await asyncio.to_thread(mail.send_run, self, run_id, res.emails, params)
 
     def _on_runner(self, node: Node, req: ExecRequest, on_log: Callable[[str], None]) -> ExecResult:
         """Hand a runs_on node's run to a runner (runners.py) and wait for it."""

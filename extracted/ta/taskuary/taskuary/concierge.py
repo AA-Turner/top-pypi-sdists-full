@@ -4247,6 +4247,9 @@ def close_task(store, tid: int, actor: str = 'owner', save: bool = True, status:
             terminal.close(s.sid)
             store.add_comment(tid, actor, 'human', 'Stopped the agent - the task was closed from the chat.')
     except Exception as e: logger.warning(f'concierge: the agent on {task_ref(tid)} was not stopped - {e}')
+    # ...and what his press kept running for it (a server, serve.py) ends with it: nothing of a closed task's runs on
+    from . import serve
+    serve.stop_task(tid)
     if note and not closed: store.add_comment(tid, actor, 'human', note)
     if not closed: store.update_task(tid, {'Status': status}, actor)
     # ...and a start in flight for a line of his is over with it: the turn it was opening was stopped by the close, and the mark it left read
@@ -4710,7 +4713,7 @@ def handoff_task(store, text: str, kind: str = 'coding', actor: str = 'owner', t
     # ...and where the model reworded what he typed, `said` is his and `job` is Taskuary's brief (setup_task, his_words)
     # ...TITLED BY WHAT IT IS: the job as written (his words at New; the model's at the Assistant), never his sentence around it - 'Start a
     # new task "find a dentist ..."' was the title of the dentist task (walk 9, 44)
-    made = setup_task(store, job if kind == 'general' else brief, actor, title=title or _handoff_title(store, tid, job), kind=kind, agent_job=kind == 'general',
+    made = setup_task(store, job if kind == 'general' else brief, actor, title=title or _handoff_title(store, tid, general.his_line(job)['text']), kind=kind, agent_job=kind == 'general',
                       repo=repo, said=said, door=door or 'the Assistant chat', files=files)
     if kind == 'general':
         # ...AT WORK FROM THE MOMENT IT IS MADE (the bug hunt, 2026-11-12: New opened the task at once, and for the seconds its outputs were

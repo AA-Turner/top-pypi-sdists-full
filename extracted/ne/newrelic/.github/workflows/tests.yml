@@ -42,6 +42,8 @@ jobs:
   # ========================================
 
   tests:
+    # Provides a Github status for all tests passing
+    name: All Tests
     runs-on: ubuntu-24.04
     if: always() # Always run, even on cancellation or failure
     needs:
@@ -75,6 +77,12 @@ jobs:
       - valkey
 
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.23.0
+        with:
+          disable-sudo: true
+          egress-policy: audit
+
       - name: Status
         env:
           ANY_CANCELLED: ${{ contains(needs.*.result, 'cancelled') }}
@@ -93,23 +101,31 @@ jobs:
 
   # Combine and upload coverage data
   coverage:
+    name: Report Test Coverage
     runs-on: ubuntu-24.04
     # Don't run this job if triggered by Dependabot, but otherwise run it regardless of success or failure
     if: ${{ (github.actor != 'dependabot[bot]') && (success() || failure()) }} # Does not run on cancelled workflows
-    needs:
-      - tests
+    needs: tests
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.23.0
+        with:
+          disable-sudo: true
+          egress-policy: audit
+
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set Up Python
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.13"
           architecture: x64
 
       - name: Download Coverage Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: coverage-*
           path: ./
@@ -122,7 +138,7 @@ jobs:
           coverage xml
 
       - name: Upload Coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@v7.1.1
         with:
           files: coverage.xml
           fail_ci_if_error: true
@@ -130,22 +146,30 @@ jobs:
 
   # Combine and upload coverage data
   summary:
+    name: Report Test Summary
     runs-on: ubuntu-24.04
     if: success() || failure() # Does not run on cancelled workflows
-    needs:
-      - tests
+    needs: tests
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.23.0
+        with:
+          disable-sudo: true
+          egress-policy: audit
+
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set Up Python
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.13"
           architecture: x64
 
       - name: Download Results Artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: results-*
           path: ./
@@ -162,6 +186,7 @@ jobs:
   # ======================================
 
   linux:
+    name: Agent Tests on Linux x86
     env:
       TOTAL_GROUPS: 2
 
@@ -177,16 +202,17 @@ jobs:
         --add-host=host.docker.internal:host-gateway
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -212,7 +238,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -222,7 +248,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -232,6 +258,7 @@ jobs:
           retention-days: 1
 
   linux_arm64:
+    name: Agent Tests on Linux ARM64
     env:
       TOTAL_GROUPS: 2
 
@@ -247,16 +274,17 @@ jobs:
         --add-host=host.docker.internal:host-gateway
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -282,7 +310,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -292,7 +320,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -302,6 +330,7 @@ jobs:
           retention-days: 1
 
   windows:
+    name: Agent Tests on Windows x86
     env:
       TOTAL_GROUPS: 1
       UV_PYTHON_DOWNLOADS: "manual"
@@ -315,16 +344,23 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.23.0
+        with:
+          disable-sudo: true
+          egress-policy: audit
+
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git fetch --tags origin
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
 
@@ -358,7 +394,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -368,7 +404,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -378,6 +414,7 @@ jobs:
           retention-days: 1
 
   windows_arm64:
+    name: Agent Tests on Windows ARM64
     env:
       TOTAL_GROUPS: 1
       UV_PYTHON_DOWNLOADS: "manual"
@@ -391,16 +428,23 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.23.0
+        with:
+          disable-sudo: true
+          egress-policy: audit
+
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git fetch --tags origin
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
 
@@ -438,7 +482,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -448,7 +492,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -463,6 +507,7 @@ jobs:
   # ====================================
 
   python:
+    name: Python Tests
     env:
       TOTAL_GROUPS: 12
 
@@ -478,16 +523,17 @@ jobs:
         --add-host=host.docker.internal:host-gateway
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -513,7 +559,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -523,7 +569,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -533,6 +579,7 @@ jobs:
           retention-days: 1
 
   cassandra:
+    name: Cassandra Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -566,16 +613,17 @@ jobs:
           --health-retries 10
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -601,7 +649,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -611,7 +659,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -621,6 +669,7 @@ jobs:
           retention-days: 1
 
   cosmosdb:
+    name: CosmosDB Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -651,16 +700,17 @@ jobs:
           --health-retries 16
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Check for port readiness by finding certificates
+      - name: Wait for CosmosDB Certificates
         run: |
           sudo mkdir -p /usr/local/share/ca-certificates/
 
@@ -675,7 +725,7 @@ jobs:
             sleep 2
           done
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -701,7 +751,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -711,7 +761,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -721,6 +771,7 @@ jobs:
           retention-days: 1
 
   elasticsearchserver07:
+    name: Elasticsearch 7 Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -751,16 +802,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -786,7 +838,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -796,7 +848,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -806,6 +858,7 @@ jobs:
           retention-days: 1
 
   elasticsearchserver08:
+    name: Elasticsearch 8 Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -837,16 +890,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -872,7 +926,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -882,7 +936,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -892,6 +946,7 @@ jobs:
           retention-days: 1
 
   firestore:
+    name: Firestore Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -907,21 +962,22 @@ jobs:
         --add-host=host.docker.internal:host-gateway
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
 
-      - name: Start firestore
+      - name: Start Firestore
         run: |
           docker compose \
             -f .github/containers/firestore/docker-compose.yml \
@@ -954,7 +1010,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -964,7 +1020,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -973,12 +1029,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Stop firestore
+      - name: Stop Firestore
         if: always()
         run: |
           docker compose -f .github/containers/firestore/docker-compose.yml down
 
   grpc:
+    name: gRPC Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -994,16 +1051,17 @@ jobs:
         --add-host=host.docker.internal:host-gateway
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1029,7 +1087,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1039,7 +1097,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1049,6 +1107,7 @@ jobs:
           retention-days: 1
 
   kafka:
+    name: Kafka Tests
     env:
       TOTAL_GROUPS: 4
 
@@ -1089,16 +1148,17 @@ jobs:
           KAFKA_CFG_INTER_BROKER_LISTENER_NAME: L3
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1124,7 +1184,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1134,7 +1194,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1144,6 +1204,7 @@ jobs:
           retention-days: 1
 
   memcached:
+    name: Memcached Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1172,16 +1233,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1207,7 +1269,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1217,7 +1279,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1227,6 +1289,7 @@ jobs:
           retention-days: 1
 
   mongodb3:
+    name: MongoDB 3 Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1255,16 +1318,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1290,7 +1354,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1300,7 +1364,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1310,6 +1374,7 @@ jobs:
           retention-days: 1
 
   mongodb8:
+    name: MongoDB 8 Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1338,16 +1403,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1373,7 +1439,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1383,7 +1449,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1393,6 +1459,7 @@ jobs:
           retention-days: 1
 
   mssql:
+    name: MSSQL Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1426,16 +1493,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1461,7 +1529,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1471,7 +1539,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1481,6 +1549,7 @@ jobs:
           retention-days: 1
 
   mysql:
+    name: MySQL Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1514,16 +1583,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1549,7 +1619,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1559,7 +1629,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1569,6 +1639,7 @@ jobs:
           retention-days: 1
 
   nginx:
+    name: Nginx Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1584,21 +1655,22 @@ jobs:
         --add-host=host.docker.internal:host-gateway
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
 
-      - name: Start nginx
+      - name: Start Nginx
         run: |
           # Build image & run container
           docker compose \
@@ -1634,7 +1706,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1644,7 +1716,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1653,12 +1725,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Stop nginx
+      - name: Stop Nginx
         if: always()
         run: |
           docker compose -f .github/containers/nginx/docker-compose.yml down
 
   opensearch:
+    name: OpenSearch Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1691,16 +1764,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1726,7 +1800,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1736,7 +1810,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1746,6 +1820,7 @@ jobs:
           retention-days: 1
 
   oracledb:
+    name: OracleDB Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1777,16 +1852,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1812,7 +1888,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1822,7 +1898,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1832,6 +1908,7 @@ jobs:
           retention-days: 1
 
   postgres9:
+    name: Postgres 9 Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -1862,16 +1939,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1897,7 +1975,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1907,7 +1985,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -1917,6 +1995,7 @@ jobs:
           retention-days: 1
 
   postgres16:
+    name: Postgres 16 Tests
     env:
       TOTAL_GROUPS: 2
 
@@ -1947,16 +2026,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -1982,7 +2062,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -1992,7 +2072,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -2002,6 +2082,7 @@ jobs:
           retention-days: 1
 
   rabbitmq:
+    name: RabbitMQ Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -2031,16 +2112,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -2066,7 +2148,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -2076,7 +2158,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -2086,6 +2168,7 @@ jobs:
           retention-days: 1
 
   redis:
+    name: Redis Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -2114,16 +2197,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -2149,7 +2233,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -2159,7 +2243,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -2169,6 +2253,7 @@ jobs:
           retention-days: 1
 
   rediscluster:
+    name: Redis Cluster Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -2184,21 +2269,22 @@ jobs:
         --add-host=host.docker.internal:host-gateway
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
 
-      - name: Start rediscluster
+      - name: Start Redis Cluster
         env:
           REDIS_ANNOUNCE_HOSTNAME: host.docker.internal
         run: |
@@ -2238,7 +2324,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -2248,7 +2334,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -2257,12 +2343,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Stop rediscluster
+      - name: Stop Redis Cluster
         if: always()
         run: |
           docker compose -f .github/containers/rediscluster/docker-compose.yml down
 
   servicebus:
+    name: Service Bus Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -2279,16 +2366,17 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -2305,7 +2393,7 @@ jobs:
           docker compose -f .github/containers/servicebus/docker-compose.yml logs
           exit 1
 
-      - name: Wait for Service Bus Emulator Health Check
+      - name: Wait for Service Bus Emulator
         run: |
           echo "Waiting for emulator to become healthy."
           timeout 90s bash -c '
@@ -2335,7 +2423,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -2345,7 +2433,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -2360,6 +2448,7 @@ jobs:
           docker compose -f .github/containers/servicebus/docker-compose.yml down
 
   solr:
+    name: Solr Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -2390,16 +2479,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -2425,7 +2515,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -2435,7 +2525,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}
@@ -2445,6 +2535,7 @@ jobs:
           retention-days: 1
 
   valkey:
+    name: Valkey Tests
     env:
       TOTAL_GROUPS: 1
 
@@ -2473,16 +2564,17 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch git tags
+      - name: Fetch Git Tags
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --tags origin
 
-      - name: Configure pip cache
+      - name: Configure Pip Cache
         run: |
           mkdir -p /github/home/.cache/pip
           chown -R "$(whoami)" /github/home/.cache/pip
@@ -2508,7 +2600,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Upload Coverage Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: coverage-${{ github.job }}-${{ strategy.job-index }}
@@ -2518,7 +2610,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Results Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: results-${{ github.job }}-${{ strategy.job-index }}

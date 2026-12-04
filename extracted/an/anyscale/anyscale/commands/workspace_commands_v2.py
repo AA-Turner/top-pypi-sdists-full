@@ -841,10 +841,11 @@ def delete(
     if name is not None and (cloud is None or project is None):
         raise click.ClickException("'--cloud' and '--project' are required when using '--name'.")
     target = f"'{id}'" if name is None else f"'{name}' in project '{project}' on cloud '{cloud}'"
-    # Only a KubeRay delete reclaims the workspace's volume, so the file warning names it.
+    # Only a KubeRay delete reclaims the workspace's cluster storage, so the warning names it.
     confirm(
         f"Deleting workspace {target} cannot be undone. "
-        "If it is a KubeRay workspace, its files are deleted too. Continue?",
+        "If it is a KubeRay workspace, its cluster storage, if any, is deleted too. "
+        "Files kept only on the pod go with the pod. Continue?",
         yes,
     )
     try:

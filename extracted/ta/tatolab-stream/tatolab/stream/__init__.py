@@ -29,6 +29,7 @@ from ._exposed_name_cast import (
     cast_exposed_name_to_url_safe as cast_exposed_name_to_url_safe,
 )
 from ._description import Description as Description
+from ._description import Label as Label
 from ._formerly_named import FormerlyNamed as FormerlyNamed
 from ._pin_type_narrowing import AssetMedia as AssetMedia
 from ._pin_type_narrowing import EncodedCodecs as EncodedCodecs
@@ -93,6 +94,7 @@ from ._built_in_nodes import TextureFormatConvert as TextureFormatConvert
 from ._built_in_nodes import TextureToTensor as TextureToTensor
 from ._gpu_protocols import AccelerationStructureHandle as AccelerationStructureHandle
 from ._gpu_protocols import ComputeKernel as ComputeKernel
+from ._gpu_protocols import GeometryBuffer as GeometryBuffer
 from ._gpu_protocols import GpuContextFullAccess as GpuContextFullAccess
 from ._gpu_protocols import GpuContextLimitedAccess as GpuContextLimitedAccess
 from ._gpu_surface_protocols import GpuSurfaceCheckOutLease as GpuSurfaceCheckOutLease
@@ -201,6 +203,7 @@ __all__ = [
     "DEFAULT_SCALED_STREAM_CLOCK_STEP_NS",
     "FloatToBoolean",
     "FloatToInteger",
+    "GeometryBuffer",
     "GetVariable",
     "GraphFragmentReference",
     "GraphInput",

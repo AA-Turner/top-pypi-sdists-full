@@ -68,6 +68,7 @@ from archspec.cpu import Microarchitecture
         "linux-rocky9-zen5",
         "darwin-sequoia-m3",
         "darwin-sequoia-m4",
+        "darwin-tahoe-m5",
         "linux-spacemit-x60",
         "linux-debian13-x60",
         "linux-ubuntu22.04-ampere1",
@@ -432,6 +433,27 @@ def test_validate_json_files(json_data, schema):
         ("bulldozer", "nvhpc", "23", "-tp bulldozer"),
         ("neoverse_n1", "nvhpc", "23", "-tp neoverse-n1"),
         ("power8le", "nvhpc", "23", "-tp pwr8"),
+        # Test ROCm llvm-amdgpu
+        ("x86_64_v3", "llvm-amdgpu", "4.1.0", "-march=x86-64-v3 -mtune=generic"),
+        ("zen3", "llvm-amdgpu", "4.1.0", "-march=znver3 -mtune=znver3"),
+        ("icelake", "llvm-amdgpu", "5.7.0", "-march=icelake-client -mtune=icelake-client"),
+        ("bulldozer", "llvm-amdgpu", "5.7.0", "-march=bdver1 -mtune=bdver1"),
+        ("arrowlake_s", "llvm-amdgpu", "6.2.0", "-march=arrowlake-s -mtune=arrowlake-s"),
+        ("zen4", "llvm-amdgpu", "6.2.0", "-march=znver4 -mtune=znver4"),
+        ("zen5", "llvm-amdgpu", "7.2.0", "-march=znver5 -mtune=znver5"),
+        ("zen6", "llvm-amdgpu", "10.1", "-march=znver6 -mtune=znver6"),
+        # Test version ranges on Apple M-series
+        ("m3", "apple-clang", "15.0.0", "-mcpu=apple-m2"),
+        ("m4", "apple-clang", "17.0.0", "-mcpu=apple-m4"),
+        ("m5", "apple-clang", "16.0.0", "-mcpu=apple-m3"),
+        ("m5", "apple-clang", "20.1.0", "-mcpu=apple-m4"),
+        ("m5", "apple-clang", "21.0.0", "-mcpu=apple-m5"),
+        ("m1", "clang", "12.0.1", "-march=armv8.4-a"),
+        ("m2", "clang", "16.0.6", "-mcpu=apple-m2"),
+        ("m4", "clang", "19.1.0", "-mcpu=apple-m4"),
+        ("m5", "clang", "15.0.7", "-mcpu=apple-m1"),
+        ("m5", "clang", "18.1.8", "-mcpu=apple-m3"),
+        ("m5", "clang", "21.1.0", "-mcpu=apple-m4"),
     ],
 )
 def test_optimization_flags(target_name, compiler, version, expected_flags):
@@ -449,6 +471,12 @@ def test_optimization_flags(target_name, compiler, version, expected_flags):
         ("x86_64", "nvhpc", "23"),
         ("x86_64_v2", "nvhpc", "23"),
         ("ppc64le", "nvhpc", "23"),
+        ("x86_64_v2", "llvm-amdgpu", "4.0.0"),
+        ("icelake", "llvm-amdgpu", "5.6.0"),
+        ("arrowlake", "llvm-amdgpu", "6.1.0"),
+        ("zen4", "llvm-amdgpu", "6.1.0"),
+        ("zen5", "llvm-amdgpu", "7.1.0"),
+        ("zen6", "llvm-amdgpu", "10.0"),
     ],
 )
 def test_unsupported_optimization_flags(target_name, compiler, version):
@@ -586,7 +614,7 @@ def test_brand_string(expected_brand_string):
         ("Apple M2 Max", "m2"),
         ("Apple M4", "m4"),
         # NOTE: this must be updated when jsonschema adds M5 and newer
-        ("Apple M2000", "m4"),
+        ("Apple M2000", "m5"),
     ],
 )
 def test_sysctl_info_apple(brand_string, expected_name):

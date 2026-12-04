@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_seri
 
 from probe.foundation.compat.compat import StrEnum
 from ..evidence import CompactEvidence, EvidenceNode, GradeStatus, SampleEvidence
-from ..outcome import SampleOutcome, SampleSplit
+from ..outcome import SampleOutcome, TolerantSplit
 from ..provenance import Scorer
 from ..samples import BranchCause, EnvironmentLink, FinishReason, Timing, TrialFile
 from ..task import BlobRef
@@ -99,7 +99,7 @@ class EpisodeLabels(MatchedWords, BaseModel):
     task_key: str
     task_name: str | None = None
     #: The Part column.
-    split: SampleSplit
+    split: TolerantSplit
     environment_name: str | None = None
     environment_version: str | None = None
     group_key: str | None = None
@@ -107,6 +107,25 @@ class EpisodeLabels(MatchedWords, BaseModel):
     #: None for an episode with no group (every eval).
     try_number: int | None = None
     try_count: int | None = None
+    #: A branch of the row's writing when its step holds two (a resumed run writes a step again): pass it as
+    #: `epoch_of` to open this row's episode. Omitted with one writing, so such a row reads as before.
+    epoch_of: UUID | None = None
+    #: The row's writing is not its step's newest (a resumed run wrote the step again): its "Before resume" mark.
+    #: Omitted when false.
+    is_before_resume: bool = False
+
+    @model_serializer(mode="wrap")
+    def _omit_no_words(self, handler: SerializerFunctionWrapHandler):
+        """`MatchedWords`' omission (this replaces its serializer), `epoch_of` with one writing, and
+        `is_before_resume` when false."""
+        body = handler(self)
+        if not self.matched_words:
+            body.pop("matched_words", None)
+        if self.epoch_of is None:
+            body.pop("epoch_of", None)
+        if not self.is_before_resume:
+            body.pop("is_before_resume", None)
+        return body
 
 
 class EpisodeRow(EpisodeLabels):
@@ -326,6 +345,8 @@ class EpisodeDetail(EpisodeLabels):
     #: One selected rollout, in creation order. Older callers receive the entire episode.
     rollout_offset: int | None = None
     rollout_total: int | None = None
+    #: The episode's label names more samples than one read takes (`MAX_EPISODE_SAMPLES`): later ones are left out.
+    is_truncated: bool = False
 
 
 class EpisodeLink(BaseModel):

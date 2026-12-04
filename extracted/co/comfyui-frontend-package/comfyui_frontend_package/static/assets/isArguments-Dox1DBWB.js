@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{A as e}from"./cloneDeep-DpBGDj0K.js";function isArguments(t){return typeof t==`object`&&!!t&&e(t)===`[object Arguments]`}export{isArguments as t};

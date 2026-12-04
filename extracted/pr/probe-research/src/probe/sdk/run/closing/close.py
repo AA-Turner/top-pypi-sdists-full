@@ -12,9 +12,12 @@ from ...session_marker import SIGN_IN_HINT
 from ...artifact.storage_handlers import multipart as _multipart
 from ...capture import outputs as _outputs
 from ..launch import preempt as _preempt
+from ..losses import LossKind, render_finish_lines, to_finish_lines
 from ...delivery.journal.flusher import flush_journal
 from ...delivery.outbox.waiter.outcome import SET_ASIDE_WHY
 
+#: The most a close with no `probe_finish` of its own waits to post its losses onto the run; then it queues (PR19).
+_LOSS_REPORT_SECONDS = 5.0
 #: `probe_finish.outbox` of a SIGTERM's close sent ahead of its writes (H2): the service goes too.
 SERVICE_STOPS_WITH_JOB = "service_stops_with_job"
 
@@ -172,7 +175,7 @@ class CloseMixin:
         if strict:
             # Raised with the run lock still held: a run that refuses to close is still open.
             self._raise_if_writes_outstanding(dead, undelivered, auth_blocked, timeout, set_aside=set_aside)
-        accounting = self._count_close_accounting(dead, set_aside=len(set_aside))
+        accounting = self._count_close_accounting(dead, set_aside=len(set_aside), deadline=deadline)
         if verdict_sent:
             return self._close_after_verdict(
                 accounting, undelivered, delivered, auth_blocked, timeout, dead=dead, set_aside=set_aside
@@ -285,7 +288,9 @@ class CloseMixin:
                 + " — see `probe outbox status`, fix or `probe outbox retry`, then finish again"
             )
 
-    def _count_close_accounting(self, dead: list, *, set_aside: int = 0) -> dict[str, Any]:
+    def _count_close_accounting(
+        self, dead: list, *, set_aside: int = 0, deadline: float | None = None
+    ) -> dict[str, Any]:
         """What the record must say about data that will never arrive (plan 0.1/0.2): dead
         letters, writes refused for good (``set_aside``: nothing retries them), dropped writes, and
         the writes sent directly. All but the last are warned AFTER the close."""
@@ -298,7 +303,15 @@ class CloseMixin:
             0, int(getattr(self._client, "dropped_writes", 0) or 0) - self._dropped_baseline
         )
         if dropped:
+            # The server's `writes_lost` notice reads this key; what the run shows is `losses` below, where each
+            # drop is counted once (a caller's own count of what it held, else `writes`).
             accounting["dropped_writes"] = dropped
+        self.losses.add_dropped_writes(dropped)
+        lines = to_finish_lines(self.losses.get_losses())
+        if lines:
+            accounting["losses"] = lines  # S6: every loss count of `run.losses`, on the run and the close line
+            if not self._has_own_finish():
+                self._post_losses_onto_run(lines, deadline)
         direct = max(
             0,
             int(getattr(self._client, "direct_sends", 0) or 0)
@@ -307,6 +320,44 @@ class CloseMixin:
         if direct:
             accounting["direct_sends"] = direct
         return accounting
+
+    def _has_own_finish(self) -> bool:
+        """Whether this handle's close writes the run's summary, so `probe_finish.losses` lands. A non-zero rank, a
+        producer, or a worker under a finalizing launcher sends none (no status; a lease release without a PATCH)."""
+        if not getattr(self, "_sends_terminal_status", True):
+            return False
+        return self._owns_run_fields() or not self._leased()
+
+    def _post_losses_onto_run(self, lines: list[dict], deadline: float | None = None) -> None:
+        """A close with no `probe_finish` of its own: post its losses onto the run as a delivery report (B-7's route,
+        cause `refused`), once per count however often the close runs (PR19). Sent within the close's ``deadline``;
+        past it, or with no answer, the report is queued for the worker, never dropped."""
+        from contextlib import nullcontext
+
+        from ...delivery.offline.offline import LOCAL_PREFIX
+        from ...delivery.outbox.stall import DeliveryStallCause, StallReport
+        from ...delivery.transport.deadlines import deadline_scope
+
+        total = sum(int(line.get("count") or 0) for line in lines)
+        if total <= self._posted_loss_total or str(self.id).startswith(LOCAL_PREFIX):  # offline: no run to post to
+            return
+        rank = (self._lease or {}).get("rank")
+        who = f"rank {rank}" if rank is not None else f"a worker that sends no close (session {self.session_id})"
+        # The server keeps one report per sender and sums them (PR20): this process's session names it, the same on a
+        # retry and a later total, never another rank's.
+        sender = f"rank-{rank}/{self.session_id}" if rank is not None else f"session/{self.session_id}"
+        report = StallReport(cause=str(DeliveryStallCause.REFUSED), held=0, failed=total, op_count=0,
+                             first_error=f"{who} lost {total:,} item(s): {render_finish_lines(lines)}",
+                             sender=sender, losses=tuple(lines))  # fmt: skip
+        limit = time.monotonic() + _LOSS_REPORT_SECONDS
+        try:
+            with deadline_scope(min(deadline, limit)) if deadline is not None else nullcontext():
+                # Literal call site: the tests/test_parity.py AST scan must see the route.
+                self._client.write("POST", f"/v1/runs/{self.id}/delivery-stalled", report.to_body(), sync=True,
+                                   strict=False, blocking=False, raise_permanent=True)  # fmt: skip
+        except Exception:  # noqa: BLE001 -- refused for good (an older server): the close line says so
+            return
+        self._posted_loss_total = total  # sent, or queued for the worker
 
     def _warn_close_deferred(
         self, status: str, undelivered: int, auth_blocked: bool, timeout: float
@@ -326,12 +377,16 @@ class CloseMixin:
         )
 
     def _preempted_outbox_goes_with_machine(self) -> str | None:
-        """Why this close must not queue behind its undelivered writes: a
-        SIGTERM is ending the process and the outbox is on a throwaway disk
-        (`ephemeral`), so the queue -- and the worker that would drain it --
-        goes with the machine. None otherwise, including when unknown."""
+        """`_get_lost_with_machine`, only while a SIGTERM is ending the process: the close of an
+        injected transport (`_close_within`) runs in processes that go on after it (hosted MCP)."""
         if _preempt.ending() is None:
             return None
+        return self._get_lost_with_machine()
+
+    def _get_lost_with_machine(self) -> str | None:
+        """Why this close must not queue behind its undelivered writes: the outbox is on a throwaway
+        disk (`ephemeral`), so the queue -- and the worker that would drain it -- goes with the
+        machine (D28). None otherwise, including when unknown."""
         try:
             from ..launch import ephemeral
 
@@ -361,6 +416,7 @@ class CloseMixin:
         accounting = self._count_close_accounting(
             journal.run_ops(self.id).get_refused() + journal.run_ops_elsewhere(self.id).get_refused(),
             set_aside=queued.set_aside,
+            deadline=deadline,
         )
         lost_with = self._preempted_outbox_goes_with_machine()
         warning = None if lost_with else (
@@ -390,11 +446,11 @@ class CloseMixin:
         *,
         warning: str | None = None,
     ) -> dict:
-        """The close of a SIGTERMed run whose outbox dies with the machine:
-        sent NOW, marking what will never arrive, instead of queued behind it
-        (`_queue_deferred_finish`) for a worker that dies with the container
-        -- or behind a draining lease beat that would keep a dead run live for
-        an hour. What is still queued may yet go out before the machine does."""
+        """The close of a run whose outbox dies with the machine (a SIGTERM's, or any close
+        whose wait ended with writes still queued on a throwaway disk, D28): sent NOW, marking
+        what will never arrive, instead of queued behind it (`_queue_deferred_finish`) for a
+        worker that dies with the container -- or behind a draining lease beat that would keep a
+        dead run live for an hour. What is still queued may yet go out before the machine does."""
         accounting = {**accounting, "undelivered": undelivered, "outbox": lost_with}
         close_summary = _with_finish_accounting(
             summary, {**accounting, "session_id": self.session_id}
@@ -412,9 +468,19 @@ class CloseMixin:
         result = self.set_status(
             status, ended_at=_now(), summary=close_summary, sync=True, strict=False
         )
+        if lost_with != SERVICE_STOPS_WITH_JOB:
+            self.losses.add(LossKind.WRITES, undelivered, "lost with this machine: the outbox is on a throwaway disk")
+            if not self._has_own_finish():  # counted after the close's report went: post the new total (PR19)
+                self._post_losses_onto_run(to_finish_lines(self.losses.get_losses()))
+        on_sigterm = " on SIGTERM" if preempted is not None else ""
+        if warning is None and result is None:
+            # It fell open into the same outbox: the close goes with the machine too.
+            warning = (f"probe: run {self.id} could not be closed{on_sigterm}: the server did not take its close, so "
+                       f"it and {undelivered} write(s) are lost with this machine (the outbox is on {lost_with}, which "
+                       "goes with this machine); the server marks the run crashed once it goes quiet.")
         _diagnostics.warn(
-            warning or (f"probe: run {self.id} closed {status} on SIGTERM with {undelivered} write(s) "
-                        f"undelivered: the outbox is on {lost_with}, which goes with this machine "
+            warning or (f"probe: run {self.id} closed {status}{on_sigterm} with {undelivered} write(s) lost with "
+                        f"this machine: the outbox is on {lost_with}, which goes with this machine "
                         "(probe_finish.undelivered)."),
             stacklevel=5,
         )
@@ -461,15 +527,18 @@ class CloseMixin:
                 + ". See `probe outbox status`.",
                 stacklevel=5,
             )
-        dropped = accounting.get("dropped_writes")
-        if dropped:
+        lines = accounting.get("losses")
+        if lines:
+            # One line for every count (D34), a dropped write's included: it is said once, here.
+            total = sum(int(line.get("count") or 0) for line in lines)
+            if self._has_own_finish():
+                carried = "the run carries them as probe_finish.losses" if recorded else where
+            elif self._posted_loss_total >= total:
+                carried = "this process sends no close, so they go onto the run as a delivery report"
+            else:
+                carried = "this process sends no close, and they could not be posted onto the run"
             _diagnostics.warn(
-                f"probe: {dropped} write(s) for run {self.id} were dropped before they "
-                "reached the outbox (full or unwritable, or logged while probe.init() was "
-                "still opening this run -- see the earlier warning; "
-                "counted in this process only); "
-                + where.format(key="probe_finish.dropped_writes", n=dropped)
-                + ". See `probe outbox status`.",
+                f"probe: run {self.id} lost {total:,} item(s) on the way: {render_finish_lines(lines)}; {carried}.",
                 stacklevel=5,
             )
 
@@ -568,7 +637,7 @@ class CloseMixin:
             ),
         )
         self._release_run_lock()
-        if undelivered or accounting:
+        if undelivered or set(accounting) - {"losses"}:  # losses alone: the close line said them; the row stands
             return {
                 "finish_queued": False,
                 "delivered": delivered,

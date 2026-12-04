@@ -46,7 +46,7 @@ class TestDiscoveryScanTargets(unittest.TestCase):
                         last_check_in_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         skip_reason = 'engine_offline', )
                     ],
-                unavailable_reason = 'no_configs'
+                unavailable_reason = 'no_engines'
             )
         else:
             return DiscoveryScanTargets(
@@ -61,7 +61,7 @@ class TestDiscoveryScanTargets(unittest.TestCase):
                         last_check_in_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         skip_reason = 'engine_offline', )
                     ],
-                unavailable_reason = 'no_configs',
+                unavailable_reason = 'no_engines',
         )
         """
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: atomate2
-Version: 0.1.7
+Version: 0.1.8
 Summary: atomate2 is a library of materials science workflows
 Author-email: Alex Ganose <alexganose@gmail.com>
 License-Expression: BSD-3-Clause-LBNL
@@ -33,7 +33,7 @@ Requires-Dist: pydantic-settings>=2.0.3
 Requires-Dist: pydantic>=2.0.1
 Requires-Dist: pymatgen>=2024.11.13
 Requires-Dist: pymatgen-core>=2026.5.18
-Requires-Dist: pymongo<=4.19.0
+Requires-Dist: pymongo<=4.20.2
 Provides-Extra: abinit
 Requires-Dist: abipy>=0.9.3; extra == "abinit"
 Requires-Dist: netCDF4>=1.7.4; extra == "abinit"
@@ -47,12 +47,13 @@ Provides-Extra: cclib
 Requires-Dist: cclib>=1.8.1; extra == "cclib"
 Provides-Extra: mp
 Requires-Dist: mp-api>=0.37.5; extra == "mp"
+Provides-Extra: sqs
+Requires-Dist: icet>=3.0; extra == "sqs"
 Provides-Extra: phonons
 Requires-Dist: phonopy<5,>=4.7.1; extra == "phonons"
 Requires-Dist: seekpath>=2.0.0; extra == "phonons"
 Provides-Extra: pheasy
 Requires-Dist: atomate2[phonons]; extra == "pheasy"
-Requires-Dist: hiphive==1.5; extra == "pheasy"
 Requires-Dist: numpy<=2.2; extra == "pheasy"
 Provides-Extra: phono3py
 Requires-Dist: atomate2[phonons]; extra == "phono3py"
@@ -81,8 +82,9 @@ Provides-Extra: torchsim-mace
 Requires-Dist: torch-sim-atomistic[mace,symmetry]==0.6.2; python_version >= "3.12" and extra == "torchsim-mace"
 Provides-Extra: torchsim-generic
 Requires-Dist: torch-sim-atomistic[fairchem,metatomic,nequip,orb,sevenn,symmetry]==0.6.2; python_version >= "3.12" and extra == "torchsim-generic"
+Requires-Dist: grace-runtime[torchsim]>=0.1.4; python_version >= "3.12" and extra == "torchsim-generic"
 Provides-Extra: jdftx
-Requires-Dist: pymatgen==2026.9.24; extra == "jdftx"
+Requires-Dist: pymatgen==2026.10.24; extra == "jdftx"
 Provides-Extra: approxneb
 Requires-Dist: pymatgen-analysis-diffusion>=2024.7.15; extra == "approxneb"
 Provides-Extra: openmm
@@ -96,9 +98,9 @@ Requires-Dist: mdanalysis==2.11.0; extra == "strict-openff"
 Requires-Dist: monty==2026.10.21; extra == "strict-openff"
 Requires-Dist: openmm-mdanalysis-reporter==0.1.0; extra == "strict-openff"
 Requires-Dist: openmm==8.6.1; extra == "strict-openff"
-Requires-Dist: pymatgen==2026.9.24; extra == "strict-openff"
+Requires-Dist: pymatgen==2026.10.24; extra == "strict-openff"
 Provides-Extra: strict-forcefields-generic
-Requires-Dist: calorine==4.0; python_version >= "3.12" and extra == "strict-forcefields-generic"
+Requires-Dist: calorine==4.1; python_version >= "3.12" and extra == "strict-forcefields-generic"
 Requires-Dist: calorine==3.1; python_version < "3.12" and extra == "strict-forcefields-generic"
 Requires-Dist: chgnet==0.4.2; extra == "strict-forcefields-generic"
 Requires-Dist: quippy-ase==0.10.3; extra == "strict-forcefields-generic"
@@ -106,13 +108,13 @@ Requires-Dist: sevenn==0.13.0; extra == "strict-forcefields-generic"
 Requires-Dist: deepmd-kit==3.2.0; extra == "strict-forcefields-generic"
 Requires-Dist: tensorflow-cpu==2.21.0; sys_platform == "linux" and extra == "strict-forcefields-generic"
 Requires-Dist: tensorflow==2.21.0; (sys_platform == "darwin" or sys_platform == "win32") and extra == "strict-forcefields-generic"
-Requires-Dist: wandb==0.31.0; extra == "strict-forcefields-generic"
+Requires-Dist: wandb==0.31.2; extra == "strict-forcefields-generic"
 Requires-Dist: upet==0.2.5; extra == "strict-forcefields-generic"
 Provides-Extra: strict-forcefields-torch-limited
 Requires-Dist: matgl==4.0.3; extra == "strict-forcefields-torch-limited"
-Requires-Dist: nequip==0.19.1; extra == "strict-forcefields-torch-limited"
+Requires-Dist: nequip==0.19.2; extra == "strict-forcefields-torch-limited"
 Provides-Extra: strict-forcefields-e3nn-limited
-Requires-Dist: mace-torch==0.3.16; extra == "strict-forcefields-e3nn-limited"
+Requires-Dist: mace-torch==0.3.17; extra == "strict-forcefields-e3nn-limited"
 Requires-Dist: torch-dftd==0.5.3; extra == "strict-forcefields-e3nn-limited"
 Provides-Extra: strict-forcefields-numpy-limited
 Requires-Dist: nequip-allegro==0.8.3; extra == "strict-forcefields-numpy-limited"
@@ -120,7 +122,7 @@ Provides-Extra: strict
 Requires-Dist: atomate2[ase,ase-ext,cclib,defects,lobster,mp,openmm,phonons]; extra == "strict"
 Requires-Dist: numpy<3.0; extra == "strict"
 Requires-Dist: numba>=0.60.0; extra == "strict"
-Requires-Dist: pymatgen==2026.9.24; extra == "strict"
+Requires-Dist: pymatgen==2026.10.24; extra == "strict"
 Requires-Dist: pymatgen-core==2026.10.16; extra == "strict"
 Dynamic: license-file
 

@@ -113,11 +113,48 @@ def contained_reference(skill_dir: Path, rel: str) -> Path | None:
     return full
 
 
+# Raster types a vision model reads, by file extension.
+_IMAGE_MEDIA = {  # arch:deterministic — file extension to MIME type, a technical mapping
+   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+MAX_REFERENCE_IMAGES = 4  # arch:deterministic — the per-dispatch image budget, like the character budget
+
+
+def reference_image(skill_dir: Path, ref_path: str) -> tuple[str, str] | None:
+    """The image saved beside a reference (same stem, VID1-09), as
+    ``(skill-relative path, media type)``, when it lies inside references/."""
+    if not valid_reference_path(ref_path):
+        return None
+    stem = ref_path.rsplit(".", 1)[0]
+    try:
+        root = skill_dir.resolve()
+        for ext, media in _IMAGE_MEDIA.items():
+            full = (root / f"{stem}{ext}").resolve()
+            if full.is_relative_to(root / "references") and full.is_file() and not (root / f"{stem}{ext}").is_symlink():
+                return f"{stem}{ext}", media
+    except (OSError, RuntimeError):
+        return None
+    return None
+
+
+def reference_image_file(skill_dir: Path, image_path: str) -> Path | None:
+    """The contained file of an image a report listed."""
+    if not isinstance(image_path, str) or "\\" in image_path or ".." in PurePosixPath(image_path).parts:
+        return None
+    if PurePosixPath(image_path).suffix.lower() not in _IMAGE_MEDIA or not image_path.startswith("references/"):
+        return None
+    try:
+        root = skill_dir.resolve()
+        full = (root / image_path).resolve()
+        return full if full.is_relative_to(root / "references") and full.is_file() else None
+    except (OSError, RuntimeError):
+        return None
+
+
 def reference_report(skill_dir: Path, manifest: ReferenceManifest | None,
                      errors: list[str], *, per_file: int, total_chars: int) -> dict:
     """Report actual selections and render them within a strict character budget."""
     report: dict = {"declared": manifest is not None or bool(errors), "selected": [],
-                    "issues": list(errors), "omitted": [], "rendered": ""}
+                    "issues": list(errors), "omitted": [], "rendered": "", "images": []}
     if manifest is None:
         if errors:
             report["rendered"] = "\n### References unavailable\n" + "\n".join(errors)[:max(0, total_chars - 32)]
@@ -169,6 +206,9 @@ def reference_report(skill_dir: Path, manifest: ReferenceManifest | None,
         used += len(block)
         report["selected"].append({**asdict(ref), "tags": list(ref.tags), "truncated": truncated,
                                    "characters": min(len(content), allowance)})
+        image = reference_image(skill_dir, ref.path)
+        if image is not None and len(report["images"]) < MAX_REFERENCE_IMAGES:
+            report["images"].append({"reference": ref.path, "path": image[0], "media_type": image[1]})
     report["selected_count"] = len(report["selected"])
     report["wildcard_count"] = sum(r["wildcard"] for r in report["selected"])
     # Diagnostics stay visible to the model without breaking the same budget.

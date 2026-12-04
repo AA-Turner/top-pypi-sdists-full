@@ -1979,6 +1979,23 @@ def _reclassify_infra_test_failure(
     )
 
 
+def is_genuine_test_pass(test_state: str | None, test_confirmation: str | None) -> bool:
+    """Whether a ``(test_state, test_confirmation)`` pair is real, positive
+    evidence a branch's merge base is clean (#4312: one question, one
+    answer).
+
+    The ONE predicate :func:`_record_test_verdict_local` uses to decide
+    whether a verdict clears the per-repo baseline-red streak — an
+    `"unconfirmed"` pass (`coord.confirm_test`'s #2464 fallback for a
+    machine with no independent re-run, e.g. a missing toolchain) is zero
+    evidence either way, so it does not count. Callers outside this module
+    (`coord.board_doctor.host_env_baseline_red_host`) reuse this directly
+    rather than re-deriving the same check, so the two can never disagree
+    about what counts as a genuine pass.
+    """
+    return test_state == "passed" and test_confirmation != "unconfirmed"
+
+
 def _record_test_verdict_local(
     *,
     assignment_id: str,
@@ -2133,7 +2150,7 @@ def _record_test_verdict_local(
             # test_literal_matches_the_canonical_confirm_test_constant`.
             if test_state == "skipped" and test_confirmation == "baseline_red":
                 _record_baseline_red_classification_raw(conn, streak_row["repo_name"])
-            elif test_state == "passed" and test_confirmation != "unconfirmed":
+            elif is_genuine_test_pass(test_state, test_confirmation):
                 # #3386 review: an UNCONFIRMED "passed" (`coord.confirm_test`'s
                 # #2464 fallback — `coord.notify._confirmed_pass_verdict`
                 # stamps this whenever no independent re-run was possible on
@@ -2730,6 +2747,49 @@ def board_doctor_row_state(queue: str, key: str) -> dict:
     return rows.get(_board_doctor_row_key(queue, key), {})
 
 
+def prune_stale_head_sha_counters(
+    queue: str, row_key: str, namespace: str, *, keep_sha: str,
+) -> int:
+    """Drop every persisted *queue*/*row_key* counter under *namespace*
+    whose head-SHA suffix is not *keep_sha* (#4292).
+
+    A per-head-SHA counter is stored as ``f"{row_key}::{namespace}:{sha}"``
+    (see ``coord.board_doctor_policy._ci_infra_rerun_counter_key``) so a
+    fresh commit always starts its own fresh rerun budget. But the row
+    itself (*queue*/*row_key*) stays the SAME stuck row across pushes, so
+    :func:`board_doctor_tracked_rows`/:func:`clear_board_doctor_row` —
+    which key on the row surviving at all — never reach a superseded SHA's
+    counter: the row is still present, just pointed at a newer SHA. Left
+    alone, these pile up forever once a PR gets more than one
+    infra-triaged push. Called every time the current head SHA is
+    resolved, not just when a fresh counter is written, so a row that
+    stays past its rerun cap (never writing a new counter again) still
+    sheds its OLDER superseded entries on the next sweep that reads it.
+
+    Returns the number of counters actually dropped (``0`` on a decode
+    failure or when nothing matched) — best-effort like every other
+    ``board_meta`` write here.
+    """
+    conn = get_connection()
+    dropped = 0
+
+    def _write() -> None:
+        nonlocal dropped
+        rows = _load_board_doctor_rows_raw(conn)
+        prefix = f"{_board_doctor_row_key(queue, row_key)}::{namespace}:"
+        keep_full_key = f"{prefix}{keep_sha}"
+        stale = [k for k in rows if k.startswith(prefix) and k != keep_full_key]
+        if stale:
+            for k in stale:
+                del rows[k]
+            _save_board_doctor_rows_raw(conn, rows)
+        conn.commit()
+        dropped = len(stale)
+
+    retry_on_locked(_write)
+    return dropped
+
+
 def board_doctor_tracked_rows() -> list[tuple[str, str]]:
     """Every ``(queue, key)`` with a persisted convergence counter (#3758).
 
@@ -3016,6 +3076,78 @@ def record_board_doctor_fixit_rebudget_spent(repo_name: str, issue_number: int) 
         sql.upsert(
             conn, "board_meta", ["key", "value"],
             (_BOARD_DOCTOR_FIXIT_REBUDGET_META_KEY, json.dumps(data)),
+            conflict_columns=["key"],
+        )
+        conn.commit()
+
+    retry_on_locked(_write)
+
+
+# #4310: the `resume-cap-stale` cause's own one-shot auto-requeue cap — the
+# identical "at most once per issue, ever, across any number of remove+add
+# cycles" shape :data:`_BOARD_DOCTOR_FIXIT_REBUDGET_META_KEY` already uses,
+# for the identical reason: without it, a row whose `after=` graph reads
+# healthy right now but goes on to re-block and re-cap for some OTHER cause
+# later would get auto-requeued again and again, forever — the exact
+# unbounded loop `coord.board_doctor.resume_cap_stale_for_entry` must never
+# become. A separate `board_meta` key from the fix-it rebudget's, since the
+# two tiers' lifetime budgets are independent of each other.
+_BOARD_DOCTOR_RESUME_CAP_STALE_META_KEY = "board_doctor_resume_cap_stale"
+
+#: Same bound, same rationale, as :data:`BOARD_DOCTOR_FIXIT_REBUDGET_LIMIT`.
+BOARD_DOCTOR_RESUME_CAP_STALE_LIMIT = 1000
+
+
+def _board_doctor_resume_cap_stale_key(repo_name: str, issue_number: int) -> str:
+    return f"{repo_name}#{issue_number}"
+
+
+def _load_board_doctor_resume_cap_stales_raw(conn) -> dict[str, bool]:
+    row = sql.execute(
+        conn, "SELECT value FROM board_meta WHERE key = ?",
+        (_BOARD_DOCTOR_RESUME_CAP_STALE_META_KEY,),
+    ).fetchone()
+    if row is None or not row["value"]:
+        return {}
+    try:
+        data = json.loads(row["value"])
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def board_doctor_resume_cap_stale_spent(repo_name: str, issue_number: int) -> bool:
+    """Has board-doctor's `resume-cap-stale` cause already spent its one
+    lifetime auto-requeue leg on *repo_name*#*issue_number* (#4310)?
+
+    **Local-DB read only** — same limitation as
+    :func:`board_doctor_fixit_rebudget_spent`: this flag lives in
+    ``board_meta`` on the canonical board (the daemon host), so a
+    thin-client read would otherwise see an empty/stale local copy.
+    """
+    _thin_client_local_board_guard("board_doctor_resume_cap_stale_spent")
+    data = _load_board_doctor_resume_cap_stales_raw(get_connection())
+    return bool(data.get(_board_doctor_resume_cap_stale_key(repo_name, issue_number), False))
+
+
+def record_board_doctor_resume_cap_stale_spent(repo_name: str, issue_number: int) -> None:
+    """Mark *repo_name*#*issue_number* as having spent its one lifetime
+    `resume-cap-stale` auto-requeue leg (#4310).
+
+    Idempotent — recording an already-spent issue is a no-op write, not an
+    increment, since this is a boolean flag rather than a count.
+    """
+    conn = get_connection()
+
+    def _write() -> None:
+        data = _load_board_doctor_resume_cap_stales_raw(conn)
+        key = _board_doctor_resume_cap_stale_key(repo_name, issue_number)
+        data[key] = True
+        if len(data) > BOARD_DOCTOR_RESUME_CAP_STALE_LIMIT:
+            data = dict(list(data.items())[-BOARD_DOCTOR_RESUME_CAP_STALE_LIMIT:])
+        sql.upsert(
+            conn, "board_meta", ["key", "value"],
+            (_BOARD_DOCTOR_RESUME_CAP_STALE_META_KEY, json.dumps(data)),
             conflict_columns=["key"],
         )
         conn.commit()
@@ -6062,6 +6194,7 @@ def _merge_smoke_fanout_manifest_locked(
         _build_fanout_running_reason,
         _parse_fanout_manifest,
         environmental_smoke_legs,
+        smoke_timeout_retried_capability_sets,
     )
 
     with _SMOKE_FANOUT_MANIFEST_LOCK:
@@ -6117,6 +6250,14 @@ def _merge_smoke_fanout_manifest_locked(
             leg_manifest,
             total_partitions=total_partitions,
             prior_env_legs=environmental_smoke_legs(current_reason),
+            # #4301 review: this write is the only rewrite of the parent's
+            # `test_reason` between `finalize_smoke_fanout` stamping
+            # `SMOKE_TIMEOUT_RETRY_MARKER` and the retried leg's own
+            # eventual verdict — carry the already-retried capability-set
+            # tags forward the same way `prior_env_legs` is, or the marker
+            # is erased and a second low-load timeout is indistinguishable
+            # from a first one.
+            retried_tags=smoke_timeout_retried_capability_sets(current_reason),
         )
         _record_test_verdict_local(
             assignment_id=assignment_id,

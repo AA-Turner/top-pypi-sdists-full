@@ -37,6 +37,9 @@ class CampaignSiteSourceMapping:
             json_consent (str | Unset):
             skip_col (str | Unset):
             skip_values (list[str] | Unset):
+            only_col (str | Unset): With `only_value`: read only the rows whose column equals the value (an SQL equality),
+                for plugins that keep entries in a shared table (Ninja Forms, Flamingo: `posts` of one `post_type`).
+            only_value (str | Unset):
             eav (CampaignSiteSourceMappingEav | Unset):
     """
 
@@ -55,6 +58,8 @@ class CampaignSiteSourceMapping:
     json_consent: str | Unset = UNSET
     skip_col: str | Unset = UNSET
     skip_values: list[str] | Unset = UNSET
+    only_col: str | Unset = UNSET
+    only_value: str | Unset = UNSET
     eav: CampaignSiteSourceMappingEav | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -92,6 +97,10 @@ class CampaignSiteSourceMapping:
         skip_values: list[str] | Unset = UNSET
         if not isinstance(self.skip_values, Unset):
             skip_values = self.skip_values
+
+        only_col = self.only_col
+
+        only_value = self.only_value
 
         eav: dict[str, Any] | Unset = UNSET
         if not isinstance(self.eav, Unset):
@@ -132,6 +141,10 @@ class CampaignSiteSourceMapping:
             field_dict["skip_col"] = skip_col
         if skip_values is not UNSET:
             field_dict["skip_values"] = skip_values
+        if only_col is not UNSET:
+            field_dict["only_col"] = only_col
+        if only_value is not UNSET:
+            field_dict["only_value"] = only_value
         if eav is not UNSET:
             field_dict["eav"] = eav
 
@@ -172,6 +185,10 @@ class CampaignSiteSourceMapping:
 
         skip_values = cast(list[str], d.pop("skip_values", UNSET))
 
+        only_col = d.pop("only_col", UNSET)
+
+        only_value = d.pop("only_value", UNSET)
+
         _eav = d.pop("eav", UNSET)
         eav: CampaignSiteSourceMappingEav | Unset
         if isinstance(_eav, Unset):
@@ -195,6 +212,8 @@ class CampaignSiteSourceMapping:
             json_consent=json_consent,
             skip_col=skip_col,
             skip_values=skip_values,
+            only_col=only_col,
+            only_value=only_value,
             eav=eav,
         )
 

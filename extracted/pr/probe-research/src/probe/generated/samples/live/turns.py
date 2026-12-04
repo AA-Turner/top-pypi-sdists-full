@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, Field
 
+from probe.generated.text import keep_text_end
 from ..record import Record
 from ..samples import MAX_KEY_CHARS
 
@@ -18,9 +19,8 @@ MAX_LIVE_TURN_BYTES = 64 * 1024
 
 
 def check_live_turn_text(value: str) -> str:
-    if len(value.encode("utf-8")) > MAX_LIVE_TURN_BYTES:
-        raise ValueError("a live turn is over 64 KiB: cut it, keeping the end")
-    return value
+    """Cut, never refused (D20): the turn's last 64 KiB."""
+    return keep_text_end(value, MAX_LIVE_TURN_BYTES)
 
 
 LiveTurnText = Annotated[str, AfterValidator(check_live_turn_text)]

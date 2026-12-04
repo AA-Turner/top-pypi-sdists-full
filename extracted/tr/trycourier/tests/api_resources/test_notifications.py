@@ -455,7 +455,10 @@ class TestNotifications:
     def test_method_put_content(self, client: Courier) -> None:
         notification = client.notifications.put_content(
             id="id",
-            content={"elements": [{}]},
+            content={
+                "elements": [{}],
+                "version": "2022-01-01",
+            },
         )
         assert_matches_type(NotificationContentMutationResponse, notification, path=["response"])
 
@@ -519,7 +522,10 @@ class TestNotifications:
     def test_raw_response_put_content(self, client: Courier) -> None:
         response = client.notifications.with_raw_response.put_content(
             id="id",
-            content={"elements": [{}]},
+            content={
+                "elements": [{}],
+                "version": "2022-01-01",
+            },
         )
 
         assert response.is_closed is True
@@ -532,7 +538,10 @@ class TestNotifications:
     def test_streaming_response_put_content(self, client: Courier) -> None:
         with client.notifications.with_streaming_response.put_content(
             id="id",
-            content={"elements": [{}]},
+            content={
+                "elements": [{}],
+                "version": "2022-01-01",
+            },
         ) as response:
             assert not response.is_closed
             assert response.http_request.headers.get("X-Stainless-Lang") == "python"
@@ -548,7 +557,10 @@ class TestNotifications:
         with pytest.raises(ValueError, match=r"Expected a non-empty value for `id` but received ''"):
             client.notifications.with_raw_response.put_content(
                 id="",
-                content={"elements": [{}]},
+                content={
+                    "elements": [{}],
+                    "version": "2022-01-01",
+                },
             )
 
     @pytest.mark.skip(reason="Mock server tests are disabled")
@@ -640,7 +652,26 @@ class TestNotifications:
         notification = client.notifications.put_locale(
             locale_id="localeId",
             id="id",
-            elements=[{"id": "elem_1"}, {"id": "elem_2"}],
+            elements=[
+                {
+                    "id": "elem_1",
+                    "content": "Hola {{data.name}}.",
+                    "elements": [{"foo": "bar"}],
+                    "href": "href",
+                    "raw": {"foo": "bar"},
+                    "src": "src",
+                    "title": "title",
+                },
+                {
+                    "id": "elem_2",
+                    "content": "content",
+                    "elements": [{"foo": "bar"}],
+                    "href": "href",
+                    "raw": {"foo": "bar"},
+                    "src": "src",
+                    "title": "Bienvenido!",
+                },
+            ],
             state="DRAFT",
         )
         assert_matches_type(NotificationContentMutationResponse, notification, path=["response"])
@@ -1334,7 +1365,10 @@ class TestAsyncNotifications:
     async def test_method_put_content(self, async_client: AsyncCourier) -> None:
         notification = await async_client.notifications.put_content(
             id="id",
-            content={"elements": [{}]},
+            content={
+                "elements": [{}],
+                "version": "2022-01-01",
+            },
         )
         assert_matches_type(NotificationContentMutationResponse, notification, path=["response"])
 
@@ -1398,7 +1432,10 @@ class TestAsyncNotifications:
     async def test_raw_response_put_content(self, async_client: AsyncCourier) -> None:
         response = await async_client.notifications.with_raw_response.put_content(
             id="id",
-            content={"elements": [{}]},
+            content={
+                "elements": [{}],
+                "version": "2022-01-01",
+            },
         )
 
         assert response.is_closed is True
@@ -1411,7 +1448,10 @@ class TestAsyncNotifications:
     async def test_streaming_response_put_content(self, async_client: AsyncCourier) -> None:
         async with async_client.notifications.with_streaming_response.put_content(
             id="id",
-            content={"elements": [{}]},
+            content={
+                "elements": [{}],
+                "version": "2022-01-01",
+            },
         ) as response:
             assert not response.is_closed
             assert response.http_request.headers.get("X-Stainless-Lang") == "python"
@@ -1427,7 +1467,10 @@ class TestAsyncNotifications:
         with pytest.raises(ValueError, match=r"Expected a non-empty value for `id` but received ''"):
             await async_client.notifications.with_raw_response.put_content(
                 id="",
-                content={"elements": [{}]},
+                content={
+                    "elements": [{}],
+                    "version": "2022-01-01",
+                },
             )
 
     @pytest.mark.skip(reason="Mock server tests are disabled")
@@ -1519,7 +1562,26 @@ class TestAsyncNotifications:
         notification = await async_client.notifications.put_locale(
             locale_id="localeId",
             id="id",
-            elements=[{"id": "elem_1"}, {"id": "elem_2"}],
+            elements=[
+                {
+                    "id": "elem_1",
+                    "content": "Hola {{data.name}}.",
+                    "elements": [{"foo": "bar"}],
+                    "href": "href",
+                    "raw": {"foo": "bar"},
+                    "src": "src",
+                    "title": "title",
+                },
+                {
+                    "id": "elem_2",
+                    "content": "content",
+                    "elements": [{"foo": "bar"}],
+                    "href": "href",
+                    "raw": {"foo": "bar"},
+                    "src": "src",
+                    "title": "Bienvenido!",
+                },
+            ],
             state="DRAFT",
         )
         assert_matches_type(NotificationContentMutationResponse, notification, path=["response"])

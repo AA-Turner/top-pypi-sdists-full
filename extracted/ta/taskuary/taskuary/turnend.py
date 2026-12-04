@@ -45,13 +45,25 @@ def file(store, tid: int, sid: str, road: str, reply: str, paths=(), trace=None,
         woke = general.woke_for_silence(s, reply, getattr(s, 'owned', False))
         if not woke and judge:
             general._act(store, tid, 'reading how the turn ended', hooks.judge_ended, store, tid, sid, reply[:4000], then=s.wake, summ=summ, jobs=jobs)
-    rid = store.add_comment(tid, 'assistant', general.ASSISTANT_TYPE, reply) if answer else None
+    rid = general.file_summary(store, tid, summ, reply if answer else None)      # ...its answer and its summary, one step
     if rid is not None: kept(store, tid, rid, trace or [], t0 or time.time())
-    general.file_summary(store, tid, summ, rid)
     cards = [c['id'] for c in card.waiting(store, tid) if c['state'] == 'pending']
-    return {'end': 'needs_him' if asks or signing or cards else 'working' if woke else 'done', 'filed': rid, 'cards': cards, 'reply': reply, 'summ': summ}
+    end = 'needs_him' if asks or signing or cards else 'working' if woke else 'done'
+    # ...AND ITS BROWSER CLOSES AS IT ENDS, on every road (the walk, 2026-12-02: a finished turn's tabs - a posted page, a portal's last page -
+    # stood open until the next turn began, if one ever did) - where a card or a step still waits only its stray tabs go (browserview.done_with)
+    if end == 'done': threading.Thread(target=browserview.done_with, args=(store, tid, sid), daemon=True, name=f'tidy-end-{tid}').start()
+    elif cards and sid: browserview.LEFT[int(tid)] = sid             # ...under a card: it closes once his press ends the row (browserview.row_over)
+    return {'end': end, 'filed': rid, 'cards': cards, 'reply': reply, 'summ': summ}
 
 
+def opening(steps: list) -> bool:
+    """Did a turn of `steps` say its words only BEFORE its work - nothing after its first step (its own plumbing, conversation.machinery, is no
+    step)? Then those words are its opening - "I'll check..." - and no answer. Words after work began are what it found, wherever its card
+    and its end_turn come after them (words first, the card at the turn's end). False for a turn that did no work: its words are all of it."""
+    from .conversation import machinery
+    began = next((i for i, s in enumerate(steps) if s.get('k') == 'tool' and not machinery(s)), None)
+    return began is not None and not any(_spoken(s) for s in steps[began + 1:])
+def _spoken(s: dict) -> bool: return s.get('k') == 'said' and bool(str(s.get('text') or '').strip())
 def kept(store, tid: int, rid: int, trace: list, t0: float) -> None:
     "The files the turn filed as answer `rid` wrote, kept as it left them; the tasks sharing them told; its steps kept under it."
     from . import outputs, sessionrecord, sharedfiles
@@ -115,6 +127,6 @@ def close_row(store, tid: int, key: str, state: str) -> bool:
     from . import chatlog
     with store.lock:
         if not ((row := chatlog._row(store, tid, key)) and close_row_(store, row, state)): return False
-        chatlog._bump(store, tid); store.cx.commit()
+        store.cx.commit()
     chatlog._poke(store, tid)
     return True

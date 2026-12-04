@@ -27,6 +27,7 @@ from .runs import (
     get_resume_folder, get_external_id, get_names, get_rewind_step, get_run_config, get_run_name, read_resume_step,
 )
 from .training import EvalPoints, build_training_plan
+from .wrapping import bind_guard
 from .trainers import FAMILIES, RollouterFamily, TrainerFamily, TrainerWraps, build_mapper, count_environment_tasks
 
 #: The producer the verl training process writes samples as.
@@ -53,17 +54,21 @@ class VerlSession:
         self.run = run
         self.is_owner = is_owner
         self.guard = _rl_owner.HookGuard("verl")
+        self.guard.bind(run)
+        bind_guard(run)  # the wraps' own guard (`wrapping.GUARD`) counts on this run too
         self.samples = run.samples.as_producer(ROLLOUTER_PRODUCER if is_rollouter else PRODUCER)
         self.recorder = VerlRecorder(self.samples, floor=floor, is_eval_only=is_rollouter)
         #: Each `data_source` the rows name, registered once per run as a `verl` environment (D9).
         self.environments = RunEnvironments(run, provider=Provider.VERL)
         self.phases = None if is_rollouter else PhaseClock()
+        if self.phases is not None:
+            self.phases.losses.bind(run)
         self.wraps = TrainerWraps(get_active_session)
         #: Each validation pass's per-sample eval values (`training/driver.py`).
         self.eval_points = EvalPoints(self.samples)
         #: Fails open for the per-sample metrics calls, saying what a failure costs them (`training/`).
         self.training_guard = TrainingGuard("verl")
-        self._is_rollouter = is_rollouter
+        self.is_rollouter = is_rollouter
         self._trainers: set[int] = set()
         self._is_finished = False
         self._is_hooks_checked = False
@@ -78,7 +83,7 @@ class VerlSession:
         total_steps = family.get_total_steps(trainer)
         self.recorder.plan_steps(total_steps)
         trainer_facts.send_total_steps(self.run, total_steps)
-        if not self._is_rollouter:  # what the worker ranks send per sample, and what they cannot (T3)
+        if not self.is_rollouter:  # what the worker ranks send per sample, and what they cannot (T3)
             self.samples.plan(training=build_training_plan(getattr(trainer, "config", None),
                                                            family.get_unsupported(trainer)))  # fmt: skip
         unsupported = build_unsupported(getattr(trainer, "config", None), getattr(trainer, "tokenizer", None))
@@ -127,9 +132,10 @@ class VerlSession:
         uri = folder if "://" in folder else local_file_uri(os.path.abspath(folder))
         self.recorder.record_checkpoint(step, {"uri": uri, "step": step})
 
-    def finish(self, status: str) -> None:
+    def finish(self, status: str, *, flush_timeout: float | None = None) -> None:
         """This producer's end: what it holds journaled; its lease released (the launcher closes the run), or the
-        run closed behind the close barrier when this process opened it."""
+        run closed behind the close barrier when this process opened it. ``flush_timeout`` caps a joined run's wait
+        for its outbox (the rest drains behind a `draining` lease)."""
         global _ACTIVE
         if self._is_finished:
             return
@@ -141,7 +147,7 @@ class VerlSession:
         if self.is_owner:
             _rl_owner.close_run(self.run, self.samples, final_step=final_step, should_finish=True, status=status)
         else:
-            self.run.finish(status)
+            self.run.finish(status, flush_timeout=flush_timeout)
 
 
 def get_session_key(config: Any, init_kwargs: Mapping[str, Any]) -> str | None:
@@ -192,10 +198,13 @@ def start_session(project_name: Any, experiment_name: Any, config: Any) -> VerlS
         return session
 
 
-def start_rollouter_session(owner: Any) -> VerlSession | None:
+def start_rollouter_session(owner: Any, *, should_capture_logs: bool = True,
+                            should_wait_for_server: bool = True) -> VerlSession | None:
     """The fully async rollouter's session, when ``owner`` is the rollouter and this process joins a launcher's run
     (`PROBE_RUN_ID`): its validation passes are recorded here, the trainer never sees their samples. None for any
-    other owner, or when this process already records."""
+    other owner, or when this process already records. ``should_capture_logs`` and ``should_wait_for_server`` off
+    for a join after the first session finished (`RollouterEnd`): the first already kept this process's log, and
+    the join must not depend on the server (`attach_producer`)."""
     global _ACTIVE
     with _START_LOCK:
         if _ACTIVE is not None or owner is None or not RollouterFamily().is_base_of(type(owner)):
@@ -207,11 +216,70 @@ def start_rollouter_session(owner: Any) -> VerlSession | None:
         from probe.sdk.run.samples import attach_producer
 
         init_kwargs = dict(_INIT_KWARGS)
-        run = attach_producer(ROLLOUTER_PRODUCER, client=init_kwargs.get("client"), should_sample_hardware=False)
+        run = attach_producer(ROLLOUTER_PRODUCER, client=init_kwargs.get("client"), should_sample_hardware=False,
+                              should_capture_logs=should_capture_logs, should_wait_for_server=should_wait_for_server)
         session = VerlSession(run, is_owner=False, is_rollouter=True)
         session.wraps.install()
         _ACTIVE = session
         return session
+
+
+class RollouterEnd:
+    """When the fully async rollouter's session finishes (N1, D30). Not when its `fit` returns: the trainer's last
+    validation pass runs in this process after that (`fully_async_trainer.py:529-533`). At that return when no pass
+    runs, else at the pass's end; a pass after it joins again and finishes at its own end. Ray kills the actor before
+    its exit hooks, so only a finished session's lease reads `draining`, which the launcher's close waits on."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._is_generation_over = False
+        self._passes = 0
+        self._status = "completed"  # the release's verdict: "failed" once the generation or a pass failed
+
+    def end_generation(self, status: str) -> None:
+        """The rollouter's generation ended (its `fit` is returning)."""
+        with self._lock:
+            self._is_generation_over = True
+            self._record_status(status)
+            if not self._passes:
+                _finish_rollouter(self._status)
+
+    def begin_pass(self, owner: Any) -> None:
+        """A validation pass starts: past the generation's end, with the session finished, it joins again, sending
+        nothing first (a server down then must not leave the pass unrecorded, N2)."""
+        with self._lock:
+            self._passes += 1
+            if self._is_generation_over and _ACTIVE is None:
+                start_rollouter_session(owner, should_capture_logs=False, should_wait_for_server=False)
+
+    def end_pass(self, status: str) -> None:
+        """A validation pass ended (``status``: how), recorded: past the generation's end, the session finishes
+        behind it."""
+        with self._lock:
+            self._passes = max(0, self._passes - 1)
+            self._record_status(status)
+            if self._is_generation_over and not self._passes:
+                _finish_rollouter(self._status)
+
+    def _record_status(self, status: str) -> None:
+        if status != "completed":
+            self._status = status
+
+
+#: This process's rollouter end (one rollouter per actor process).
+ROLLOUTER_END = RollouterEnd()
+#: How long a rollouter finish waits for its outbox, holding verl's validation call (the finish's own default is
+#: 600 s); the rest drains behind its `draining` lease, which the launcher's close waits on (D30).
+ROLLOUTER_FINISH_SECONDS = 10.0
+
+
+def _finish_rollouter(status: str) -> None:
+    session = _ACTIVE
+    if session is not None and session.is_rollouter:
+        from probe.sdk.run.samples import wait_for_lease
+
+        wait_for_lease(session.run, ROLLOUTER_FINISH_SECONDS)  # a joined lease releases as draining, not unknown
+        session.finish(status, flush_timeout=ROLLOUTER_FINISH_SECONDS)
 
 
 def get_active_session() -> VerlSession | None:

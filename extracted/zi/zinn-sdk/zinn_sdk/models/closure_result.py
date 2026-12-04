@@ -26,6 +26,11 @@ class ClosureResult:
         trials_canceled (list[UUID]): The organization's own trials that were still active and were cancelled with it. A
             cancelled trial is final and its product line stays used, so closing an account never earns a second trial.
             Converted, expired and switched trials are left as they were.
+        orders_canceled (list[UUID]): The organization's own unpaid orders (draft, awaiting payment or payment failed)
+            cancelled with it, so a closed account has no order left to pay. An order paid while the closure ran is left
+            paid. Orders are not debts: an unpaid invoice stops the closure before this step (409).
+        carts_abandoned (list[UUID]): The organization's own open baskets marked abandoned with it, so a closed account
+            is never sent a basket reminder.
         dns_zones_deleted (list[UUID]): The organization's DNS zone records (our mirror of each zone, with its records)
             deleted with it. A zone the platform created for a site being torn down is kept until that site's teardown has
             removed the zone itself, then deleted too. DNS zones at the customer's own provider are not touched.
@@ -41,6 +46,8 @@ class ClosureResult:
     domains_retained: list[UUID]
     renewals_stopped: list[UUID]
     trials_canceled: list[UUID]
+    orders_canceled: list[UUID]
+    carts_abandoned: list[UUID]
     dns_zones_deleted: list[UUID]
     failures: list[list[str]]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -73,6 +80,16 @@ class ClosureResult:
             trials_canceled_item = str(trials_canceled_item_data)
             trials_canceled.append(trials_canceled_item)
 
+        orders_canceled = []
+        for orders_canceled_item_data in self.orders_canceled:
+            orders_canceled_item = str(orders_canceled_item_data)
+            orders_canceled.append(orders_canceled_item)
+
+        carts_abandoned = []
+        for carts_abandoned_item_data in self.carts_abandoned:
+            carts_abandoned_item = str(carts_abandoned_item_data)
+            carts_abandoned.append(carts_abandoned_item)
+
         dns_zones_deleted = []
         for dns_zones_deleted_item_data in self.dns_zones_deleted:
             dns_zones_deleted_item = str(dns_zones_deleted_item_data)
@@ -94,6 +111,8 @@ class ClosureResult:
                 "domains_retained": domains_retained,
                 "renewals_stopped": renewals_stopped,
                 "trials_canceled": trials_canceled,
+                "orders_canceled": orders_canceled,
+                "carts_abandoned": carts_abandoned,
                 "dns_zones_deleted": dns_zones_deleted,
                 "failures": failures,
             }
@@ -141,6 +160,20 @@ class ClosureResult:
 
             trials_canceled.append(trials_canceled_item)
 
+        orders_canceled = []
+        _orders_canceled = d.pop("orders_canceled")
+        for orders_canceled_item_data in _orders_canceled:
+            orders_canceled_item = UUID(orders_canceled_item_data)
+
+            orders_canceled.append(orders_canceled_item)
+
+        carts_abandoned = []
+        _carts_abandoned = d.pop("carts_abandoned")
+        for carts_abandoned_item_data in _carts_abandoned:
+            carts_abandoned_item = UUID(carts_abandoned_item_data)
+
+            carts_abandoned.append(carts_abandoned_item)
+
         dns_zones_deleted = []
         _dns_zones_deleted = d.pop("dns_zones_deleted")
         for dns_zones_deleted_item_data in _dns_zones_deleted:
@@ -162,6 +195,8 @@ class ClosureResult:
             domains_retained=domains_retained,
             renewals_stopped=renewals_stopped,
             trials_canceled=trials_canceled,
+            orders_canceled=orders_canceled,
+            carts_abandoned=carts_abandoned,
             dns_zones_deleted=dns_zones_deleted,
             failures=failures,
         )

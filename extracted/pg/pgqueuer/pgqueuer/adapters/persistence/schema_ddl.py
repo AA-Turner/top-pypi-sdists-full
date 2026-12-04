@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import textwrap
 from collections.abc import Generator
 from typing import assert_never
 
@@ -16,14 +17,18 @@ from pgqueuer.domain.schema.model import (
     Table,
     Trigger,
 )
-from pgqueuer.domain.schema.statistics import UNIQUE_COUNT_KEY, unique_count_name
+from pgqueuer.domain.schema.statistics import unique_count_key, unique_count_name
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import IndexName, TableName
 
-try:
-    from pgqueuer._version import version as VERSION  # noqa: N812 - module constant
-except ImportError:  # Source checkout without a build; the header says so.
-    VERSION = "0.0.0"
+
+def version() -> str:
+    """Return the installed release, or 0.0.0 in a source checkout without a build."""
+    try:
+        from pgqueuer._version import version as release  # noqa: PLC0415 - the build writes it
+    except ImportError:  # Source checkout without a build; the header says so.
+        return "0.0.0"
+    return release
 
 
 def spelled(value: str, settings: DBSettings) -> str:
@@ -104,7 +109,7 @@ def render_trigger(entry: Trigger, settings: DBSettings, *, replace: bool = Fals
 def provenance(settings: DBSettings) -> str:
     """Names the release and the settings that shaped the statements below it."""
     return (
-        f"-- pgqueuer {VERSION} -- prefix={settings.prefix!r} "
+        f"-- pgqueuer {version()} -- prefix={settings.prefix!r} "
         f"schema={settings.db_schema!r} durability={settings.durability.value}"
     )
 
@@ -158,6 +163,21 @@ def redefined_indexes(settings: DBSettings) -> tuple[IndexName, ...]:
     )
 
 
+def guarded(condition: str, statement: str) -> str:
+    """Run *statement* only when *condition* is true.
+
+    DDL that changes nothing still locks its table, and every enqueue waits
+    behind that lock. The catalog read in *condition* takes no such lock.
+    """
+    body = textwrap.indent(statement, " " * 8)
+    return f"""DO $$
+BEGIN
+    IF {condition} THEN
+{body}
+    END IF;
+END $$;"""
+
+
 def converge_namespace(settings: DBSettings) -> Generator[str, None, None]:
     if settings.db_schema:
         yield f"CREATE SCHEMA IF NOT EXISTS {settings.db_schema};"
@@ -192,10 +212,9 @@ def retirement_note(table: Table, settings: DBSettings) -> str:
 
 
 def converge_tables(schema: Schema, settings: DBSettings) -> Generator[str, None, None]:
-    """Create absent tables, then add absent plain columns to the rest.
+    """Create absent tables, add absent plain columns, and converge column defaults.
 
-    ``ADD COLUMN`` cannot introduce a serial primary key, and ``SET DEFAULT`` is
-    catalog-only, so re-stating a default costs nothing and converges its spelling.
+    ``ADD COLUMN`` cannot introduce a serial primary key.
     """
     for table in schema.tables:
         qualified = settings.qualify(table.name)
@@ -203,12 +222,24 @@ def converge_tables(schema: Schema, settings: DBSettings) -> Generator[str, None
         for column in table.columns:
             if column.kind != "plain":
                 continue
+            found = f"""FROM information_schema.columns
+        WHERE table_schema = {settings.schema_expr}
+          AND table_name = '{table.name}'
+          AND column_name = '{column.name}'"""
             rendered_column = render_column(column, settings)
-            yield f"ALTER TABLE {qualified} ADD COLUMN IF NOT EXISTS {rendered_column};"
+            yield guarded(
+                f"NOT EXISTS (SELECT 1 {found})",
+                f"ALTER TABLE {qualified} ADD COLUMN IF NOT EXISTS {rendered_column};",
+            )
             if column.default is not None:
-                yield (
+                # pg_get_expr qualifies the enum when the schema is not on search_path.
+                # Remove the schema name, as unqualify() does.
+                installed = f"replace(column_default, {settings.schema_expr} || '.', '')"
+                declared = column.default.replace("'", "''")
+                yield guarded(
+                    f"(SELECT {installed} {found}) IS DISTINCT FROM '{declared}'",
                     f"ALTER TABLE {qualified} ALTER COLUMN {column.name} "
-                    f"SET DEFAULT {spelled(column.default, settings)};"
+                    f"SET DEFAULT {spelled(column.default, settings)};",
                 )
 
 
@@ -223,7 +254,8 @@ BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.columns
                WHERE table_schema = {settings.schema_expr}
                  AND table_name = '{entry.table}'
-                 AND column_name = '{entry.column}') THEN
+                 AND column_name = '{entry.column}'
+                 AND is_nullable = 'NO') THEN
         ALTER TABLE {settings.qualify(entry.table)}
             ALTER COLUMN {entry.column} DROP NOT NULL;
     END IF;
@@ -263,7 +295,7 @@ def collapse_statistics(settings: DBSettings) -> str:
            sum(count) OVER bucket AS total,
            row_number() OVER (bucket ORDER BY id) AS position
     FROM {stats}
-    WINDOW bucket AS (PARTITION BY {UNIQUE_COUNT_KEY})
+    WINDOW bucket AS (PARTITION BY {unique_count_key()})
 ), merged AS (
     UPDATE {stats} AS kept SET count = ranked.total
     FROM ranked
@@ -309,15 +341,33 @@ def converge_indexes(schema: Schema, settings: DBSettings) -> Generator[str, Non
     for entry in schema.indexes:
         if entry.name in changed:
             yield drop_redefined_index(entry, settings)
-        yield render_index(entry, settings, if_not_exists=True)
+        yield guarded(
+            f"""NOT EXISTS (SELECT 1 FROM pg_indexes
+        WHERE schemaname = {settings.schema_expr}
+          AND indexname = '{entry.name}')""",
+            render_index(entry, settings, if_not_exists=True),
+        )
 
 
 def converge_routines(schema: Schema, settings: DBSettings) -> Generator[str, None, None]:
     for function in schema.functions:
         yield render_function(function, settings, replace=True)
     for trigger in schema.triggers:
-        yield f"DROP TRIGGER IF EXISTS {trigger.name} ON {settings.qualify(trigger.table)};"
-        yield render_trigger(trigger, settings)
+        # The guard compares what inspect() reads: name, table and function.
+        yield guarded(
+            f"""NOT EXISTS (
+        SELECT 1
+        FROM pg_trigger trigger_info
+        JOIN pg_class table_class ON table_class.oid = trigger_info.tgrelid
+        JOIN pg_namespace namespace ON namespace.oid = table_class.relnamespace
+        JOIN pg_proc function_info ON function_info.oid = trigger_info.tgfoid
+        WHERE namespace.nspname = {settings.schema_expr}
+          AND trigger_info.tgname = '{trigger.name}'
+          AND table_class.relname = '{trigger.table}'
+          AND function_info.proname = '{trigger.function}'
+    )""",
+            render_trigger(trigger, settings, replace=True),
+        )
 
 
 def widen_id_column(table: TableName, settings: DBSettings) -> str:
@@ -336,13 +386,15 @@ END $$;"""
 def widen_id_sequence(table: TableName, settings: DBSettings) -> str:
     """Widen a legacy int4 sequence, which ``ALTER COLUMN TYPE`` leaves capped.
 
-    ``AS BIGINT`` is a no-op on an already wide sequence, so it needs no guard.
+    A no-op ``ALTER SEQUENCE`` still locks the sequence, and every ``nextval()`` waits behind it.
     """
     return f"""DO $$
 DECLARE
     seq TEXT := pg_get_serial_sequence('{settings.qualify(table)}', 'id');
 BEGIN
-    IF seq IS NOT NULL THEN
+    IF seq IS NOT NULL
+       AND (SELECT seqtypid FROM pg_sequence WHERE seqrelid = seq::regclass)
+           <> 'bigint'::regtype THEN
         EXECUTE format('ALTER SEQUENCE %s AS BIGINT', seq);
     END IF;
 END $$;"""

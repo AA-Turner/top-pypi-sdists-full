@@ -101,6 +101,7 @@ def pull_all_children_of_node(session: Session, df, node_id, node_full_path, wor
     if search_results is None or len(search_results) == 0:
         return df
 
+    search_results = search_results.drop(columns=['Previous Data ID'], errors='ignore')
     if item_ids_to_ignore is not None:
         search_results = search_results[~search_results['ID'].isin(item_ids_to_ignore)]
         if len(search_results) == 0:

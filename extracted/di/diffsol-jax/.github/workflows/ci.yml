@@ -19,74 +19,84 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
       - name: Ruff check
         run: uvx ruff check .
       - name: Ruff format check
         run: uvx ruff format --check .
-      - name: Cargo fmt
-        run: cargo fmt --all -- --check
-      - name: Install jax (build dependency)
-        run: |
-          uv venv .venv --python 3.11
-          uv pip install --python .venv "jax>=0.4.31"
-      - name: Cargo clippy
-        env:
-          PYO3_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: cargo clippy --all-targets -- -D warnings
 
-  wheels:
-    name: Wheels (${{ matrix.platform.runner }})
-    runs-on: ${{ matrix.platform.runner }}
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        platform:
-          - runner: ubuntu-22.04
-            target: x86_64
-          - runner: macos-14
-            target: arm64
-          - runner: windows-latest
-            target: AMD64
+        os: [ubuntu-22.04, macos-15]
     steps:
       - uses: actions/checkout@v4
-      - name: Build wheels
-        uses: pypa/cibuildwheel@v2.21.3
-        env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-*"
-          CIBW_SKIP: "*-musllinux_*"
-          CIBW_ARCHS_LINUX: ${{ matrix.platform.target }}
-          CIBW_ARCHS_MACOS: ${{ matrix.platform.target }}
-          CIBW_ARCHS_WINDOWS: ${{ matrix.platform.target }}
-          CIBW_BUILD_VERBOSITY: "1"
-          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
-          CIBW_BEFORE_ALL_LINUX: "curl https://sh.rustup.rs -sSf | sh -s -- --default-toolchain stable -y"
-          CIBW_ENVIRONMENT_LINUX: 'PATH="$PATH:$HOME/.cargo/bin" RUSTFLAGS="-C linker-features=-lld"'
-          CIBW_ENVIRONMENT_MACOS: 'PATH="$PATH:$HOME/.cargo/bin" MACOSX_DEPLOYMENT_TARGET=14.0'
-      - name: Upload wheels
+      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Python environment
+        run: uv sync --no-default-groups --group test --extra cpu
+      - name: Build libdiffsol_jax
+        run: cargo build --release
+      - name: Run tests
+        run: .venv/bin/python -m pytest tests -q
+
+  wheels-linux:
+    name: Wheel (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build wheel
+        run: uv build --wheel --out-dir wheelhouse
+      - name: Repair wheel for manylinux
+        run: uvx auditwheel repair wheelhouse/*.whl -w dist
+      - name: Test wheel on each supported Python (the py3-none wheel has no CPython ABI)
+        run: |
+          whl=(dist/*.whl)
+          for py in 3.12 3.13; do
+            uv venv "wheel-venv-$py" --python "$py"
+            uv pip install --python "wheel-venv-$py/bin/python" "${whl}[cpu]" pytest
+            cp -r tests "$RUNNER_TEMP/tests-$py"
+            "$GITHUB_WORKSPACE/wheel-venv-$py/bin/python" -m pytest "$RUNNER_TEMP/tests-$py" -q
+          done
+      - name: Upload wheel
         uses: actions/upload-artifact@v4
         with:
-          name: wheels-${{ matrix.platform.runner }}-${{ matrix.platform.target }}
-          path: ./wheelhouse/*.whl
+          name: wheels-ubuntu-22.04
+          path: dist/*.whl
+
+  wheels-macos:
+    name: Wheel (macos-15)
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Test wheel (cp311)
-        shell: bash
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build wheel
+        run: uv build --wheel --out-dir dist
+      - name: Test wheel on each supported Python (the py3-none wheel has no CPython ABI)
         run: |
-          uv venv .venv --python 3.11
-          uv pip install --python .venv "$(echo ./wheelhouse/*cp311*.whl)"
-          uv pip install --python .venv --group dev
-          if [ -d .venv/bin ]; then PY=.venv/bin/python; else PY=.venv/Scripts/python; fi
-          "$PY" -m pytest -s -v
-      - name: Test wheel (cp313)
-        shell: bash
-        run: |
-          uv venv .venv313 --python 3.13
-          uv pip install --python .venv313 "$(echo ./wheelhouse/*cp313*.whl)"
-          uv pip install --python .venv313 --group dev
-          if [ -d .venv313/bin ]; then PY=.venv313/bin/python; else PY=.venv313/Scripts/python; fi
-          "$PY" -m pytest -s -v
+          whl=(dist/*.whl)
+          for py in 3.12 3.13; do
+            uv venv "wheel-venv-$py" --python "$py"
+            uv pip install --python "wheel-venv-$py/bin/python" "${whl}[cpu]" pytest
+            cp -r tests "$RUNNER_TEMP/tests-$py"
+            "$GITHUB_WORKSPACE/wheel-venv-$py/bin/python" -m pytest "$RUNNER_TEMP/tests-$py" -q
+          done
+      - name: Upload wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-macos-15
+          path: dist/*.whl
 
   sdist:
     name: Source distribution
@@ -106,7 +116,7 @@ jobs:
     name: Release
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [lint, wheels, sdist]
+    needs: [lint, test, wheels-linux, wheels-macos, sdist]
     environment: pypi
     permissions:
       id-token: write

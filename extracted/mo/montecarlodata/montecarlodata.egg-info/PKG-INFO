@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: montecarlodata
-Version: 0.177.0
+Version: 0.178.0
 Summary: Monte Carlo's CLI
 Home-page: https://www.montecarlodata.com/
 Author: Monte Carlo Data, Inc
@@ -188,6 +188,19 @@ To publish a new release, navigate to [Releases](https://github.com/monte-carlo-
 - Leave "Set as the latest release" checked
 - Click "Publish release"
 - CircleCI will take care of publishing a new package to [PyPI](https://pypi.org/project/montecarlodata/) and generating documentation.
+- A GitHub Actions workflow opens a pull request in `monte-carlo-data/docs-website` with the updated command reference for ReadMe; see below.
+
+### CLI reference in ReadMe
+
+On each `v*` release tag, the `.github/workflows/publish-readme-reference.yml` workflow writes the command reference into `monte-carlo-data/docs-website`, the repository ReadMe syncs docs.getmontecarlo.com from. The pages are generated from the CLI's help text by `docs/readme_reference.py`. The workflow opens a pull request into the live docs branch (`v3.5`, or the repository variable `README_DOCS_BRANCH` if set). ReadMe's Ask AI answers CLI questions from these pages.
+
+The workflow merges that pull request only while the repository variable `README_AUTO_MERGE` is `true`, and only after the release is on PyPI. Otherwise, review and merge the pull request in docs-website by hand.
+
+The workflow can also be run from the Actions tab ("Publish CLI reference to ReadMe"). It leaves the pull request open unless `merge` is ticked, and only merges from `master` or a tag.
+
+The help text is what gets published, so edit the help text in the CLI, not the generated pages in docs-website or ReadMe.
+
+To preview the pages locally, run `python docs/readme_reference.py --out /tmp/cli-reference`.
 
 ## License
 

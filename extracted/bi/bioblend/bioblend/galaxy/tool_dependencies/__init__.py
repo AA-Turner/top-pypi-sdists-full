@@ -80,9 +80,9 @@ class ToolDependenciesClient(Client):
               'tool_ids': ['vcf_to_maf_customtrack1']}]
 
         .. note::
-          This method works only on Galaxy 20.01 or later and if the user is a
-          Galaxy admin. It relies on an experimental API particularly tied to
-          the GUI and therefore is subject to breaking changes.
+          This method works only if the user is a Galaxy admin. It relies on an
+          experimental API particularly tied to the GUI and therefore is subject
+          to breaking changes.
         """
         assert index_by in ["tools", "requirements"], "index_by must be one of 'tools' or 'requirements'."
         params = {
@@ -98,14 +98,14 @@ class ToolDependenciesClient(Client):
         if container_type:
             params["container_type"] = container_type
 
-        url = "/".join((self._make_url(), "toolbox"))
+        url = f"{self._make_url()}/toolbox"
         return self._get(url=url, params=params)
 
     def unused_dependency_paths(self) -> list[str]:
         """
         List unused dependencies
         """
-        url = "/".join((self._make_url(), "unused_paths"))
+        url = f"{self._make_url()}/unused_paths"
         return self._get(url=url)
 
     def delete_unused_dependency_paths(self, paths: list[str]) -> None:
@@ -117,5 +117,5 @@ class ToolDependenciesClient(Client):
 
         """
         payload: dict[str, Any] = {"paths": paths}
-        url = "/".join((self._make_url(), "unused_paths"))
+        url = f"{self._make_url()}/unused_paths"
         self._put(url=url, payload=payload)

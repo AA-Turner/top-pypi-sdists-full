@@ -1,17 +1,22 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, field_validator, model_serializer
 from ....utils.types.identifier import StrObjectId
 from typing import Any, ClassVar, Dict, Optional
 from .chat_context import ChatContext
 from ....utils.types.executor_types import ExecutorType
+from ....utils.types.channel_types import Channel
 from ....company.assets.users.agent_chats_snapshot import AgentChatsSnapshot
 from ....company.company_chats_snapshot import CompanyChatsSnapshot
 from ..base import EventData
 import json
 
 class CustomerEventData(EventData):
-    company_phone_number_id: str
-    company_waba_id: str
-    account_id: Optional[StrObjectId] = Field(default=None, description="The WhatsApp account of the chat (multi-account). Analytics stay per company; this is an extra dimension")
+    #: None on an Instagram chat (no number, no WABA). WhatsApp: always set, as before.
+    company_phone_number_id: Optional[str] = Field(default=None)
+    company_waba_id: Optional[str] = Field(default=None)
+    account_id: Optional[StrObjectId] = Field(default=None, description="The account of the chat (multi-account). Analytics stay per company; this is an extra dimension")
+    #: Serialized only when it is not WhatsApp, so a WhatsApp event's JSON is exactly as before Instagram (the
+    #: consumers on older pins, and analytics, see the same keys). Read back without it, it is WhatsApp.
+    channel: str = Field(default=Channel.WHATSAPP.value, description="The chat's channel: `whatsapp` or `instagram`")
     chat_id: Optional[StrObjectId] = Field(default=None)
     client_phone_number : Optional[str] = Field(default=None)
     client_email : Optional[str] = Field(default=None)
@@ -60,6 +65,13 @@ class CustomerEventData(EventData):
             texto = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False, default=str)
             out[clave] = texto[: cls.MAX_LARGO_VALOR]
         return out
+
+    @model_serializer(mode="wrap")
+    def _channel_only_when_not_whatsapp(self, handler: SerializerFunctionWrapHandler) -> Dict[str, Any]:
+        dump = handler(self)
+        if isinstance(dump, dict) and dump.get("channel") in (None, Channel.WHATSAPP.value):
+            dump.pop("channel", None)
+        return dump
 
     @property
     def message_group_id(self) -> str:

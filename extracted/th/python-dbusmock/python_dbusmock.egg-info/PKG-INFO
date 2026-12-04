@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-dbusmock
-Version: 0.38.1
+Version: 0.38.2
 Summary: Mock D-Bus objects
 Author-email: Martin Pitt <martin@piware.de>
 License:                    GNU LESSER GENERAL PUBLIC LICENSE

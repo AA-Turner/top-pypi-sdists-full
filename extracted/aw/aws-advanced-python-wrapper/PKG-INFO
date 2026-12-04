@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: aws_advanced_python_wrapper
-Version: 3.1.0
+Version: 3.2.0
 Summary: Amazon Web Services (AWS) Advanced Python Wrapper
 Home-page: https://github.com/awslabs/aws-advanced-python-wrapper
 License: Apache-2.0
@@ -18,12 +18,15 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Provides-Extra: encryption
 Requires-Dist: aws-xray-sdk (>=2.15.0,<3.0.0)
 Requires-Dist: boto3 (>=1.42.95,<2.0.0)
+Requires-Dist: cryptography (>=42.0.0) ; extra == "encryption"
 Requires-Dist: opentelemetry-api (>=1.22.0,<2.0.0)
 Requires-Dist: opentelemetry-sdk (>=1.22.0,<2.0.0)
 Requires-Dist: requests (>=2.33.1,<3.0.0)
 Requires-Dist: resourcebundle (==2.1.0)
+Requires-Dist: sqlglot (>=30.14.0,<31.0.0) ; extra == "encryption"
 Requires-Dist: toml (>=0.10.2,<0.11.0)
 Project-URL: Documentation, https://github.com/awslabs/aws-advanced-python-wrapper/docs/
 Project-URL: Repository, https://github.com/awslabs/aws-advanced-python-wrapper
@@ -138,6 +141,8 @@ The following table lists the connection properties used with the AWS Advanced P
 | `failover_reader_connect_timeout_sec`        |                   [Failover Plugin](docs/using-the-python-wrapper/using-plugins/UsingTheFailoverPlugin.md)                   |
 | `failover_timeout_sec`                       |                   [Failover Plugin](docs/using-the-python-wrapper/using-plugins/UsingTheFailoverPlugin.md)                   |
 | `failover_writer_reconnect_interval_sec`     |                   [Failover Plugin](docs/using-the-python-wrapper/using-plugins/UsingTheFailoverPlugin.md)                   |
+| `connection_lifetime_ms`                     |      [Connection Lifetime Plugin](docs/using-the-python-wrapper/using-plugins/UsingTheConnectionLifetimePlugin.md)      |
+| `connection_lifetime_action`                 |      [Connection Lifetime Plugin](docs/using-the-python-wrapper/using-plugins/UsingTheConnectionLifetimePlugin.md)      |
 | `failure_detection_count`                    |            [Host Monitoring Plugin](docs/using-the-python-wrapper/using-plugins/UsingTheHostMonitoringPlugin.md)             |
 | `failure_detection_enabled`                  |            [Host Monitoring Plugin](docs/using-the-python-wrapper/using-plugins/UsingTheHostMonitoringPlugin.md)             |
 | `failure_detection_interval_ms`              |            [Host Monitoring Plugin](docs/using-the-python-wrapper/using-plugins/UsingTheHostMonitoringPlugin.md)             |

@@ -174,7 +174,8 @@ def test_only_environments_that_hold_an_agent_are_offered(
 
     lines = offer_lines(offer)
     assert lines[0] == "Credits: 100.00 left."
-    assert "1 other environment hidden: --environment <name> to use one." in lines
+    # The hidden ones are said under the picker's list, not here.
+    assert not any("hidden" in line for line in lines)
     # The environments are offered in the picker, not here.
     assert not any("ai-agents-env —" in line for line in lines)
     assert any(
@@ -200,22 +201,43 @@ def test_credits_are_checked_before_anything_is_reserved() -> None:
 
 
 def test_the_cloud_environments_are_offered_with_what_they_cost() -> None:
-    choices = environment_choices(ENVIRONMENTS)
-    # The SDK's environments that say what they can do; agent-capable first.
-    assert choices == [
-        (
-            "ai-agents-env — AI Agents Environment, 0.048 credits a minute",
-            "ai-agents-env",
-            "",
-        ),
-        (
-            "kaggle-cpu — Kaggle notebook sessions, not priced",
-            "kaggle-cpu",
-            launch.NO_AGENT,
-        ),
+    agents = (
+        "ai-agents-env — AI Agents Environment, 0.048 credits a minute",
+        "ai-agents-env",
+        "",
+    )
+    # At first: those that can launch an agent, then a line to show the
+    # disabled ones and a line to show the hidden ones.
+    assert environment_choices(ENVIRONMENTS) == [
+        agents,
+        ("Show disabled environments (1)", launch.SHOW_DISABLED, ""),
+        ("Show hidden environments (1)", launch.SHOW_HIDDEN, ""),
     ]
-    # A user environment says nothing about agents: left out of the list.
-    assert "eric/geospatial-analysis" not in [value for _, value, _ in choices]
+    # Shown: the disabled greyed with why; the hidden to be tried.
+    disabled = environment_choices(ENVIRONMENTS, show_disabled=True)
+    assert (
+        "kaggle-cpu — Kaggle notebook sessions, not priced",
+        "kaggle-cpu",
+        launch.NO_AGENT,
+    ) in disabled
+    assert ("Show disabled environments (1)", launch.SHOW_DISABLED, "") not in disabled
+    hidden = environment_choices(ENVIRONMENTS, show_hidden=True)
+    assert "eric/geospatial-analysis" in [value for _, value, _ in hidden]
+    assert launch.SHOW_HIDDEN not in [value for _, value, _ in hidden]
+
+
+def test_the_picker_opens_what_its_lines_show() -> None:
+    asked: list[list[str]] = []
+    answers = iter([launch.SHOW_HIDDEN, "eric/geospatial-analysis"])
+
+    def ask(question: str, choices: list, default: str) -> str:
+        asked.append([value for _, value, _ in choices])
+        return next(answers)
+
+    picked = choose_environment(ENVIRONMENTS, can_ask=True, ask=ask)
+    assert picked.name == "eric/geospatial-analysis"
+    assert launch.SHOW_HIDDEN in asked[0] and "eric/geospatial-analysis" not in asked[0]
+    assert "eric/geospatial-analysis" in asked[1]
 
 
 def test_an_environment_that_cannot_hold_an_agent_is_refused() -> None:
@@ -374,7 +396,7 @@ def test_a_new_runtime_asks_for_an_environment_and_runs_the_default_agentspec(
     try:
         # No agentspec asked for: the person's default runs, and is said.
         assert asked == [
-            "In which environment? (only those that can launch an agent can be picked)",
+            "In which environment?",
         ]
         assert datalayer.created == {
             "environment": "ai-agents-env",
@@ -976,7 +998,7 @@ def test_agent_forwards_where_to_the_chat(monkeypatch: pytest.MonkeyPatch) -> No
     assert result.exit_code == 0, result.output
     assert forwarded == [
         [
-            "--agentspec-id",
+            "--agentspec",
             "crawler",
             "--runtime",
             "runtime-9",
@@ -1067,3 +1089,14 @@ def test_a_running_runtime_is_named_with_its_agents_and_sessions() -> None:
     assert launch.runtime_line(named) == (
         "open-check (01m8v7d506phdfrsdy379djrgp) — data-analyst, 1 session, ai-agents-env"
     )
+
+
+def test_a_sandbox_in_an_agent_environment_is_not_a_running_agent() -> None:
+    """A code runtime launched in ai-agents-env (a test's, a notebook's) runs
+    no agent: it is not offered under "Running agents", though --runtime may
+    still name it and give it one."""
+    sandbox = Running("test_runtime-1", "ai-agents-env", uid="01sbx", kind="sandbox")
+    agent = Running("runtime-9", "ai-agents-env", uid="01agt", kind="agent")
+    offer = launch.CloudOffer(ENVIRONMENTS, [sandbox, agent])
+    assert [r.runtime_name for r in offer.agent_runtimes] == ["runtime-9"]
+    assert launch.find_running(offer, "test_runtime-1") is sandbox

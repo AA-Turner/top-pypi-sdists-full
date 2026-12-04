@@ -17,15 +17,13 @@ import contextlib, json, re, time
 from loguru import logger
 
 from .proposals import NETWORKS
-KINDS = ('reply', 'email', 'post', 'skill', 'routine', 'git', 'system', 'setting', 'break_out')     # propose's `kind`: what his press does (_review)
+KINDS = ('reply', 'email', 'post', 'routine', 'git', 'system', 'setting', 'break_out')     # propose's `kind`: what his press does (_review)
 # ...AND WHAT EACH KIND NEEDS, said in propose's schema and checked by fit (needs): task 1381's agent was refused twice "run_tool needs type"
-BY_KIND = {'propose': {'system': ('type',), 'git': ('how',), 'setting': ('changes',), 'break_out': ('title',), 'routine': ('routine',), 'skill': ('text',)}}
+BY_KIND = {'propose': {'system': ('type',), 'git': ('how',), 'setting': ('changes',), 'break_out': ('title',), 'routine': ('routine',)}}
 # ...A GIT JOB'S `how`, AS THE ACT ITS CARD ASKS (the design audit, 2026-11-27: "git push", "pr" and "push" were guessed as a free-text `action`) -
 # the landing card's own answers (landing.HOW) for work in a checkout, and the GitHub issue's comment or close - a push is answered with the one
 # road, the agent's own `git push` (landing.PUSHED_BY_SHELL)
 GIT_HOW = {'push': 'push_direct', 'pr': 'open_pr', 'land': 'land', 'rebase': '', 'merge': '', 'discard': '', 'comment': 'comment_issue', 'close': 'close_issue'}
-# WHAT THE SKILL CARD ASKS HIM, in his own words for it (the owner, 2026-11-26) - of the mail the job came by, else of the job
-SKILL_OFFER = 'Make a skill for this kind of {}, so the next agent can use it?'
 from .selfclose import SHOW_WHAT
 
 SERVER = 'taskuary'
@@ -76,6 +74,9 @@ TOOLS = {
     'my_task': ('read', "This task's brief: title, summary, status and checklist with each to-do's id. Read-only.", _S({}), ('GET', '/api/tasks/1')),
     'search_tasks': ('read', "Search the owner's tasks, mail, chats and pull requests by words (Taskuary's own search box), and what "
                              "earlier tasks SETTLED - the id found, the route that worked, the account used. Read-only.", _S({'words': _STR}, ('words',)), ('GET', '/api/search')),
+    'past_work': ('read', "Search the owner's past work by words or meaning: the Hub's notes from earlier work, his open and closed tasks "
+                          "(each with how it ended and the repository it was worked in) and his repositories, each with what it is and how to "
+                          "open it more. Read-only.", _S({'query': _STR}, ('query',)), ('GET', '/api/search')),
     'person': ('read', "Who a name or address is in the owner's mail and what the owner has had with them: their address, what the record "
                        "holds on them, their other tasks with the owner newest first - open and closed, each with its ref (TQ-0123), its "
                        "title, the subject they asked it under, where it stands or the day it closed, and its last message's date - and their "
@@ -91,8 +92,7 @@ TOOLS = {
     'owner_memory': ('read', "Look up the owner's memory: what they said (their rules, their hours, who handles what - each with the subject "
                              "it is kept under), the facts about their people, and what was learned from what they did that they confirmed. "
                              "`about`: one person (a name or address) narrows it to them. What bears on this task is in your brief already. "
-                             "Read-only: a fact they tell you is kept with `remember`; a way of working "
-                             "they ask you to keep (a skill, a standing rule) is set up with `propose` kind skill for their Approve.",
+                             "Read-only: a fact they tell you is kept with `remember`.",
                      _S({'about': _STR}), ('GET', '/api/agent/memory')),
     # WHAT THE OWNER TELLS ONE AGENT, EVERY READER KNOWS (the owner, 2026-11-14: "if the user tells you something, they should not have to say
     # it again"): kept in his words in the memory's store of what he said (memory.remember), in use at once for triage, every agent and the
@@ -125,7 +125,7 @@ TOOLS = {
                     'additionalProperties': True}, ('POST', '/api/tools/run')),
     # ...and a VIEW in its own chat (viewspec.py, after Vercel's json-render): changes nothing outside the chat, so its door is the task's own read
     'show': ('read', "Draws in this chat: charts, tables, number tiles, checklists, who can make which times, and controls whose pick comes "
-                     "back to you once, as his press. `files` hands him files you made: one artifact a call. A view never sends, pays or "
+                     "back to you once, as his press. `files` hands him files or a folder you made: one artifact a call. A view never sends, pays or "
                      "closes. " + SHOW_WHAT + " It is the one road onto his screen: a viewer or an app opened on the computer is not on it.",
              _S({'title': _STR, 'id': {**_STR, 'description': 'shown again under it, redrawn in place'},
                  **__import__('taskuary.viewspec', fromlist=['x']).element_fields(),
@@ -295,7 +295,7 @@ TOOLS = {
     # the same editable raised card whatever it holds. ...`todo` (the agent walk, 2026-11-10): triage had put "an email to Ray Colton" on the
     # task; the agent names the checklist line it fills - no name is matched here
     'propose': ('propose', "One card in his chat for his press - the draft itself, his to edit; nothing runs until he "
-                           "presses it. `kind` is what his press does: a reply, an email, a post, a skill, a routine, a git push, PR or merge, "
+                           "presses it. `kind` is what his press does: a reply, an email, a post, a routine, a git push, PR or merge, "
                            "a write on his systems, a setting, a part of this task broken out. Each call is a new card unless it `replaces` an "
                            "unsent one.",
                 {'type': 'object', 'properties': {
@@ -329,7 +329,11 @@ ANNOTATIONS = {'read': {'readOnlyHint': True, 'openWorldHint': False}, 'reach': 
 # stranger's words too - each tool here is one a stranger's text could have it call to no harm: it moves only this task's own clock, sends
 # nothing, reads nothing of the owner's (stranger_config's token is the task's own, guard.stranger_denied). Search is NOT here: it reads the
 # owner's other tasks and mail, which a stranger's session never sees (server._owner_history refuses it on this task whoever asks)
-STRANGER_TOOLS = ('remind', 'check_back')
+# ...AND THE ONE CARD TOOL (the owner, 2026-12-03: "Never hide things.. All cards should work the same.."): its letter is a card raised by
+# `propose`, held at that call until his press, as every session's is - never a mark in its answer, filed once the turn was over. Nothing goes
+# before his press, and what it may put on a card is what its token may already reach (guard.STRANGER_DOORS): a reply, an email
+STRANGER_TOOLS = ('remind', 'check_back', 'propose')
+STRANGER_CLIS = ('claude',)                 # the CLIs a stranger's session is wired on (stranger_args)
 
 
 # ...THE OLD NAMES OF THE ONE REVIEW TOOL, for a session whose history still calls them: each is propose with its kind, never listed
@@ -378,7 +382,7 @@ CORE = ('show', 'propose', 'ask_owner', 'end_turn', 'find_tools')      # ...end_
 # ...what each other tool does, in a few words - its manual is its own description and fields (usage)
 ROSTER = {
     'search_messages': 'his saved mail and chats', 'read_mailbox': 'his live mailbox, any dates', 'read_message': 'one saved message whole', 'read_attachment': "a mail's file or link",
-    'my_task': "this task's brief and to-dos", 'search_tasks': 'his tasks, mail, chats, pull requests',
+    'my_task': "this task's brief and to-dos", 'search_tasks': 'his tasks, mail, chats, pull requests', 'past_work': 'Hub notes, past tasks, repositories',
     'person': 'who someone is, what he has had with them', 'past_figures': "a vendor's or person's figures over a year",
     'search_knowledge': 'his knowledge base', 'owner_memory': 'what he said, what was learned',
     'remember': 'keep a fact he tells you', 'calendar': 'his meetings', 'list_systems': 'his connected systems, their operations',
@@ -521,12 +525,24 @@ def _kept(store, tid, q: str, skip=()) -> list:
         if any(r.split(' (#')[0].strip().lower() == q.lower() for r in rows): return [*out, _out(workflows.lookup(store, q))]
         if (got := [r for r in rows if fits(r)]): out.append("HIS ROUTINES AND REPORTS (one whole: find_tools with its title):\n" + '\n'.join(got))
     return [_out(x) for x in out]
+# ...AND THE BROWSER'S TOOLS COME WITH A TASK THAT HAS ONE, UP FRONT (a recorded walk, 2026-12-03: Codex found browser and hand_over through
+# find_tools, its code mode never listed them, and the agent spent 25 steps reaching its page through the shell and the API)
+BROWSING = ('browser', 'hand_over')
+def browsing(store, tid) -> bool:
+    "Does task `tid` have Taskuary's browser - marked for one, offered to its agent's road (general.browser_offered), or one open now?"
+    if store is None or not str(tid or '').isdigit(): return False
+    from . import browserview, general, workerstate as ws
+    try:
+        sess = ws._live(int(tid))
+        return (browserview.wanted(store.get_task(int(tid))) or general.browser_offered(store, int(tid), str(getattr(sess, 'pick', '') or ''))
+                or bool(getattr(sess, 'sid', None) and browserview.state(sess.sid).get('open')))
+    except Exception as e: logger.debug(f'tools: whether task {tid} has a browser was not read - {e}'); return False
 def listing(skip=(), tid=None, store=None) -> list:
     """tools/list: the core and what find_tools named on task `tid`, each whole in a schema every provider takes (apiagent.portable), and
     whether it only reads - but those in `skip`; find_tools' `query` holds the roster of the rest and, from `store`, what is connected now.
     A session with no find_tools (a stranger's) has nothing to find with: all it has is listed."""
     from .apiagent import portable
-    have = {*CORE, *found_on(tid)} if 'find_tools' not in skip else set(TOOLS)
+    have = {*CORE, *found_on(tid), *(BROWSING if browsing(store, tid) else ())} if 'find_tools' not in skip else set(TOOLS)
     def schema(n, s):
         if n != 'find_tools': return portable(s)
         # ...THE SAME find_tools FOR THE WHOLE SESSION (walk 32): a roster that dropped what was found changed find_tools itself, and on a
@@ -623,7 +639,7 @@ def call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
                 # ...A CALL REFUSED FOR WANT OF HIS STEP, THAT RAISED THE CARD ASKING FOR IT, WAITS AT IT TOO (walk 39: sign_form with no saved
                 # signature raised his Add your signature card and answered at once as refused - the agent wrote under the waiting card): once
                 # he has pressed it the call runs again and answers with what that did; his no is the refusal, with what came of the card
-                if not (holds and raised and (said := wait_for(store, tid, raised, lambda: not getattr(holds, 'alive', False), turn=holds)) is not None): raise
+                if not (holds and raised and (said := wait_for(store, tid, raised, lambda: not getattr(holds, "alive", False))) is not None): raise
                 if not all((store.get_review(r) or {}).get('Status') in ('approved', 'edited') for r in raised if isinstance(r, int)):
                     raise ValueError(f'{failed(n, e, a)} {said}') from e
                 raised.clear(); out = go()
@@ -655,7 +671,8 @@ def on_him(store, tid, name: str):
     card in front of the line, waiting for his press, holds every call that would draw in the chat - a file shown, the turn's end - its turn at
     work or not (the owner's ruling, 2026-12-02: "a card that waits is never pushed down"). A card it raises meanwhile is kept behind the one
     that waits and drawn at the foot once that is settled (cardqueue.state), so it pushes nothing; its reads and its work (its commands, its
-    subagents, its browser) go on, folded above. On a road whose calls block it is never met."""
+    subagents, its browser) go on, folded above. On a road whose calls block it is never met - Codex among them,
+    its tools called directly (harness.DIRECT)."""
     if name not in DRAWS or not str(tid or '').isdigit(): return None
     from . import card
     return next((c for c in card.waiting(store, int(tid), asks=False, trust=False) if c['front'] and c['state'] == 'pending'), None)
@@ -676,7 +693,7 @@ def holder(store, tid, name: str):
     # ...a session at work in its turn: one that reads as waiting on him is at rest - nothing of it is inside a call to hold
     if (s := general._live_of(int(tid))) is None or general.waits(store, s) or (mark := general.turn_of(s)) is None: return None
     return Turn(s, mark)
-def wait_for(store, tid, rids, gone=None, turn=None) -> str | None:
+def wait_for(store, tid, rids, gone=None) -> str | None:
     """THE ONE WAIT AT A CARD, FOR EVERY ROAD THAT RAISED ONE (an agent's tool here, a hook's or an ACP permission's held click or outside tool):
     what came of the cards `rids` once each is settled - pressed and done or failed, dismissed, set aside, withdrawn - as each card's event
     says it, told here once; None where none of them waits, or the wait ended first (`gone()`: its session is over) - the card then stands,
@@ -698,29 +715,25 @@ def wait_for(store, tid, rids, gone=None, turn=None) -> str | None:
                           for r in (store._rows(f'SELECT * FROM review WHERE ReviewId IN ({marks})', tuple(rids)) if rids else ())) \
                           and not (land and lands() and not said_())
     if not presswait.hold(rids + ([presswait.land(tid)] if land else []), settled, gone=gone): return handed_on(store, tid, rids)
-    try: said = _came_of(store, tid, rids, land, said_, gone)
+    # ...AND WHAT CAME IN WHILE THEY WAITED (ingest.asked: kept by the box, never passed into the held turn): heard with them, once settled
+    came = lambda: [e for e in events.pending(store, tid) if e['kind'] == 'message' and not e.get('own') and e['id'] > began]
+    try: return _came_of(store, tid, rids, land, said_, gone, came)
     except Exception as e: logger.warning(f'task {tid}: what came of its cards was not given to the waiting call - {e}'); return handed_on(store, tid, rids)
-    if said is not None and turn is not None:                       # ...heard, where its road runs calls in cells
-        try: read_in_cell(store, tid, turn, said)
-        except Exception as e: logger.warning(f'task {tid}: whether its model received the answer was not watched - handed on: {e}'); handed_on(store, tid, said=said)
-    return said
 # HIS ANSWER IS NEVER DROPPED, WHATEVER GOES WRONG WITH THE CALL THAT WAITED FOR IT (the owner, 2026-12-02: "doesn't matter what error we get it
 # can't drop users ever"): his press or line, taken as a held call's answer (verdicts: nobody woken; general.take_line: his line taken), reaches
 # the agent through that call - or, where the call can no longer carry it (its turn ended, its session or CLI died, the app is stopping, the
 # answer could not be put together or written back), it is handed to the agent by the one road every input takes (general.to_agent): its card's
 # event and what was said stay untold, and the agent is told them as its next turn - started if none is live.
 UNHEARD = 'What came of your press has not reached the agent yet - type to it and it hears that too.'
-def handed_on(store, tid, rids=(), said: str = '') -> None:
-    """Hand task `tid`'s agent what came of cards `rids` that no call carried to it (their events, untold; `said`: an answer given that never
-    reached it) - nothing where none of them was settled. -> None: there is no answer for the call."""
+def handed_on(store, tid, rids=(), ids=()) -> None:
+    """Hand task `tid`'s agent what came of cards `rids` that no call carried to it (their events, untold) - or the events `ids` an answer was
+    made of that never reached it (delivered) - nothing where none of them is still untold. -> None: there is no answer for the call."""
     from . import events, general
     from .workerstate import STOP
-    rids = [r for r in rids if isinstance(r, int)]
-    if not said:
-        settled = [r for r in rids if (store.get_review(r) or {}).get('Status') not in ('pending', 'held')]
-        pend = events.pending(store, tid)
-        if not (any(e['kind'] == 'card' and e.get('rid') in settled for e in pend) or not rids and any(e['kind'] in ('note', 'said') for e in pend)): return None
-    if said: events.note(store, int(tid), said)
+    rids, pend = [r for r in rids if isinstance(r, int)], events.pending(store, tid)
+    settled = [r for r in rids if (store.get_review(r) or {}).get('Status') not in ('pending', 'held')]
+    if not (any(e['id'] in set(ids) for e in pend) or any(e['kind'] == 'card' and e.get('rid') in settled for e in pend)
+            or not rids and not ids and any(e['kind'] in ('note', 'said') for e in pend)): return None
     # ...THE APP GOING DOWN STARTS NOTHING: what came of it is kept for the waiting room, whose first look at the next start (waitroom.watch) hands
     # it to the agent - started if none is live - once, as it does every note a restart left
     if STOP.is_set():
@@ -732,9 +745,22 @@ def handed_on(store, tid, rids=(), said: str = '') -> None:
     if not how: store.add_comment(int(tid), 'taskuary', 'agent', UNHEARD)        # ...said where it happened, his next line carries it
     logger.info(f'task {tid}: what came of cards {rids} went to its agent by a turn of its own ({how or "kept"}) - the call that waited could not carry it')
     return None
-def _came_of(store, tid, rids, land, said_, gone):
-    "What came of the cards `rids` once settled, told here once - or handed on (handed_on) where the call that waited is over by now."
-    from . import events, presswait
+# EACH ANSWER IS MARKED DELIVERED WHEN ITS CALL RETURNS IT (the code judge, 2026-12-02: a watch thread per answered call, for one provider, and a
+# canned "answered after it had gone"): the events an answer is made of are told - the task's event cursor, the one mark - once its call hands
+# it back. A door that can lose the reply after the call returns (the MCP door: its request dropped) holds them (GIVEN) and marks them itself
+# (delivered). What was never delivered stays untold: the agent's next turn is handed it as its input, once, like every event.
+from contextvars import ContextVar as _CV
+GIVEN = _CV('taskuary_given', default=None)      # ...a door's list of the answers its calls gave: each one's events
+def delivered(store, tid, given: list, gone: bool = False) -> None:
+    "The answers `given` (GIVEN's) went back on their call: told - unless `gone` (the caller left before the reply): then handed on, untold."
+    from . import events
+    for ids in given or ():
+        if gone: handed_on(store, tid, ids=ids)
+        else: events.commit(store, tid, ids=ids)
+def _came_of(store, tid, rids, land, said_, gone, came=lambda: []):
+    """What came of the cards `rids` once settled, told here once - or handed on (handed_on) where the call that waited is over by now - with
+    the messages that `came` in while they waited, entered in the chat under them as they are told."""
+    from . import conversation, events, presswait
     from .workerstate import STOP
     over = lambda: STOP.is_set() or bool(gone and gone())          # ...its turn or session over, or the app going down
     if over(): return handed_on(store, tid, rids)
@@ -745,63 +771,14 @@ def _came_of(store, tid, rids, land, said_, gone):
     for _ in range(int(3 / presswait.SETTLE_EVERY)):
         if {e['rid'] for e in told()} >= set(rids) and not (land and not said_()): break
         time.sleep(presswait.SETTLE_EVERY)
-    rows = sorted(told() + said_(), key=lambda e: e['id'])
-    said = events.render(rows, fresh=True).removeprefix(events.HEAD).strip() or 'He has settled it.'
+    if (mail := came()): conversation.hear(store, tid, standing=True)
+    rows = sorted(told() + said_() + mail, key=lambda e: e['id'])
+    said = events.render(rows, fresh=True).removeprefix(events.HEAD).strip()
     if over(): return handed_on(store, tid, rids)                        # ...over while its words were put together
-    events.commit(store, tid, ids=[e['id'] for e in events.pending(store, tid) if e['kind'] == 'card' and e.get('rid') in rids or e in rows])     # ...told here, once
+    ids = [e['id'] for e in events.pending(store, tid) if e['kind'] == 'card' and e.get('rid') in rids or e in rows]
+    if (box := GIVEN.get()) is not None: box.append(ids)         # ...told once its door hands it back (delivered)
+    else: delivered(store, tid, [ids])
     return said
-# AN ANSWER GIVEN TO A CALL IN A CODE CELL IS HEARD ONLY IF ITS MODEL READ THE CELL (the owner, 2026-12-02: "it can't drop users ever"): Codex runs
-# its tools inside code cells that yield, and a model that stopped polling one never receives what the cell got - his answer came while its
-# turn still ran, and went nowhere. Once that turn is over, Codex's own record of it (its rollout) says whether the answer was in an output the
-# model received; where it was not, or the record cannot be read, it is handed on - once. A road whose calls answer the model directly reads
-# nothing here: the call's answer is what it heard (locked rule 4).
-CELL_OUTPUTS = ('function_call_output', 'custom_tool_call_output')
-def rollout_of(s):
-    "(the Codex home, its conversation) of a session whose turns run on Codex - its own CLI or an AI card's Codex harness - else None."
-    from . import harness
-    from .climodels import codex_home
-    s = getattr(s, 's', s)
-    road = s.road() if callable(getattr(s, 'road', None)) else f"cli:{getattr(s, 'cli', '')}"
-    if (cid := harness.card_id(road)) is not None:
-        return (home, str(getattr(s, 'cli_sid', '') or '')) if (home := harness.folder(cid) / 'codex').is_dir() else None
-    if road != 'cli:codex': return None
-    return codex_home(), str(getattr(s, 'cli_sid', '') or getattr(s, 'ext_id', '') or getattr(getattr(s, 'client', None), 'session_id', '') or '')
-def _letters(x) -> str:
-    "Its letters and digits alone, an escape (\\n, \\u2014, \\\") read as a gap - a cell's output carries an answer JSON-quoted, maybe twice."
-    import re
-    return re.sub(r'[^a-z0-9]', '', re.sub(r'\\+(u[0-9a-fA-F]{4}|[nrt"/\\])', ' ', str(x)).lower())
-def received(home, thread: str, said: str) -> bool:
-    "Was `said` in an output the model of Codex conversation `thread` received (its rollout under `home`)? False where the rollout cannot be read."
-    from pathlib import Path
-    if not (thread and (needle := _letters(said)[:120])): return False
-    for f in sorted(Path(home, 'sessions').glob(f'**/rollout-*{thread}.jsonl'), key=lambda p: -p.stat().st_mtime)[:1]:
-        try: lines = f.read_text(encoding='utf-8', errors='replace').splitlines()
-        except OSError: return False
-        for l in lines:
-            try: j = json.loads(l)
-            except ValueError: continue
-            p = j.get('payload') if isinstance(j, dict) else None
-            if isinstance(p, dict) and p.get('type') in CELL_OUTPUTS and needle in _letters(json.dumps(p.get('output'), ensure_ascii=False)): return True
-    return False
-CELL_SETTLE = 1.0                # seconds after its turn's end for Codex to have written the rollout through
-def read_in_cell(store, tid, turn, said: str) -> None:
-    "Once `turn` is over, hand on `said` - the answer its call was given - where its Codex model never received it. Nothing on other roads."
-    if (road := rollout_of(turn)) is None: return
-    import threading
-    from .workerstate import STOP
-    def watch():
-        while turn.alive and not STOP.is_set(): STOP.wait(0.5)
-        time.sleep(CELL_SETTLE)
-        if received(*road, said): return
-        logger.info(f'task {tid}: its Codex model never received the answer its call was given - handed on')
-        handed_on(store, tid, said=f'Your call was answered after it had gone: {said}')
-    threading.Thread(target=watch, daemon=True, name=f'cell-{tid}').start()
-def unheard(store, tid, out: list) -> None:
-    "The answers of held calls (`came_of_it`) in the replies `out` that never reached their caller (the request dropped first): handed on."
-    for m in out or ():
-        try: got = json.loads(((m.get('result') or {}).get('content') or [{}])[0].get('text') or '{}')
-        except (ValueError, AttributeError, IndexError, TypeError): continue
-        if isinstance(got, dict) and got.get('came_of_it'): handed_on(store, tid, said=f"Your call was answered after it had gone: {got['came_of_it']}")
 def held(store, tid, out, raised: list, s):
     """`out` once every card the call raised (`raised`, as the store filed them - and the standing card a call made again was answered with)
     is settled - with what came of each (wait_for) - else `out`."""
@@ -809,10 +786,18 @@ def held(store, tid, out, raised: list, s):
     except ValueError: got = None
     named = [v for k in ('review', 'review_id') if isinstance(got, dict) and isinstance(v := got.get(k), int) and not isinstance(v, bool)]
     if not (cand := list(dict.fromkeys([*raised, *named]))): return out
-    if (said := wait_for(store, tid, cand, lambda: not getattr(s, 'alive', False), turn=s)) is None: return out
+    if (said := wait_for(store, tid, cand, lambda: not getattr(s, "alive", False))) is None: return out
     # ...AND ONLY THAT (the hold probe, 2026-12-01: "it waits and nothing went" beside "he changed your words and sent it" - one answer saying
     # two opposite things): what the call said before his press is over once he has pressed
-    return _j({**{k: got[k] for k in ('ok', 'review', 'review_id') if isinstance(got, dict) and k in got}, 'came_of_it': said})
+    return came(store, cand, said, {k: got[k] for k in ('ok', 'review', 'review_id') if isinstance(got, dict) and k in got})
+def came(store, rids, said: str, base: dict = None) -> str:
+    """A held call's answer: `done`, each card's state as its record holds it (card.state_of) - a card his press settled read by its verdict,
+    so his no reads "rejected", never "done" (rule 2: his no is told as his own); `came_of_it`, what came of it, said once."""
+    from . import card
+    rows = [r for r in map(store.get_review, (x for x in rids if isinstance(x, int) and not isinstance(x, bool))) if r]
+    st = lambda r: (str(r.get('Status') or s) if (s := card.state_of(r)) == 'done' else s).replace('_', ' ')
+    done = '; '.join(f"rv{r['ReviewId']} {st(r)}" for r in rows) or 'settled'
+    return _j({**(base or {}), 'done': done, 'came_of_it': said})
 
 
 # EVERY CALL ANSWERS IN TIME (another owner's machine, 2026-11-29: a browser open stood five minutes with no word until he pressed Stop - "regardless
@@ -1411,6 +1396,16 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         return _out(_j([{**{k: h.get(k) for k in ('type', 'id', 'ref', 'title', 'sub', 'snippet', 'when', 'status') if h.get(k)},
                          **({'report': h['source']} if h.get('channel') == 'report' and h.get('source') else {})} for h in got.get('hits', [])][:40])
                     + (f'\n\n{done}' if done else ''), fence_it=True)
+    if name == 'past_work':
+        from . import context
+        q = ' '.join(str(a.get('query') or '').split())
+        if not q: raise ValueError(wrong(name, '`query` was not given', a, 'query'))
+        got = context.search_past(store, tid, q)
+        if not any(got.values()):
+            return answer(done=f"Nothing in his Hub notes, tasks or repositories bears on {q!r}.",
+                          next='search again with other words - a name, a system, a key word - or search_messages for his mail')
+        more = {'hub': 'each note is whole here', 'tasks': 'search_tasks with a ref reads that task', 'repos': 'use_repo with its name opens its checkout'}
+        return _out(_j({k: {'found': v, 'more': more[k]} for k, v in got.items() if v}), fence_it=True)
     if name == 'person':
         from . import ledger, people
         who = people.resolve(store, a.get('name', ''))
@@ -1538,7 +1533,9 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         selfclose.keep_mark(tid, 'summary', selfclose.summary_mark(keep))
         # ...ITS CHECK-BACK SET NOW, THROUGH THE check_back TOOL'S OWN DOOR (walk 14, 2026-11-24): kept unread and answered "Kept", a
         # "Thursday 26 November" it could not read was set nowhere at filing, while the agent told the owner "On Thursday, I'll check"
-        return 'Kept - it shows on the task when your answer is filed.' + left_open(store, tid) + refused_now(store, tid) + (_end_check(store, tid, a['check_back'], doors, skip) if a.get('check_back') else '')
+        # ...AND ITS ANSWER IS WHAT WAS KEPT, NOTHING MORE (a Codex chat, 2026-12-02: told "it shows ... when your answer is filed", it wrote a
+        # second message): nothing in it asks for more words - what it writes after is drawn like any words it says
+        return 'Kept.' + left_open(store, tid) + refused_now(store, tid) + (_end_check(store, tid, a['check_back'], doors, skip) if a.get('check_back') else '')
     if name == 'ask_owner':
         from . import cardqueue, proposals, workerstate
         if a.get('withdraw') is True:
@@ -1697,12 +1694,6 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
         if how not in GIT_HOW: raise ValueError(wrong('propose', f"`how` {echo(how)!r} is not one of {', '.join(GIT_HOW)}" if how else '`how` was not given', a, 'how'))
         return _j(idle(doors['propose_land'](tid, how, str(a.get('why') or ''))))
     rest = {x: v for x, v in a.items() if x not in ('replaces', 'kind')}
-    # ONE SKILL CARD ON A TASK (the owner, 2026-11-26): what it asks is said for him, and a second takes the waiting one's place
-    if k == 'skill':
-        mail = any(str(m.get('Direction') or 'in') != 'out' and m.get('Status') != 'context' for m in store.list_messages(int(tid)))
-        rest = {'action': 'save_skill', 'slug': str(a.get('skill') or a.get('name') or a.get('slug') or 'new'), 'text': str(a.get('text') or ''),
-                **({'why': str(a['why'])} if a.get('why') else {}), 'offer': SKILL_OFFER.format('email' if mail else 'job')}
-        a = {**a, 'replaces': a.get('replaces') or next((f"rv{r['rid']}" for r in verdicts.unsent(store, tid) if r['to'] == 'save_skill'), None)}
     if k == 'git': rest = git_act(store, tid, a)
     if k == 'routine': rest = routine_act(store, a)
     # ...ITS WORDS ONCE (the visual check, 2026-12-01: a DELETE's SQL stood as `text` and as `query` - in the box, as a row and in the head): words
@@ -1720,7 +1711,7 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
 
 # AN OLD SESSION'S `kind: act` IS THE KIND ITS ACTION IS NOW (the design audit, 2026-11-27): a saved session goes on calling it so - each act an
 # agent may ask for is read as the kind that asks it; any other names the kinds, never every act Taskuary itself raises
-ACT_KIND = {'run_tool': 'system', 'settings': 'setting', 'break_out': 'break_out', 'save_routine': 'routine', 'change_routine': 'routine', 'save_skill': 'skill',
+ACT_KIND = {'run_tool': 'system', 'settings': 'setting', 'break_out': 'break_out', 'save_routine': 'routine', 'change_routine': 'routine',
             **{x: 'git' for x in ('push', 'push_direct', 'deploy', 'open_pr', 'land', 'comment_issue', 'close_issue')}}
 def old_act(a: dict) -> tuple:
     "(the call as its kind takes it, that kind) - a ValueError naming the kinds for an act no agent asks for."
@@ -1730,7 +1721,6 @@ def old_act(a: dict) -> tuple:
     b, k = {x: v for x, v in a.items() if x not in ('action', 'kind')}, ACT_KIND[act]
     if k == 'git': b = {**b, 'how': next(h for h, x in GIT_HOW.items() if x == ('push_direct' if act in ('push', 'deploy') else act)), **({'text': a['body']} if a.get('body') else {})}
     if act == 'save_routine': b = {**{x: v for x, v in b.items() if x != 'title'}, 'routine': a.get('title')}
-    if act == 'save_skill': b = {**b, 'skill': a.get('slug') or a.get('name')}
     if act == 'break_out' and 'items' in b: b['todos'] = b.pop('items')
     return b, k
 
@@ -1760,7 +1750,7 @@ def routine_act(store, a: dict) -> dict:
 
 # A FIELD THE CARD DOES NOT USE IS SAID SO IN ITS ANSWER (the design audit, 2026-11-27: `subject` rode on almost every reply, `title` on others -
 # each left the agent sure it had set something). Locked rule 1: it is ignored, never a refusal - the card stands, and the answer names it
-USES = {'skill': ('skill', 'name', 'slug', 'text', 'why'), 'routine': ('routine', 'text', *ROUTINE), 'git': ('how', 'cwd', 'repo', 'why', 'title', 'text'),
+USES = {'routine': ('routine', 'text', *ROUTINE), 'git': ('how', 'cwd', 'repo', 'why', 'title', 'text'),
         'setting': ('changes', 'why'), 'break_out': ('title', 'summary', 'messages', 'todos', 'why')}
 NOT_DRAWN = {'reply': {'subject': "a reply's subject is its thread's", 'title': 'a reply has no title', 'bcc': 'a reply takes no bcc - an email does'}}
 COMMON = ('kind', 'replaces', 'attach', 'items')
@@ -1799,6 +1789,17 @@ def not_shown(name: str, why: str, owner: bool = False) -> str:
     return f'{name} was not shown - {w}.' if owner else f'{name}: {w}'
 
 
+def _folder_row(store, tid: int, p, title: str = '') -> dict | None:
+    "show's row for folder `p`: its files, folders first, opened through /api/tasks/<tid>/local-path - None where it is no folder of his."
+    from . import localpaths
+    if not any(p == r or p.is_relative_to(r) for r in localpaths.roots(store, tid)): return None
+    try: kids = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:200]
+    except OSError: return None
+    return {'name': p.name or str(p), **({'title': title} if title else {}), 'path': str(p), 'kind': 'folder', 'url': f'/api/tasks/{int(tid)}/local-path',
+            'files': [{'name': k.name, 'path': str(k), 'folder': k.is_dir(), 'size': 0 if k.is_dir() else k.stat().st_size}
+                      for k in kids if not k.name.startswith('.')]}
+
+
 def show_files(store, tid: int, paths, refused: list = None) -> str:
     "show's `files`: each copied onto task `tid` and drawn in its chat; ValueError when none could be, saying why for each - to him in `refused`."
     from pathlib import Path
@@ -1817,6 +1818,10 @@ def show_files(store, tid: int, paths, refused: list = None) -> str:
             p = q.resolve() if q.is_absolute() else next((x for x in (outputs.folder(tid) / q, roots[0] / q) if x.is_file()), roots[0] / q).resolve()
         except (OSError, ValueError): p = None
         n = file_name(raw)
+        # ...A FOLDER IS THE LIST OF ITS FILES (an agent saved two scripts in a folder of his and could only say so in words): one row, listed
+        # where it is under his home or a folder the task worked in (localpaths.roots), each file opened on his computer by the chat's path door
+        if p is not None and p.is_dir() and (row := _folder_row(store, tid, p, title)):
+            rows.append(row); reads.extend(Path(f['path']) for f in row['files'] if not f['folder']); continue
         if p is None or not any(p.is_relative_to(r) for r in roots):
             why.append((n, 'outside')); continue
         if not p.is_file(): why.append((n, 'missing')); continue
@@ -2016,11 +2021,6 @@ def proposal_of(args: dict) -> dict:
     a = str((args or {}).get('action') or '').strip()
     if a in HELD_ACTS: raise ValueError(f'{a} is raised by Taskuary itself when it holds a step - it cannot be proposed. Run the step: Taskuary holds it and asks the owner')
     if a in NOT_ASKED: raise ValueError(f'{a} is the owner\'s own act - it cannot be proposed')
-    # ...and a skill that could never be saved is said to the agent NOW, so it writes it again itself - it was queued, the owner pressed
-    # Approve, and only then read "a skill needs a title" with the agent long gone (the recorded walk, 2026-11-10)
-    if a == 'save_skill':
-        from . import skills
-        skills.check(str((args or {}).get('text') or ''))
     return {**{k: v for k, v in (args or {}).items() if k not in (*MARKS, 'task_id')}, 'action': a}
 
 
@@ -2111,8 +2111,9 @@ def answered(out) -> str:
     if got.get('ok') is False:
         return answer(not_done=one_line(got.get('why') or got.get('says') or got.get('error') or got.get('send_error') or 'it did not go'),
                       next=one_line(got.get('fix') or '') or 'go on with what does not hang on it', data=got)
-    # ...what it says it did is its done - a card's press, what came of it; a card's, what it stands as (propose's `shown`), before the record of every card
-    k = next((k for k in ('came_of_it', 'says', 'shown', 'your_cards') if got.get(k)), '')
+    # ...what it says it did is its done - a card's, what it stands as (propose's `shown`), before the record of every card; a held call's
+    # carries its own, from the record (came)
+    k = next((k for k in ('says', 'shown', 'your_cards') if got.get(k)), '')
     return answer(done=one_line(got[k]) if k else 'as its fields say', data=got)
 # ...AND THE STEP IS ONE THE AGENT CAN TAKE THROUGH THE DOOR IT CAME IN BY (the truth judge, 2026-11-18): `taskuary --message ZZZ` from a shell
 # agent read "Next: search_messages lists them" - a tool it does not have. A thing an agent can do is named from ONE table, by its name on each
@@ -2250,9 +2251,30 @@ def _config(f, headers: dict, task_id) -> str:
 def stranger_args(cli: str, task_id, argv: list = ()) -> list:
     """What a stranger's Claude session adds for STRANGER_TOOLS: our server alone (its auto mode already carries --strict-mcp-config, so none
     of the owner's own MCP servers ride with it). Other CLIs run a stranger's task with no tools of ours, as before."""
-    if cli != 'claude' or not str(task_id or '').isdigit() or '--mcp-config' in argv: return []
+    if cli not in STRANGER_CLIS or not str(task_id or '').isdigit() or '--mcp-config' in argv: return []
     try: return ['--mcp-config', stranger_config(task_id)]
     except Exception as e: logger.warning(f'stranger tools not wired into task {task_id}: {e}'); return []
+
+
+def card_argv(cli: str, task_id, argv: list) -> list:
+    """A read-only launch (clis.READONLY: a stranger's task on a CLI with no reviewer, the owner's 'look things up only') with its one way to
+    put something before him: our server alone, on the task's own token (terminal.stranger_env) - so it is served STRANGER_TOOLS and its
+    card tool opens guard.STRANGER_DOORS, whoever wrote the task. Every tool of the CLI's own stays off, and the owner's MCP servers with
+    them. `argv` unchanged for a CLI our server is not wired into (general.REPLY_TOOL_CLIS): its answer is its words."""
+    from . import guard
+    from .general import REPLY_TOOL_CLIS
+    if cli not in REPLY_TOOL_CLIS or not str(task_id or '').isdigit(): return list(argv)
+    try:
+        if cli == 'claude':
+            # ...its own tools stay off (--tools ''); `--disallowedTools mcp__*` gives way to our server alone, its three tools allowed by name
+            out, it = [], iter(argv)
+            for a in it:
+                if a == '--disallowedTools' and 'mcp__*' in str(nxt := next(it, '')).split(','): continue
+                out += [a] if a != '--disallowedTools' else [a, nxt]
+            return [*out, '--mcp-config', stranger_config(task_id), '--strict-mcp-config', '--allowedTools', ','.join(f'mcp__{SERVER}__{t}' for t in STRANGER_TOOLS)]
+        return [*argv, '-c', f'mcp_servers.{SERVER}.url="{url(task_id)}"', '-c', 'mcp_servers.%s.env_http_headers={"X-Taskuary-Token"="%s"}' % (SERVER, guard.AGENT_ENV),
+                '-c', f'mcp_servers.{SERVER}.tool_timeout_sec={HELD_FOR}', '-c', f'mcp_servers.{SERVER}.default_tools_approval_mode="approve"']
+    except Exception as e: logger.warning(f'the card tool was not wired into task {task_id}: {e}'); return list(argv)
 
 
 def codex_args(task_id) -> list:
@@ -2268,9 +2290,14 @@ def codex_args(task_id) -> list:
     # ...and its commands run in a Windows sandbox that works here (harness.windows_sandbox): his own elevated one stands where his home holds
     # its setup - never named here, as an AI card's own home holds none and runs MXC from its config.toml
     win = ['-c', f'windows.sandbox="{harness.MXC}"'] if harness.windows_sandbox(codex_home()) == harness.MXC else []
+    # ...and a call of ours is the model's own, never a code cell's: held at his card, the model waits at it (harness.DIRECT)
+    cat = harness.direct_args()
     # ...and a call of ours may wait days for his press (held): Codex's own tool timeout would cut it at once
+    # ...AND OUR OWN TOOLS NEVER RAISE CODEX'S APPROVAL PROMPT (a Codex chat, 2026-12-02: 'Allow the taskuary MCP server to run tool "end_turn"?'
+    # went through the ACP permission road before the turn could end): none of them sends - a write of ours is its card (gate.OWN_SERVER)
     return codex_roots(['-c', f'mcp_servers.{SERVER}.url="{url(task_id)}"', '-c', f'mcp_servers.{SERVER}.env_http_headers={hdrs}',
-                        '-c', f'mcp_servers.{SERVER}.tool_timeout_sec={HELD_FOR}', *harness.tool_args(), *win],
+                        '-c', f'mcp_servers.{SERVER}.tool_timeout_sec={HELD_FOR}', '-c', f'mcp_servers.{SERVER}.default_tools_approval_mode="approve"',
+                        *harness.tool_args(), *win, *cat],
                        outputs.env_folder(task_id) or outputs.folder(int(task_id)))
 
 

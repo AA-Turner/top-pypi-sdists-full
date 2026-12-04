@@ -109,6 +109,17 @@ def another_open(run_id: str) -> bool:
     return False
 
 
+def find_open(run_ref: str) -> Any | None:
+    """The open handle of the run ``run_ref`` names (its id or slug), else None."""
+    for ref in list(_handles.values()):
+        handle = ref()
+        if handle is not None and run_ref and run_ref in (str(getattr(handle, "id", "")),
+                                                           str((getattr(handle, "_data", None) or {}).get("slug") or "")):
+            if is_open(handle):
+                return handle
+    return None
+
+
 def clear() -> None:
     """Forget every handle (a forked child's copies of its parent's; tests)."""
     _handles.clear()

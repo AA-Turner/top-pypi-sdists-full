@@ -97,6 +97,9 @@ def build_cues(words: list[dict[str, Any]], kept: list[Span], cfg: dict[str, Any
             continue
         kept_words.append((_out(int(w["start_ms"]), kept, idx), _out(int(w["end_ms"]), kept, idx), text, idx))
 
+    # In output order: with passages moved (VID1-15) the recording's word
+    # order is not the order they are heard in.
+    kept_words.sort(key=lambda k: (k[0], k[1]))
     groups: list[list[tuple[int, int, str, int]]] = []
     current: list[tuple[int, int, str, int]] = []
     for item in kept_words:

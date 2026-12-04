@@ -23,20 +23,19 @@ from dreamscale_core.create_fields import CreateRefused, normalize_fields
 from dreamscale_core.families import XR1
 
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     ExportedBase,
     Fact,
-    Rtc,
+    Presentation,
     Session,
-    Show,
-    Upload,
-    cli,
     cmd,
     create_flags,
+    deployment_command,
 )
+from dreamscale.deploy_bases.presentation import prefix_part, preset_parts
 
 NAME = C.XR1_BASE_MODEL
 LABEL = C.XR1_PUBLIC_NAME
@@ -57,20 +56,13 @@ def xr1_robot_line(checkpoint: dict) -> str:
     """One line for a Xiaomi-Robotics-1 deployment: robot, widths, geometry, rate and RTC.
     Before its build reads the checkpoint, a row holds only what its create sent."""
     spec = checkpoint.get("embodiment") or {}
-    parts = [LABEL]
-    if spec.get("preset"):
-        parts.append(CLI.presets.get(spec["preset"], "Custom"))
-    if spec.get("state_dim") is not None:
-        parts.append(cmd.widths_text(spec))
+    parts = preset_parts(LABEL, CLI.presets, spec)
     if spec.get("action_horizon") is not None:
         parts.append(f"{spec.get('executed_actions')} of {spec['action_horizon']} actions at "
                      f"{cmd.hz_text(spec.get('action_hz'))} Hz"
                      + (f" (each answer returns all {spec['action_horizon']})"
                         if spec.get("full_chunk") else ""))
-    if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
-        parts.append(f"RTC {rtc}")
-    elif not checkpoint.get("rtc_method") and spec.get("trained_rtc_max_delay"):
-        parts.append(f"trained with RTC (up to {spec['trained_rtc_max_delay']} actions)")
+    parts.extend(prefix_part(checkpoint, show_training=True))
     return " · ".join(parts)
 
 
@@ -299,42 +291,29 @@ def run_add_xr1(*, repo: str, revision=None, name=None, hf_token=None, path=None
     )
 
 
-def _create_xr1(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
-                rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
-                region_fallback=None) -> None:
-    from dreamscale.checkpoints_cmd import KEEP_WARM_VALUES, parse_region
-
-    if given.get("rtc_max_delay") is not None:
-        raise cli.typer.BadParameter(
-            f"--rtc-max-delay doesn't apply to {LABEL} deployments, whose RTC flags are --rtc "
-            "and --rtc-prefix.", param_hint="'--rtc-max-delay'")
-    if keep_warm is not None and keep_warm not in KEEP_WARM_VALUES:
-        raise cli.typer.BadParameter(
-            f"use one of {', '.join(KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
-        )
-    robot = create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz,
-                                    executed=executed, steps=steps, joint_unit=joint_unit)
-    try:
-        region = parse_region(region)
-        if robot.get("preset") not in (None, *CLI.presets):
-            raise ValueError(f"--preset is {C.PRESET} or custom for {LABEL}")
-        if rtc is not None and rtc.strip().lower() not in C.RTC_METHODS:
-            raise ValueError(f"--rtc is off or trained for {LABEL}, got {rtc!r}")
-    except ValueError as error:
-        raise cli.typer.BadParameter(str(error)) from None
-    result: dict = {}
-    cli.run_or_exit(
-        lambda **kwargs: result.update(run_add_xr1(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
-        preset=robot.get("preset"), cameras=robot.get("cameras"), arms=robot.get("arms"),
-        waist=robot.get("waist"), base=robot.get("base"), ee_frame=robot.get("ee_frame"),
-        joint_unit=robot.get("joint_unit"), gripper_unit=robot.get("gripper_unit"),
-        executed=robot.get("executed_actions"), hz=robot.get("action_hz"),
-        rtc=None if rtc is None else rtc.strip().lower(), rtc_prefix=rtc_prefix,
-        region=region, wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
+    robot, region, method = create_flags.prefix_options(
+        BASE, given, region=region, rtc=rtc, keep_warm=keep_warm,
+        preset_error=f"--preset is {C.PRESET} or custom for {LABEL}",
+        preset=preset, camera=camera, hz=hz, executed=executed, steps=steps,
+        joint_unit=joint_unit,
     )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "preset": robot.get("preset"),
+        "cameras": robot.get("cameras"),
+        "arms": robot.get("arms"),
+        "waist": robot.get("waist"),
+        "base": robot.get("base"),
+        "ee_frame": robot.get("ee_frame"),
+        "joint_unit": robot.get("joint_unit"),
+        "gripper_unit": robot.get("gripper_unit"),
+        "executed": robot.get("executed_actions"),
+        "hz": robot.get("action_hz"),
+        "rtc": method,
+        "rtc_prefix": rtc_prefix,
+        "region": region,
+    }
 
 
 def _message(error: ValueError) -> str:
@@ -380,21 +359,10 @@ def runner(embodiment, checkpoint_id, row, model):
     )
 
 
-def run_command(deployment: dict) -> str:
-    """How to run a deployment: `dreamscale run yam` for the YAM preset, else Python."""
-    if _runs_on_yam(deployment.get("embodiment") or {}):
-        return f"dreamscale run {_YAM} --deployment {deployment['id']}"
-    return f'dreamscale.connect("{NAME}", deployment="{deployment["id"]}")'
+run_command = deployment_command(C.runner_for, python_model=NAME)
 
 
 # --- `deployments rtc` --------------------------------------------------------------------------
-
-
-def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> dict:
-    return cmd.set_prefix_rtc(
-        row, checkpoint_id, method, max_delay, client_factory, print_fn,
-        label=LABEL, bound=C.MAX_TRAINED_RTC_DELAY, untrained_fix="it runs RTC off",
-    )
 
 
 EXPORTED = ExportedBase(
@@ -405,18 +373,25 @@ EXPORTED = ExportedBase(
     state="refuse",
 )
 BASE = DeployBase(
-    family="xr1", name=NAME, label=LABEL, cli=CLI, aliases=("xr1",),
-    create=Create(command=_create_xr1),
-    show=Show(robot_line=xr1_robot_line, facts=_xr1_facts, lists_rtc=True),
-    detect=Detect(as_itself=True, found_lines=xr1_found_lines),
-    rtc=Rtc(set=set_rtc),
-    session=Session(
-        exported=EXPORTED, runner=runner, run_command=run_command,
-        # The bimanual YAM preset's absolute end-effector rows, turned into joint targets.
-        robots=(_YAM,), robot_adapters={_YAM: "dreamscale.hardware.xr1_yam"},
+    family="xr1",
+    name=NAME,
+    label=LABEL,
+    cli=CLI,
+    aliases=("xr1",),
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=xr1_robot_line,
+            facts=_xr1_facts,
+            found_lines=xr1_found_lines,
+        ),
+        runtime=Session(
+            exported=EXPORTED, runner=runner, run_command=run_command,
+            # The bimanual YAM preset's absolute end-effector rows, turned into joint targets.
+            robot_adapters={_YAM: "dreamscale.hardware.xr1_yam"},
+        ),
+        checkpoint=CheckpointImport(f"{__name__}:run_add_xr1", _create_options),
+        bound_prefix=True,
+        recorded_runners=True,
+        local_archive=True,
     ),
-    # A run folder's model states are torch archives: Detect reads their data.pkl from the
-    # listing's spans, and the upload sends only the members a build reads (a lone .pt has no
-    # config.yaml, so the intake refuses it with its fix).
-    upload=Upload(local_archive=True),
 )

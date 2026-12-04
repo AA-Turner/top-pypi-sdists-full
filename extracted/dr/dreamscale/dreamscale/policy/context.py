@@ -144,9 +144,12 @@ class ObservationHistory:
                 self._started_at = captured_at
             self._recent.append((captured_at, observation, key))
 
-    def window(self, observation: Any, at: float | None = None) -> Any:
+    def window(self, observation: Any, at: float | None = None, *,
+               use_stream_clock: bool = True) -> Any:
         """``observation`` with its older frames, or unchanged for single-frame requests."""
         if self.frames == 1 and not self.state_steps:
+            return observation
+        if use_stream_clock and not self.state_steps and getattr(observation, "camera_refs", ()):
             return observation
         now = self._clock() if at is None else at
         if self._started_at is None:
@@ -641,4 +644,4 @@ def window_from_ticks(history: Any, observation: Any, past: Any) -> tuple[Any, i
     now = 0.0
     for age, tick in zip(range(len(ticks), 0, -1), ticks, strict=True):
         fresh.push(tick, at=now - age * history.period_s)
-    return fresh.window(observation, at=now), need - len(ticks)
+    return fresh.window(observation, at=now, use_stream_clock=False), need - len(ticks)

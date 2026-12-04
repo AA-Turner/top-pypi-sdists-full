@@ -65,12 +65,11 @@ def parse_error(http_response, response):
         return False
     if http_response.status // 100 == http.client.CONTINUE // 100:
         raise BceClientError(b'Can not handle 1xx http status code')
-    bse = None
     body = http_response.read()
     if body:
         d = json.loads(compat.convert_to_string(body))
-        bse = BceServerError(d['message'], code=d['code'], request_id=d['requestId'])
-    if bse is None:
-        bse = BceServerError(http_response.reason, request_id=response.metadata.bce_request_id)
-    bse.status_code = http_response.status
-    raise bse
+        request_id = d.get('requestId') or d.get('request_id')
+        raise BceServerError(d['message'], status_code=http_response.status,
+                             code=d['code'], request_id=request_id)
+    raise BceServerError(http_response.reason, status_code=http_response.status,
+                         request_id=response.metadata.bce_request_id)

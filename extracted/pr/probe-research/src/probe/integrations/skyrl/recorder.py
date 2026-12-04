@@ -108,10 +108,10 @@ class SkyrlRecorder:
     @_make_locked
     def record_parts(self, parts: Iterable[Mapping[str, Any]], step: int | None = None) -> int:
         """Parts the other side of an attempt wrote (a Harbor trial's `harbor` parts), stamped like the rows.
-        ``step`` is ignored: they count toward the step whose seal is next. Shaped as `run.samples.log`."""
-        found = [dict(part) for part in parts]
-        self._send(found)
-        return len(found)
+        ``step`` is ignored: they count toward the step whose seal is next, which is returned (a staged trial's
+        link part is stamped the same, `staging.py`). Shaped as `run.samples.log`."""
+        self._send([dict(part) for part in parts])
+        return self.cursor
 
     log = record_parts
 

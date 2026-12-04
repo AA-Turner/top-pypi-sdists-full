@@ -80,7 +80,7 @@ class DebugStepAction(object):
     def type(self):
         """Gets the type of this DebugStepAction.  # noqa: E501
 
-        VIEW_EVIDENCE, CONTACT_SUPPORT or OPEN_KNOWN_ISSUE.  # noqa: E501
+        What the client can do from the step. Ignore a type not listed here. One of: - CONTACT_SUPPORT: send the failure to Anyscale support; `note` is the text to put in the ticket. - OPEN_JOB_CONFIG: by rule from the step's text, the fix touches the job's own config (the job YAML: env_vars, requirements, entrypoint, image...); open it beside the step (GET /api/v2/decorated_ha_jobs/{job_id}/config). The step's `change` holds the edits when the fix came with a YAML snippet. - OPEN_COMPUTE_CONFIG: by rule from the step's text, the fix touches the job's compute config (worker nodes, zones, flags...); open it beside the step (see the COMPUTE_CONFIG locator). The step's `change` holds the edits when the fix came with a YAML snippet. - OPEN_KNOWN_ISSUE: the failure is a known Ray issue; `id` is its catalog id, `url` the public issue and `fixed_in` the Ray version with the fix. VIEW_EVIDENCE is no longer sent.  # noqa: E501
 
         :return: The type of this DebugStepAction.  # noqa: E501
         :rtype: str
@@ -91,7 +91,7 @@ class DebugStepAction(object):
     def type(self, type):
         """Sets the type of this DebugStepAction.
 
-        VIEW_EVIDENCE, CONTACT_SUPPORT or OPEN_KNOWN_ISSUE.  # noqa: E501
+        What the client can do from the step. Ignore a type not listed here. One of: - CONTACT_SUPPORT: send the failure to Anyscale support; `note` is the text to put in the ticket. - OPEN_JOB_CONFIG: by rule from the step's text, the fix touches the job's own config (the job YAML: env_vars, requirements, entrypoint, image...); open it beside the step (GET /api/v2/decorated_ha_jobs/{job_id}/config). The step's `change` holds the edits when the fix came with a YAML snippet. - OPEN_COMPUTE_CONFIG: by rule from the step's text, the fix touches the job's compute config (worker nodes, zones, flags...); open it beside the step (see the COMPUTE_CONFIG locator). The step's `change` holds the edits when the fix came with a YAML snippet. - OPEN_KNOWN_ISSUE: the failure is a known Ray issue; `id` is its catalog id, `url` the public issue and `fixed_in` the Ray version with the fix. VIEW_EVIDENCE is no longer sent.  # noqa: E501
 
         :param type: The type of this DebugStepAction.  # noqa: E501
         :type: str
@@ -105,7 +105,7 @@ class DebugStepAction(object):
     def evidence_id(self):
         """Gets the evidence_id of this DebugStepAction.  # noqa: E501
 
-        VIEW_EVIDENCE: the evidence item.  # noqa: E501
+        VIEW_EVIDENCE (no longer sent): the evidence item.  # noqa: E501
 
         :return: The evidence_id of this DebugStepAction.  # noqa: E501
         :rtype: str
@@ -116,7 +116,7 @@ class DebugStepAction(object):
     def evidence_id(self, evidence_id):
         """Sets the evidence_id of this DebugStepAction.
 
-        VIEW_EVIDENCE: the evidence item.  # noqa: E501
+        VIEW_EVIDENCE (no longer sent): the evidence item.  # noqa: E501
 
         :param evidence_id: The evidence_id of this DebugStepAction.  # noqa: E501
         :type: str

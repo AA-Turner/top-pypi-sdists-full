@@ -75,6 +75,7 @@ class Dump(object):
         self._outputFile = None
         self._outputFP = None
         self._lock = threading.Lock()
+        self._dumpFiles = {}    # Note: dump file -> table (written during this run)
 
     def _write(self, data, newline=True, console=True, content_type=None):
         text = "%s%s" % (data, "\n" if newline else " ")
@@ -292,7 +293,7 @@ class Dump(object):
             lines = "-" * (int(maxlength) + 2)
 
             for db, tables in dbTables.items():
-                tables = sorted(filter(None, tables))
+                tables = sorted(filter(None, tables), key=lambda _: unsafeSQLIdentificatorNaming(getUnicode(_)))     # Note: sorted by (displayed) unescaped names
 
                 self._write("Database: %s" % unsafeSQLIdentificatorNaming(db) if db and METADB_SUFFIX not in db else "<current>")
 
@@ -407,7 +408,7 @@ class Dump(object):
             for ctables in dbTables.values():
                 for tables in ctables.values():
                     for table in tables:
-                        maxlength1 = max(maxlength1, getConsoleLength(getUnicode(table)))
+                        maxlength1 = max(maxlength1, getConsoleLength(unsafeSQLIdentificatorNaming(getUnicode(table))))
 
             for db, counts in dbTables.items():
                 self._write("Database: %s" % unsafeSQLIdentificatorNaming(db) if db and METADB_SUFFIX not in db else "<current>")
@@ -430,10 +431,10 @@ class Dump(object):
                     if count is None:
                         count = "Unknown"
 
-                    tables.sort(key=lambda _: _.lower() if hasattr(_, "lower") else _)
+                    tables = sorted((unsafeSQLIdentificatorNaming(getUnicode(_)) for _ in tables), key=lambda _: _.lower())
 
                     for table in tables:
-                        blank1 = " " * (maxlength1 - getConsoleLength(getUnicode(table)))
+                        blank1 = " " * (maxlength1 - getConsoleLength(table))
                         blank2 = " " * (maxlength2 - len(str(count)))
                         self._write("| %s%s | %d%s |" % (table, blank1, count, blank2))
 
@@ -513,7 +514,8 @@ class Dump(object):
                     else:
                         dumpFileName = os.path.join(dumpDbPath, "%s.%s" % (safeTable, conf.dumpFormat.lower()))
             else:
-                appendToFile = any((conf.limitStart, conf.limitStop))
+                # Note: appending (e.g. of --start/--stop ranges) only to the same table's file (i.e. not to a --dump-file shared among multiple tables)
+                appendToFile = any((conf.limitStart, conf.limitStop)) and self._dumpFiles.get(dumpFileName, table) == table
 
                 if not appendToFile:
                     count = 1
@@ -528,6 +530,18 @@ class Dump(object):
                         else:
                             count += 1
 
+            # Note: appending to HTML means adding rows to the existing table (i.e. not appending a whole new document)
+            if appendToFile and conf.dumpFormat == DUMP_FORMAT.HTML:
+                with openFile(dumpFileName, "r") as f:
+                    content = f.read()
+
+                if "</tbody>" in content:
+                    with openFile(dumpFileName, "w+") as f:
+                        f.write(content[:content.rindex("</tbody>")])
+                else:
+                    appendToFile = False
+
+            self._dumpFiles[dumpFileName] = table
             dumpFP = openFile(dumpFileName, 'w' if not appendToFile else 'a', buffering=DUMP_FILE_BUFFER_SIZE)
 
         count = int(tableValues["__infos__"]["count"])
@@ -600,7 +614,7 @@ class Dump(object):
                     cols.append((unsafeSQLIdentificatorNaming(column), colType if colType else Replication.TEXT))
 
             rtable = replication.createTable(table, cols)
-        elif conf.dumpFormat == DUMP_FORMAT.HTML:
+        elif conf.dumpFormat == DUMP_FORMAT.HTML and not appendToFile:
             dataToDumpFile(dumpFP, "<!DOCTYPE html>\n<html>\n<head>\n")
             dataToDumpFile(dumpFP, "<meta http-equiv=\"Content-type\" content=\"text/html;charset=%s\">\n" % UNICODE_ENCODING)
             dataToDumpFile(dumpFP, "<meta name=\"generator\" content=\"%s\" />\n" % VERSION_STRING)
@@ -636,7 +650,7 @@ class Dump(object):
 
                 field += 1
 
-        if conf.dumpFormat == DUMP_FORMAT.HTML:
+        if conf.dumpFormat == DUMP_FORMAT.HTML and not appendToFile:
             dataToDumpFile(dumpFP, "\n</tr>\n</thead>\n<tbody>\n")
 
         self._write("|\n%s" % separator)
@@ -795,7 +809,7 @@ class Dump(object):
                 self.dbTableColumns(found)
 
     def sqlQuery(self, query, queryRes):
-        self.string(query, queryRes, content_type=CONTENT_TYPE.SQL_QUERY)
+        self.string(query, queryRes, content_type=CONTENT_TYPE.SQL_QUERY, sort=False)  # Note: query's own row order and duplicates have to be preserved
 
     def rFile(self, fileData):
         self.lister("files saved to", fileData, sort=False, content_type=CONTENT_TYPE.FILE_READ)

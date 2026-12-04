@@ -65,6 +65,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 422:
         response_422 = Error.from_dict(response.json())
 
@@ -121,7 +126,9 @@ def sync_detailed(
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
     naming the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
-    needed.
+    needed. Where cancelling destroys the machine at once, every site on it is scheduled for deletion in
+    the same request (owner answer 2026-12-03, one go); a site that cannot be scheduled refuses the
+    whole cancel with 409 naming the site and why, before the machine is touched.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -174,7 +181,9 @@ def sync(
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
     naming the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
-    needed.
+    needed. Where cancelling destroys the machine at once, every site on it is scheduled for deletion in
+    the same request (owner answer 2026-12-03, one go); a site that cannot be scheduled refuses the
+    whole cancel with 409 naming the site and why, before the machine is touched.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -222,7 +231,9 @@ async def asyncio_detailed(
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
     naming the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
-    needed.
+    needed. Where cancelling destroys the machine at once, every site on it is scheduled for deletion in
+    the same request (owner answer 2026-12-03, one go); a site that cannot be scheduled refuses the
+    whole cancel with 409 naming the site and why, before the machine is touched.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -273,7 +284,9 @@ async def asyncio(
     **Sites on the server (P3-003).** Cancelling a server takes every site on it with it. While any live
     site is on the server, the request is refused with **422** (`refusal.compute.cancelServerWithSites`,
     naming the sites) unless `confirm` is the server's exact name. With no sites on it, `confirm` is not
-    needed.
+    needed. Where cancelling destroys the machine at once, every site on it is scheduled for deletion in
+    the same request (owner answer 2026-12-03, one go); a site that cannot be scheduled refuses the
+    whole cancel with 409 naming the site and why, before the machine is touched.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

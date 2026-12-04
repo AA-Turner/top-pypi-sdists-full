@@ -44,6 +44,7 @@ class PushContext:
     flush_now: bool
     push_results: PushResults
     previous_results: PushResults
+    renamed_item_properties: Dict[str, Dict[str, str]]
 
     asset_batch_input: AssetBatchInputV1
     condition_batch_input: ConditionBatchInputV1
@@ -171,8 +172,12 @@ def push(session: Session, metadata, workbook_context: WorkbookContext, datasour
         sync_token=sync_token,
         workbook_context=workbook_context,
         push_results=push_results,
-        previous_results=previous_results
+        previous_results=previous_results,
+        renamed_item_properties=dict()
     )
+
+    _fail_rows_with_duplicate_previous_data_ids(status, push_context)
+    _get_properties_of_items_to_rename(session, push_context)
 
     friendly_error_string = None
     while True:
@@ -296,6 +301,63 @@ def push(session: Session, metadata, workbook_context: WorkbookContext, datasour
     return results_df
 
 
+def _fail_rows_with_duplicate_previous_data_ids(status: Status, push_context: PushContext) -> None:
+    rows_by_raw_key = dict()
+    # A scoped and an unscoped old key can name the same item, so count the normalized keys across raw keys too
+    key_counts = dict()
+    for index, row in list(push_context.push_results.items()):
+        if not _common.present(row, 'Previous Data ID') or _common.present(row, 'Push Result'):
+            continue
+        key = None
+        if _common.present(row, 'Type'):
+            key = get_scoped_data_id({'Data ID': row['Previous Data ID'], 'Type': row['Type']},
+                                     push_context.workbook_context.workbook_id, push_context.cleanse_data_ids)
+            key_counts[key] = key_counts.get(key, 0) + 1
+        rows_by_raw_key.setdefault(row['Previous Data ID'], []).append((index, key))
+
+    for raw_key, rows in rows_by_raw_key.items():
+        for index, key in rows:
+            if ((key is not None and key_counts[key] > 1)
+                    or sum(1 for _, other in rows if key is None or other is None or other == key) > 1):
+                message = f'Previous Data ID {key or raw_key} is used by more than one row'
+                if status.errors == 'raise':
+                    raise SPyRuntimeError(message)
+                push_context.push_results.at[index, 'Push Result'] = message
+
+
+def _get_properties_of_items_to_rename(session: Session, push_context: PushContext) -> None:
+    ids = list({row['ID'] for _, row in push_context.push_results.items()
+                if _common.present(row, 'ID') and _common.present(row, 'Previous Data ID')
+                and not _common.present(row, 'Push Result')})
+    items_api = ItemsApi(session.client)
+    for start in range(0, len(ids), _common.search_by_id_helper_page_size):
+        page = ids[start:start + _common.search_by_id_helper_page_size]
+        search_results = items_api.search_items(
+            filters=['@includeUnsearchable'] + [f'ID=={item_id}' for item_id in page],
+            include_properties=['Data ID', 'Datasource Class', 'Datasource ID'],
+            limit=_common.search_by_id_helper_page_size)
+        for item in search_results.items:
+            push_context.renamed_item_properties[item.id] = {
+                name: prop.value for name, prop in (item.included_properties or dict()).items()}
+
+
+def _get_new_data_id_for_rename(push_context: PushContext, row_dict: dict, scoped_data_id: str) -> Optional[str]:
+    props = push_context.renamed_item_properties.get(row_dict['ID'])
+    if props is None:
+        raise SPyRuntimeError(f'Cannot rename item {row_dict["ID"]}: it was not found or cannot be read')
+    if props['Data ID'] == scoped_data_id:
+        return None
+
+    if (props['Datasource Class'] != push_context.datasource_output.datasource_class
+            or props['Datasource ID'] != push_context.datasource_output.datasource_id):
+        raise SPyRuntimeError(f'Cannot rename item {row_dict["ID"]}: it is in a different datasource')
+
+    if props['Data ID'] != row_dict['Previous Data ID']:
+        raise SPyRuntimeError(f'Previous Data ID does not match the current Data ID {props["Data ID"]}')
+
+    return scoped_data_id
+
+
 def _process_push_row(session: Session, status: Status, push_context: PushContext, index: object, row_dict: dict):
     if _common.present(row_dict, 'Path'):
         row_dict['Path'] = _common.sanitize_path_string(row_dict['Path'])
@@ -378,6 +440,10 @@ def _process_push_row(session: Session, status: Status, push_context: PushContex
 
     scoped_data_id = get_scoped_data_id(row_dict, push_context.workbook_context.workbook_id,
                                         push_context.cleanse_data_ids)
+    if _common.present(row_dict, 'Previous Data ID'):
+        row_dict['Previous Data ID'] = get_scoped_data_id(
+            {'Data ID': row_dict['Previous Data ID'], 'Type': _common.get(row_dict, 'Type')},
+            push_context.workbook_context.workbook_id, push_context.cleanse_data_ids)
     if not _common.present(row_dict, 'Datasource Class'):
         row_dict['Datasource Class'] = push_context.datasource_output.datasource_class
 
@@ -404,14 +470,24 @@ def _process_push_row(session: Session, status: Status, push_context: PushContex
     if push_context.validate_ui_configs:
         _validate_ui_config(session, row_dict)
 
+    # An item pushed by ID keeps its old Data ID unless we explicitly set the new one
+    new_data_id = None
+    if _common.present(row_dict, 'ID') and _common.present(row_dict, 'Previous Data ID'):
+        new_data_id = _get_new_data_id_for_rename(push_context, row_dict, scoped_data_id)
+
     def _set_properties_by_id():
         _row_sync_token = push_context.sync_token if _needs_sync_token(session, row_dict) else None
-        _set_item_properties(session, row_dict, _row_sync_token)
+        try:
+            _set_item_properties(session, row_dict, _row_sync_token, new_data_id)
+        except ApiException as e:
+            if new_data_id is not None:
+                _skip_if_rename_conflict(status, push_context, index, new_data_id, e)
+            raise
         _set_existing_item_push_results(session, index, push_context.push_results, row_dict)
 
     try:
         if 'Signal' in row_dict['Type']:
-            _process_signal(index, push_context, row_dict, scoped_data_id, session, status)
+            _process_signal(index, push_context, row_dict, scoped_data_id, session, status, new_data_id)
         elif 'Scalar' in row_dict['Type']:
             _process_scalar(index, push_context, row_dict, scoped_data_id, session, status, _set_properties_by_id)
         elif 'Condition' in row_dict['Type']:
@@ -423,7 +499,7 @@ def _process_push_row(session: Session, status: Status, push_context: PushContex
         elif 'Chart' in row_dict['Type']:
             _process_chart(index, push_context, row_dict, session, status)
         elif 'Metric' in row_dict['Type']:
-            _process_metric(index, push_context, row_dict, scoped_data_id, session, status)
+            _process_metric(index, push_context, row_dict, scoped_data_id, session, status, new_data_id)
         elif row_dict['Type'] == 'Display':
             _process_display(index, push_context, row_dict, scoped_data_id, session, status)
         elif 'Template' in row_dict['Type']:
@@ -510,6 +586,7 @@ def _process_display(index, push_context, row_dict, scoped_data_id, session, sta
         display_input.template_id = _common.get(row_dict, 'Template ID')
         display_input.sync_token = push_context.sync_token
         display_input.data_id = scoped_data_id
+        previous_data_id = _common.get(row_dict, 'Previous Data ID')
 
         if _common.present(row_dict, 'ID'):
             display_output = displays_api.update_display(id=row_dict['ID'], body=display_input)
@@ -521,6 +598,7 @@ def _process_display(index, push_context, row_dict, scoped_data_id, session, sta
             setattr(display_input, 'datasource_class', template_output.datasource_class)
             setattr(display_input, 'datasource_id', template_output.datasource_id)
             setattr(display_input, 'dataframe_index', index)
+            setattr(display_input, 'previous_data_id', previous_data_id)
             status.df['Display'] += _add_no_dupe(push_context.display_inputs, display_input)
             if session.options.include_push_method:
                 push_context.push_results[index]['Push Method'] = PushMethod.BATCH
@@ -531,7 +609,8 @@ def _process_display(index, push_context, row_dict, scoped_data_id, session, sta
                                  index=index, e=e)
 
 
-def _process_metric(index, push_context, row_dict, scoped_data_id, session, status):
+def _process_metric(index, push_context, row_dict, scoped_data_id, session, status,
+                    new_data_id: Optional[str] = None):
     threshold_metric_input = ThresholdMetricInputV1()
     dict_to_threshold_metric_input(row_dict, threshold_metric_input)
     if _common.get(row_dict, 'Formula') == '<ThresholdMetric>':
@@ -563,6 +642,8 @@ def _process_metric(index, push_context, row_dict, scoped_data_id, session, stat
     _maybe_skip_item(session, push_context, scoped_data_id, row_dict)
     threshold_metric_input.sync_token = push_context.sync_token
     if _common.present(row_dict, 'ID'):
+        if new_data_id is not None:
+            threshold_metric_input.data_id = new_data_id
         try:
             metrics_api = MetricsApi(session.client)
             threshold_metric_output = _put_threshold_metric(metrics_api, row_dict['ID'], threshold_metric_input)
@@ -570,13 +651,19 @@ def _process_metric(index, push_context, row_dict, scoped_data_id, session, stat
             _set_existing_item_push_results(session, index, push_context.push_results, row_dict)
             status.df['Threshold Metric'] += 1
         except (ApiException, SPyException) as e:
+            if new_data_id is not None and isinstance(e, ApiException):
+                _skip_if_rename_conflict(status, push_context, index, new_data_id, e)
             _common.raise_or_catalog(status, df=push_context.push_results, column='Push Result',
                                      index=index, e=e)
+            # Skip the rest of the row, so the error is not overwritten with Success below
+            raise SkippedPush()
     else:
         threshold_metric_input.datasource_class = row_dict['Datasource Class']
         threshold_metric_input.datasource_id = row_dict['Datasource ID']
         threshold_metric_input.data_id = scoped_data_id
+        previous_data_id = _common.get(row_dict, 'Previous Data ID')
         setattr(threshold_metric_input, 'dataframe_index', index)
+        setattr(threshold_metric_input, 'previous_data_id', previous_data_id)
         status.df['Threshold Metric'] += _add_no_dupe(push_context.threshold_metric_inputs,
                                                       threshold_metric_input)
         if session.options.include_push_method:
@@ -635,7 +722,7 @@ def _process_asset(index, push_context, row_dict, scoped_data_id, session, statu
                additional_errors=[400],
                status=status)
     else:
-        asset_input = AssetInputV1()
+        asset_input = PutAssetInputV1()
         dict_to_asset_input(row_dict, asset_input)
         asset_input.data_id = scoped_data_id
         asset_input.sync_token = push_context.sync_token
@@ -714,7 +801,7 @@ def _process_condition(index, push_context, row_dict, scoped_data_id, session, s
 
 
 def _process_scalar(index, push_context, row_dict, scoped_data_id, session, status, _set_properties_by_id):
-    scalar_input = ScalarInputV1()
+    scalar_input = PutScalarInputV1()
     dict_to_scalar_input(row_dict, scalar_input)
     scalar_input.parameters = _process_formula_parameters(scalar_input.parameters, push_context)
     row_dict['Formula Parameters'] = scalar_input.parameters
@@ -744,7 +831,8 @@ def _process_scalar(index, push_context, row_dict, scoped_data_id, session, stat
         push_context.last_scalar_datasource = (row_dict['Datasource Class'], row_dict['Datasource ID'])
 
 
-def _process_signal(index, push_context, row_dict, scoped_data_id, session, status):
+def _process_signal(index, push_context, row_dict, scoped_data_id, session, status,
+                    new_data_id: Optional[str] = None):
     items_api = ItemsApi(session.client)
     signal_input = SignalInputV1() if _common.present(row_dict, 'ID') else SignalWithIdInputV1()
     dict_to_signal_input(row_dict, signal_input)
@@ -765,6 +853,10 @@ def _process_signal(index, push_context, row_dict, scoped_data_id, session, stat
         # Unfortunately we can't use the _set_item_properties(d) function like we can for Scalar and Condition
         # because we are not allowed to directly set the Value Unit Of Measure.
         try:
+            if new_data_id is not None:
+                # Before the name, so a Data ID that is already taken leaves the signal unchanged
+                items_api.set_properties(id=row_dict['ID'], body=[ScalarPropertyV1(name='Data ID', value=new_data_id)])
+
             signals_api = SignalsApi(session.client)
             try:
                 signal_output = signals_api.put_signal(id=row_dict['ID'], body=signal_input)
@@ -797,6 +889,8 @@ def _process_signal(index, push_context, row_dict, scoped_data_id, session, stat
             _set_existing_item_push_results(session, index, push_context.push_results,
                                             row_dict, signal_output)
         except ApiException as e:
+            if new_data_id is not None:
+                _skip_if_rename_conflict(status, push_context, index, new_data_id, e)
             _common.raise_or_catalog(status, df=push_context.push_results, index=index,
                                      column='Push Result', e=e)
     else:
@@ -893,15 +987,20 @@ def _maybe_skip_item(session: Session, push_context: PushContext, scoped_data_id
             item_id = _common.get(previous_push_item, 'ID')
             exists = True
         else:
-            ds_filter = f'Data ID=={scoped_data_id}'
-            if push_context.datasource_output.datasource_class != _common.INHERIT_FROM_WORKBOOK:
-                ds_filter += f'&&Datasource Class=={push_context.datasource_output.datasource_class}' \
-                             f'&&Datasource ID=={push_context.datasource_output.datasource_id}'
+            data_ids = [scoped_data_id]
+            if _common.present(row_dict, 'Previous Data ID'):
+                data_ids.insert(0, row_dict['Previous Data ID'])
+            for data_id in data_ids:
+                ds_filter = f'Data ID=={data_id}'
+                if push_context.datasource_output.datasource_class != _common.INHERIT_FROM_WORKBOOK:
+                    ds_filter += f'&&Datasource Class=={push_context.datasource_output.datasource_class}' \
+                                 f'&&Datasource ID=={push_context.datasource_output.datasource_id}'
 
-            search_results = items_api.search_items(filters=[ds_filter])
-            if len(search_results.items) > 0:
-                item_id = search_results.items[0].id
-                exists = True
+                search_results = items_api.search_items(filters=[ds_filter])
+                if len(search_results.items) > 0:
+                    item_id = search_results.items[0].id
+                    exists = True
+                    break
 
         if exists:
             if PUSH_DIRECTIVE_CREATE_ONLY in push_directives:
@@ -977,7 +1076,7 @@ def _push_special_properties(session: Session, input_object, item):
                                note='Archived by user via SPy')
 
 
-def _set_item_properties(session: Session, row_dict, sync_token):
+def _set_item_properties(session: Session, row_dict, sync_token, new_data_id: Optional[str] = None):
     items_api = ItemsApi(session.client)
 
     do_not_exclude = [
@@ -1005,6 +1104,9 @@ def _set_item_properties(session: Session, row_dict, sync_token):
     ]
     if sync_token:
         props.append(ScalarPropertyV1(name=SeeqNames.Properties.sync_token, value=sync_token))
+
+    if new_data_id is not None:
+        props.append(ScalarPropertyV1(name='Data ID', value=new_data_id))
 
     item_output = items_api.set_properties(id=row_dict['ID'], body=props)
 
@@ -1261,6 +1363,7 @@ def dict_to_asset_input(d, asset_input):
         'Datasource Class': 'datasource_class',
         'Datasource ID': 'datasource_id',
         'Data ID': 'data_id',
+        'Previous Data ID': 'previous_data_id',
         'Scoped To': 'scoped_to'
     })
 
@@ -1274,6 +1377,7 @@ def dict_to_signal_input(d, signal_input):
         'Datasource Class': 'datasource_class',
         'Datasource ID': 'datasource_id',
         'Data ID': 'data_id',
+        'Previous Data ID': 'previous_data_id',
         'Formula': 'formula',
         'Formula Parameters': 'formula_parameters',
         'Interpolation Method': 'interpolation_method',
@@ -1293,6 +1397,7 @@ def dict_to_scalar_input(d, scalar_input):
         'Datasource Class': 'datasource_class',
         'Datasource ID': 'datasource_id',
         'Data ID': 'data_id',
+        'Previous Data ID': 'previous_data_id',
         'Formula': 'formula',
         'Formula Parameters': 'parameters',
         'Scoped To': 'scoped_to',
@@ -1310,6 +1415,7 @@ def dict_to_condition_input(d, signal_input):
             'Datasource Class': 'datasource_class',
             'Datasource ID': 'datasource_id',
             'Data ID': 'data_id',
+            'Previous Data ID': 'previous_data_id',
             'Formula': 'formula',
             'Formula Parameters': 'parameters',
             'Scoped To': 'scoped_to'
@@ -1323,6 +1429,7 @@ def dict_to_condition_input(d, signal_input):
             'Datasource Class': 'datasource_class',
             'Datasource ID': 'datasource_id',
             'Data ID': 'data_id',
+            'Previous Data ID': 'previous_data_id',
             'Maximum Duration': 'maximum_duration',
             'Scoped To': 'scoped_to'
         })
@@ -1709,6 +1816,16 @@ def _put_threshold_metric(metrics_api, metric_id, body: ThresholdMetricInputV1):
     return call_metric_api_with_retry(lambda: metrics_api.put_threshold_metric(id=metric_id, body=body), body)
 
 
+def _skip_if_rename_conflict(status: Status, push_context: PushContext, index: object, new_data_id: str,
+                             e: ApiException) -> None:
+    if e.status != 409 or 'another item already exists with the same unique value' not in str(e.body):
+        return
+    _common.raise_or_catalog(status, df=push_context.push_results, index=index, column='Push Result',
+                             message=f'Cannot rename this item because another item in the datasource already has '
+                                     f'Data ID "{new_data_id}"')
+    raise SkippedPush()
+
+
 def _flush(session: Session, status: Status, push_context: PushContext):
     signals_api = SignalsApi(session.client)
     scalars_api = ScalarsApi(session.client)
@@ -1814,12 +1931,20 @@ def _polyfill_post_batch(session: Session, item_inputs, create_item_endpoint, ac
     for item_input in item_inputs:
         try:
             if action_on_data_triplet_match is not None:
-                # Check if the item already exists
-                search_query = f'Datasource Class == {item_input.datasource_class}' \
-                               f' && Datasource ID == {item_input.datasource_id}' \
-                               f' && Data ID == {item_input.data_id}'
-                item_results = items_api.search_items(
-                    filters=[search_query, '@includeUnsearchable']).items
+                # Check if the item already exists. A renamed item is looked up by its old key first, then by its new
+                # key in case the rename was already pushed
+                data_ids = [item_input.data_id]
+                previous_data_id = getattr(item_input, 'previous_data_id', None)
+                if previous_data_id is not None:
+                    data_ids.insert(0, previous_data_id)
+                for data_id in data_ids:
+                    search_query = f'Datasource Class == {item_input.datasource_class}' \
+                                   f' && Datasource ID == {item_input.datasource_id}' \
+                                   f' && Data ID == {data_id}'
+                    item_results = items_api.search_items(
+                        filters=[search_query, '@includeUnsearchable']).items
+                    if item_results:
+                        break
             else:
                 item_results = list()
             if len(item_results) > 1:
@@ -2356,7 +2481,7 @@ RESERVED_SPY_COLUMN_NAMES = [
                                 'Permissions Inheritance Disabled', 'Access Control',
                                 'Roll Up Statistic', 'Roll Up Parameters', 'Old Asset Format',
                                 'Template ID', 'Swap Out Asset ID', 'Swap In Asset ID', 'Source Workstep ID',
-                                'Parent ID', 'Parent Data ID', 'Dummy Item'
+                                'Parent ID', 'Parent Data ID', 'Previous Data ID', 'Dummy Item'
                             ] + RESERVED_SPY_STATUS_COLUMN_NAMES
 
 # Properties that will not be supplied via the "additionalProperties" field.

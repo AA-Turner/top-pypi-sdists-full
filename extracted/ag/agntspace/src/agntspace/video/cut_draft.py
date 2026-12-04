@@ -96,6 +96,11 @@ class CutDraftService:
         self.store = svc.store
         self.edit = svc.edit_list
 
+    def _style_rules(self) -> list[dict[str, Any]]:
+        from agntspace.video.style_rules import active_rules
+
+        return active_rules(getattr(self.edit, "_vault_root", None))
+
     # ── request ───────────────────────────────────────────────────────
 
     async def request(self, pid: str) -> dict[str, Any]:
@@ -150,6 +155,9 @@ class CutDraftService:
             "do_not_cut_as_filler": sorted(await suppressed_fillers(self.store, language)),
             "correction_examples": await correction_examples(self.store, language,
                                                              int(draft.get("max_correction_examples", 12))),
+            # VID1-05: rules the person made the default.
+            "style_rules": [{"kind": r["kind"], "text": r.get("text", "")} for r in self._style_rules()
+                            if r["kind"] == "keep_reason"],
         }
         try:
             await agent.invoke_skill("video-cut", args, agent_name="video-producer", caller="video_cut_draft")
@@ -197,6 +205,9 @@ class CutDraftService:
         words = await self.store.all_words(pid)
         n = len(words)
         suppressed = await suppressed_fillers(self.store, state["language"] or "und")
+        from agntspace.video.style_rules import forbidden
+
+        kept_reasons = forbidden(self._style_rules())["cut_reason"]
         restored = [c for c in state["document"]["cuts"] if c["status"] == "restored"]
         restored_words = {i for c in restored for i in range(c["after_word"] + 1, c["before_word"])}
         accepted: list[dict[str, Any]] = []
@@ -214,6 +225,8 @@ class CutDraftService:
                 why = ("bad_reason", f"reason must be one of {', '.join(AGENT_REASONS)}")
             elif not detail:
                 why = ("no_detail", "every cut needs a one-line reason the person will read")
+            elif reason in kept_reasons:
+                why = ("style_rule", "a style rule the person approved says not to cut for this reason")
             else:
                 removed = list(range(a + 1, b))
                 if any(i in restored_words for i in removed):

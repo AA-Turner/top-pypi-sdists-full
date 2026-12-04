@@ -10,8 +10,8 @@ readme = "README.md"
 
 [dependencies]
 time.workspace = true
-pgtask-core = { path = "../pgtask-core", version = "0.5.0" }
-pgtask-otel = { path = "../pgtask-otel", version = "0.5.0" }
+pgtask-core = { path = "../pgtask-core", version = "0.6.0" }
+pgtask-otel = { path = "../pgtask-otel", version = "0.6.0" }
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true

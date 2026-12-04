@@ -1,13 +1,12 @@
 Metadata-Version: 2.4
 Name: chalk-remote-call-python
-Version: 1.11.1
+Version: 1.11.2
 Summary: Chalk remote call Python runtime interface client
 Author: Chalk AI, Inc.
 Project-URL: Homepage, https://chalk.ai
 Project-URL: Documentation, https://docs.chalk.ai
 Project-URL: Changelog, https://docs.chalk.ai/docs/changelog
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -20,7 +19,7 @@ Classifier: Topic :: Scientific/Engineering :: Information Analysis
 Classifier: Topic :: Software Development :: Code Generators
 Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: <3.16,>=3.10
+Requires-Python: <3.16,>=3.11
 Description-Content-Type: text/markdown
 Requires-Dist: pyarrow>=14.0.0
 Provides-Extra: dev
@@ -45,7 +44,7 @@ The server receives Arrow IPC record batches over a bidirectional gRPC stream, t
 
 ## Requirements
 
-- Python >= 3.10
+- Python >= 3.11
 - Rust 1.99.0 (for building the native extension)
 - `pyarrow >= 14.0.0`
 

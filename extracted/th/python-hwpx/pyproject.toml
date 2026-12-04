@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "python-hwpx"
-version = "7.0.3"
+version = "7.1.0"
 description = "한글 없이 HWPX 문서를 열고, 편집하고, 생성하고, 검증하는 Python 문서 라이브러리"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "Apache-2.0"
@@ -123,6 +123,9 @@ packages = [
     # 트리에서만 통과하는 종류의 결함이라 doc-fence 휠 실행 게이트가 잡았다.
     "hwpx._document.ns",
     "hwpx.data",
+    # 계약 문서(Markdown)만 담은 폴더다. 목록에 없으면 setuptools가 "packages 설정에 없다"고
+    # 경고한다(데이터로 실리기는 했다).
+    "hwpx.data.contract_docs",
     "hwpx.equation",
     "hwpx.form_fit",
     # HWP 5.0(.hwp) 읽기·쓰기. `hwpx/__init__.py`가 이 패키지를 가져오므로 빠지면
@@ -156,7 +159,8 @@ packages = [
 # scripts/build_glyph_table.py and tests/test_distribution_file_sizes.py).
 "hwpx.form_fit" = ["_glyph_table.json.gz"]
 "hwpx.tools" = ["_schemas/*.xsd"]
-"hwpx.data" = ["Skeleton.hwpx", "contract_docs/*.md"]
+"hwpx.data" = ["Skeleton.hwpx"]
+"hwpx.data.contract_docs" = ["*.md"]
 
 [tool.pytest.ini_options]
 # scripts/ carries repository QA harnesses that are not library surface — the
@@ -326,6 +330,10 @@ files = [
     # Line caches that outlived their paragraph's content: what a section watches and how a save or a
     # table's structure edit judges it, moved out of section.py -- born in the gate, per the WP-A rule.
     "src/hwpx/oxml/_line_caches.py",
+    # What the file says that Hancom reads differently from the engine (087): header definition lists whose
+    # ids are not their places, and line caches their text outgrew -- born in the gate, per the WP-A rule.
+    "src/hwpx/oxml/definition_order.py",
+    "src/hwpx/_document/save_checks.py",
     # A save's ZIP records: read where each entry lies, write an archive from whole records, so an
     # untouched part keeps its compressed bytes (exec7/zlib-bytes) -- born in the gate, per the WP-A rule.
     "src/hwpx/opc/zip_records.py",
@@ -548,6 +556,10 @@ include = [
     # Line caches that outlived their paragraph's content: what a section watches and how a save or a
     # table's structure edit judges it, moved out of section.py -- born in the gate, per the WP-A rule.
     "src/hwpx/oxml/_line_caches.py",
+    # What the file says that Hancom reads differently from the engine (087): header definition lists whose
+    # ids are not their places, and line caches their text outgrew -- born in the gate, per the WP-A rule.
+    "src/hwpx/oxml/definition_order.py",
+    "src/hwpx/_document/save_checks.py",
     # A save's ZIP records: read where each entry lies, write an archive from whole records, so an
     # untouched part keeps its compressed bytes (exec7/zlib-bytes) -- born in the gate, per the WP-A rule.
     "src/hwpx/opc/zip_records.py",

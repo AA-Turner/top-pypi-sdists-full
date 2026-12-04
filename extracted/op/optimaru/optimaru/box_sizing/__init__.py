@@ -51,11 +51,14 @@ from ._core import (
     calculate_score,
     constraint_costs,
     constraint_info,
+    explain_placements,
     list_constraints,
+    recommend_placements,
 )
 from .constraints import get_constraints as _get_constraints
 from .demo import generate_demo_data
-from .models import BoxSizingProblemModel, solve_request, with_initial_solution
+from .models import BoxSizingProblemModel, disruption, solve_request, with_initial_solution
+from .models import disruption_reference as _disruption_reference
 from .models import parameter_uses as _parameter_uses
 
 # The settings by stage of the solve (optimaru._config): config.stop, config.custom_moves, ...
@@ -74,8 +77,11 @@ __all__ = [
     "calculate_score",
     "constraint_costs",
     "constraint_info",
+    "disruption",
+    "explain_placements",
     "generate_demo_data",
     "list_constraints",
+    "recommend_placements",
     "solve",
     "solve_request",
     "with_initial_solution",
@@ -149,7 +155,11 @@ def solve(
     if isinstance(problem, BoxSizingProblemModel):
         core = problem.to_core()
         constraints = check_parameters(
-            _parameter_uses(problem), constraints, _get_constraints, lambda picks: constraint_costs(core, picks)
+            _parameter_uses(problem),
+            constraints,
+            _get_constraints,
+            lambda picks: constraint_costs(core, picks),
+            reference=lambda plan: _disruption_reference(problem, plan),
         )
         solve_in_place(Solver(cfg), core, constraints)
         return BoxSizingProblemModel.from_core(core)

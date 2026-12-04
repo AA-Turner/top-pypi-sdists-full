@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.cart_line_create_aged_destination import CartLineCreateAgedDestination
+    from ..models.cart_line_create_requirements import CartLineCreateRequirements
     from ..models.compute_line_config import ComputeLineConfig
     from ..models.database_line_config import DatabaseLineConfig
 
@@ -83,6 +84,11 @@ class CartLineCreate:
             listing being bought. The price is the seller's and is re-read on every basket read, so a client-sent amount is
             ignored. A paused listing, an inactive package, a currency other than the basket's, or your own Zinn® are each a
             `422` naming the reason.
+        requirements (CartLineCreateRequirements | Unset): P5-140 (e): the buyer's brief for a `marketplace_package`
+            line, answered BEFORE paying, as `{key: value}` against the listing's questions
+            (`MarketplacePublicListing.requirements`). A missing required answer, an unknown question or a value of the
+            wrong kind is a `422` before any order exists. On payment the brief is submitted to the sale and the seller's
+            delivery clock starts at once. Ignored on any other line kind.
         interval (BillingInterval | Unset): The recurrence a price is quoted for.
         prepaid_term_months (int | Unset): SEOUPFRONT: an SEO services package paid monthly (`1`, the default) or for
             its upfront term (`OrderConfig.prepaid_terms`, 3 months today) at the upfront price. Only on an SEO services
@@ -133,6 +139,7 @@ class CartLineCreate:
     aged_domain_id: None | Unset | UUID = UNSET
     aged_destination: CartLineCreateAgedDestination | Unset = UNSET
     listing_package_id: None | Unset | UUID = UNSET
+    requirements: CartLineCreateRequirements | Unset = UNSET
     interval: BillingInterval | Unset = UNSET
     prepaid_term_months: int | Unset = UNSET
     region: str | Unset = UNSET
@@ -199,6 +206,10 @@ class CartLineCreate:
         else:
             listing_package_id = self.listing_package_id
 
+        requirements: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.requirements, Unset):
+            requirements = self.requirements.to_dict()
+
         interval: str | Unset = UNSET
         if not isinstance(self.interval, Unset):
             interval = self.interval.value
@@ -250,6 +261,8 @@ class CartLineCreate:
             field_dict["aged_destination"] = aged_destination
         if listing_package_id is not UNSET:
             field_dict["listing_package_id"] = listing_package_id
+        if requirements is not UNSET:
+            field_dict["requirements"] = requirements
         if interval is not UNSET:
             field_dict["interval"] = interval
         if prepaid_term_months is not UNSET:
@@ -266,6 +279,7 @@ class CartLineCreate:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.cart_line_create_aged_destination import CartLineCreateAgedDestination  # noqa: PLC0415
+        from ..models.cart_line_create_requirements import CartLineCreateRequirements  # noqa: PLC0415
         from ..models.compute_line_config import ComputeLineConfig  # noqa: PLC0415
         from ..models.database_line_config import DatabaseLineConfig  # noqa: PLC0415
 
@@ -370,6 +384,13 @@ class CartLineCreate:
 
         listing_package_id = _parse_listing_package_id(d.pop("listing_package_id", UNSET))
 
+        _requirements = d.pop("requirements", UNSET)
+        requirements: CartLineCreateRequirements | Unset
+        if isinstance(_requirements, Unset):
+            requirements = UNSET
+        else:
+            requirements = CartLineCreateRequirements.from_dict(_requirements)
+
         _interval = d.pop("interval", UNSET)
         interval: BillingInterval | Unset
         if isinstance(_interval, Unset):
@@ -411,6 +432,7 @@ class CartLineCreate:
             aged_domain_id=aged_domain_id,
             aged_destination=aged_destination,
             listing_package_id=listing_package_id,
+            requirements=requirements,
             interval=interval,
             prepaid_term_months=prepaid_term_months,
             region=region,

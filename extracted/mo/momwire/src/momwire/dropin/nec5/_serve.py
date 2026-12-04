@@ -917,6 +917,15 @@ _REFUSE_BURIED_WITH_CONTACT = (
     "above-ground wire clear of z = 0 (an elevated feed over a buried "
     "counterpoise is served), or model the buried structure alone"
 )
+# momwire#2210: GE -1 is the card a structure with buried wires is written
+# with.  GE 0 and GE 1 declare a structure on or above the ground, and a
+# buried deck under either was once served with GE -1's meaning.
+_REFUSE_GE_BURIED = (
+    "wire {tag} runs below the ground plane (min z = {zmin:g} m) on a deck "
+    "whose GE card says GE {ge}; GE {ge} declares a structure on or above "
+    "the ground, and a structure with buried wires is written with GE -1 - "
+    "write GE -1, or raise the wire to the surface"
+)
 _REFUSE_IN_PLANE_WIRE = (
     "wire {tag} lies in the ground plane (both ends at z = 0) - a horizontal "
     "wire IN a conducting interface is degenerate - raise it above the "
@@ -1336,7 +1345,14 @@ def _crossing_nodes(deck: Nec5Deck) -> set[tuple[int, int, int]]:
     crossing junctions this seam serves since momwire#667, including the
     point a card crossing the plane is split at (momwire#1281). Pure geometry
     on the solver's own per-wire tolerance; the serve-time check reads the
-    real junction table and has the last word."""
+    real junction table and has the last word.
+
+    A node only that one span end reaches is no junction at all: it is a
+    buried wire's FREE end in the plane, which the solver reads as ending in
+    the soil (momwire#2222, `_medium_spec.soil_free_ends`), so it is left
+    out. Counted as a crossing it would switch the whole deck to the
+    crossing's delta-gap spelling, a different discretisation of the feed
+    than the same deck gets a hair deeper."""
     nodes: set[tuple[int, int, int]] = set()
     if not _has_interface(deck):
         return nodes
@@ -1346,6 +1362,13 @@ def _crossing_nodes(deck: Nec5Deck) -> set[tuple[int, int, int]]:
         for end in ends[i]:
             if abs(float(end[2])) <= tol[i]:
                 nodes.add(_node_key(tuple(end)))
+    if nodes:
+        reached: dict[tuple[int, int, int], int] = {}
+        for end in ends.reshape(-1, 3):
+            key = _node_key(tuple(end))
+            if key in nodes:
+                reached[key] = reached.get(key, 0) + 1
+        nodes = {key for key in nodes if reached[key] >= 2}
     return nodes
 
 
@@ -1421,6 +1444,11 @@ def _geometry_refusal(deck: Nec5Deck) -> str | None:
     # this replaced did. A span reaching below is buried (a refusal unless
     # the ground is Sommerfeld) and is never also judged in-plane.
     below = zmin < -tol
+    if sommerfeld and deck.ge_flag != -1 and np.any(below):
+        i = int(np.argmax(below))
+        return _REFUSE_GE_BURIED.format(
+            tag=tags[i], zmin=float(zmin[i]), ge=deck.ge_flag
+        )
     in_plane = ~below & (np.abs(z0) <= tol) & (np.abs(z1) <= tol)
     refusing = in_plane if sommerfeld else below | in_plane
     if np.any(refusing):
@@ -3117,7 +3145,11 @@ def _site_for(
             sign=1.0 if which == "start" else -1.0,
             arclength=0.0 if which == "start" else piece.length,
         )
-    if grounded:
+    # momwire#2222: a BURIED wire's lone end in the plane is no contact. The
+    # solver reads it as ending in the soil (`_medium_spec.soil_free_ends`),
+    # so it is a free end, and an address on it is refused as one.
+    other = piece.points[-1 if which == "start" else 0]
+    if grounded and not float(other[2]) < -_ground_spec.ground_touch_tol(piece.points):
         return _Site(
             at=Nec5Node(tag=tag, node=node),
             spelling="gap",

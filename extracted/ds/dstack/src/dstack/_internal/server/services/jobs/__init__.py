@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Dict, Iterable, List, Optional, Tuple
 from uuid import UUID
 
-import requests
+import httpx2
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
@@ -207,16 +207,20 @@ async def get_run_job_model(
     run_id: Optional[UUID],
     replica_num: int,
     job_num: int,
+    job_submission_id: Optional[UUID] = None,
 ) -> Optional[JobModel]:
     filters = [
         RunModel.project_id == project.id,
         RunModel.run_name == run_name,
-        JobModel.replica_num == replica_num,
-        JobModel.job_num == job_num,
     ]
+    if job_submission_id is not None:
+        filters.append(JobModel.id == job_submission_id)
+    else:
+        filters.append(JobModel.replica_num == replica_num)
+        filters.append(JobModel.job_num == job_num)
     if run_id is not None:
         filters.append(RunModel.id == run_id)
-    else:
+    elif job_submission_id is None:
         # Assuming run_name is unique for non-deleted runs
         filters.append(RunModel.deleted == False)
     res = await session.execute(
@@ -384,7 +388,7 @@ def _stop_runner(
     except client.RunnerJobSubmissionMismatchError:
         # The runner the job was submitted to is gone, and this one runs no job of ours to stop
         logger.debug("%s: runner no longer runs the job, nothing to stop", fmt(job_model))
-    except (requests.RequestException, client.RunnerError):
+    except (httpx2.HTTPError, client.RunnerError):
         # Stopping the runner is best-effort: the job is being terminated either way.
         logger.exception("%s: failed to stop runner gracefully", fmt(job_model))
 

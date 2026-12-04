@@ -14,7 +14,7 @@ from ....foundation.durable.durable import (
     write_text_atomic)
 from ...artifact.hashing import fingerprint
 # The drain reaches the upload handler's refusal fallback through this interface (a leaf).
-from .op_handlers.upload import _record_upload_fallback  # noqa: F401
+from .op_handlers.upload import _record_upload_fallback, _upload_fallback_request  # noqa: F401
 # At module load, not in the drain: a module first imported while a script exits clears
 # its pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
 from ...values import unstorable
@@ -34,14 +34,16 @@ class OpHandler(Protocol):
 #: What the drain calls whose code lives above it, "module:function": two op kinds'
 #: handlers (an offline run's create, a multipart upload's slice), the offline
 #: create's two hooks (bind local ids -> None; hold lineage until the run exists -> bool)
-#: and the samples batch's send-time gate (client, body -> body; `gate_samples_body`).
+#: the samples batch's send-time gate (client, body -> body; `gate_samples_body`) and the stall report's
+#: (client, method, path, body -> body; `gate_write_body`).
 #: Looked up per call so the drain never imports them.
 OP_HANDLERS = {
     "create_run": "probe.sdk.delivery.ops.op_handlers.create_run:deliver_create",
     "local_run_refs": "probe.sdk.delivery.ops.op_handlers.create_run:bind_local_refs",
     "lineage_gate": "probe.sdk.delivery.offline.lineage:lineage_gate",
     "multipart_upload": "probe.sdk.delivery.ops.op_handlers.multipart_upload:execute_op",
-    "samples_gate": "probe.sdk.run.samples.wire:gate_turn_capture",
+    "samples_gate": "probe.sdk.run.samples.wire:gate_samples",
+    "stall_gate": "probe.sdk.delivery.outbox.stall.stall:gate_stall_report",
 }
 #: The storage handler multipart_upload ops stage through: the drain gcs its staging,
 #: lists its queue and aborts a dead-lettered upload with it.
@@ -62,6 +64,23 @@ def gate_samples_body(client: Any, method: str, path: str, body: Any) -> Any:
     if routes.classify(method, path).op is not routes.WriteOp.SAMPLES:
         return body
     return op_handler("samples_gate")(client, body)
+
+
+def gate_write_body(client: Any, method: str, path: str, body: Any) -> Any:
+    """``body`` as ``client``'s server reads it, at send time: a samples batch through `gate_samples_body`, a stall
+    report without the fields an older server would not keep apart (PR21). Every other write is returned as is."""
+    return op_handler("stall_gate")(client, method, path, gate_samples_body(client, method, path, body))
+
+
+def build_samples_kwargs(client: Any, method: str, path: str, attempts: int, ack: dict[str, Any]) -> dict[str, Any]:
+    """`transport.request` keyword arguments for a write: ``ack`` (`build_async_ack_kwargs`), plus on a
+    `/samples/batch` POST the resend ask (`wire.get_resend_headers`) for its send number ``attempts``."""
+    if str(method).upper() != "POST" or routes.classify(method, path).op is not routes.WriteOp.SAMPLES:
+        return ack
+    resend = importlib.import_module("probe.sdk.run.samples.wire").get_resend_headers(client, attempts)
+    if not resend:
+        return ack
+    return {**ack, "extra_headers": {**ack.get("extra_headers", {}), **resend}}
 
 
 def multipart_storage(piece: str = "") -> Any:
@@ -186,7 +205,8 @@ def _send_http(client, op: dict, run_ids: dict[str, str]) -> dict | None:
     queued_kind = routes.classify(op["method"], op["path"]).op
     is_queued = queued_kind in (routes.WriteOp.METRICS, routes.WriteOp.SAMPLES, routes.WriteOp.SAMPLE_POINTS)
     ack = build_async_ack_kwargs(client) if is_queued and op["method"].upper() == "POST" else {}
-    body = gate_samples_body(client, op["method"], op["path"], op.get("body"))
+    ack = build_samples_kwargs(client, op["method"], op["path"], _attempts(op), ack)
+    body = gate_write_body(client, op["method"], op["path"], op.get("body"))
     try:
         return client.transport.request(op["method"], op["path"], json_body=body, **ack)
     except errors.ValidationError:
@@ -334,4 +354,4 @@ from probe.sdk.delivery.ops.classify import _resolve_queued_run_ref  # noqa: E40
 from probe.sdk.delivery.ops.op_handlers.http import _placed  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ingest_queue import build_async_ack_kwargs  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import CATALOG_MANIFEST, _queued_at  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import CATALOG_MANIFEST, _attempts, _queued_at  # noqa: E402 -- pieces need each other; the front door loads this one first

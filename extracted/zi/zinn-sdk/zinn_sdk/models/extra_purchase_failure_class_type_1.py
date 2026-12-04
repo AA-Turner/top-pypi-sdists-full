@@ -1,0 +1,15 @@
+from enum import StrEnum
+
+
+class ExtraPurchaseFailureClassType1(StrEnum):
+    CANCELLED = "cancelled"
+    NO_PAYMENT_METHOD = "no_payment_method"
+    OTHER = "other"
+    OUR_SIDE = "our_side"
+    PAYMENT_DECLINED = "payment_declined"
+    PAYMENT_NOT_COMPLETED = "payment_not_completed"
+    REFUNDED = "refunded"
+    REPRICED = "repriced"
+
+    def __str__(self) -> str:
+        return str(self.value)

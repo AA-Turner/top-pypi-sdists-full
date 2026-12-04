@@ -107,8 +107,10 @@ class RunReadsMixin:
         authored_by: str | None = None,
         expected_name: str | None = None,
         run_type: str | None = None,
+        hidden: bool | None = None,
+        email_alerts: bool | None = None,
     ) -> dict:
-        """PATCH /v1/runs/{id} — amend a run's authored fields, status or type.
+        """PATCH /v1/runs/{id} — amend a run's authored fields, status, type or flags.
 
         ``expected_name`` makes a ``name`` write a compare-and-set: the name read before it, so a rename
         meanwhile refuses the write (409) instead of being overwritten. It marks the script's own name
@@ -135,6 +137,9 @@ class RunReadsMixin:
 
         ``run_type`` (``general``, ``sft`` or ``rl``) is a choice and overwrites whatever was declared.
 
+        ``hidden`` keeps the run out of the dashboard's run lists; ``email_alerts=False`` emails no one about it
+        (its agent still hears). Neither counts as activity: the run's ``updated_at`` stays put (0586).
+
         Omitting a field leaves it alone; passing ``""`` for ``notes`` clears it."""
         body = {
             key: value
@@ -144,11 +149,15 @@ class RunReadsMixin:
                 "notes": notes,
                 "status": status,
                 "run_type": to_run_type(run_type) if run_type is not None else None,
+                "hidden": bool(hidden) if hidden is not None else None,
+                "email_alerts": bool(email_alerts) if email_alerts is not None else None,
             }.items()
             if value is not None
         }
         if not body:
-            raise ValueError("update_run needs at least one of name/description/notes/status/run_type")
+            raise ValueError(
+                "update_run needs at least one of name/description/notes/status/run_type/hidden/email_alerts"
+            )
         # AFTER the emptiness check, deliberately. `authored_by` declares who
         # wrote the OTHER fields; on its own it declares authorship of nothing,
         # and letting it satisfy "at least one field to set" would turn a

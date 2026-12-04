@@ -1256,8 +1256,8 @@ def list_candidates(run_id: str, *, cfg: configuration.Config) -> list[dict[str,
 def deploy_candidate(run_id: str, candidate_id: str, *, cfg: configuration.Config) -> dict[str, Any]:
     """Create the version of run ``run_id``'s program that runs ``candidate_id``, and return serve's answer.
 
-    The platform builds the version from the package of the deployment the run started
-    from, with the candidate appended, so nothing is uploaded. The answer names the
+    The version runs the files of the deployment the run started from, with the
+    candidate's instructions applied, so nothing is uploaded. The answer names the
     version (``deployment_id``), its ``status`` and ``program_id``, the run and candidate
     it runs, and ``created``, which is false when the candidate already had a version and
     nothing was created. No tag moves. The call is not re-sent when no answer came back,
@@ -1792,12 +1792,12 @@ def _refuse_conflicting_members(
 
 
 def _error_detail(resp: httpx.Response) -> str:
-    """The server's structured ``error``, or a clipped body when it sent none."""
-    try:
-        error = resp.json().get("error")
-    except (ValueError, AttributeError, json.JSONDecodeError):
-        error = (resp.text or "").strip()[:400]
-    return error or "no error body"
+    """The server's message as text, from a flat or a nested ``error``, or the
+    body when it sent none, followed by a server fault's request id."""
+    detail = _http.server_detail(resp) or "no error body"
+    if quote := _http.request_id_sentence(resp):
+        detail += f" {quote}"
+    return detail
 
 
 def _request(

@@ -1,0 +1,1 @@
+export{t as createLoad3d}from"./createLoad3d-CgnPJW1Z.js";

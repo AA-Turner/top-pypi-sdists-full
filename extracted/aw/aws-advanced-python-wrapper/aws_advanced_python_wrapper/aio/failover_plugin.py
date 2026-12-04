@@ -65,6 +65,7 @@ class AsyncFailoverPlugin(AsyncPlugin):
         DbApiMethod.INIT_HOST_PROVIDER.method_name,
         DbApiMethod.CONNECT.method_name,
         DbApiMethod.FORCE_CONNECT.method_name,
+        DbApiMethod.CONNECTION_CURSOR.method_name,
         DbApiMethod.CURSOR_EXECUTE.method_name,
         DbApiMethod.CURSOR_EXECUTEMANY.method_name,
         DbApiMethod.CURSOR_FETCHONE.method_name,
@@ -80,7 +81,7 @@ class AsyncFailoverPlugin(AsyncPlugin):
             host_list_provider: AsyncHostListProvider,
             props: Properties) -> None:
         self._plugin_service = plugin_service
-        self._host_list_provider = host_list_provider
+        self._factory_host_list_provider = host_list_provider
         self._props = props
         # Shared writer-failover convergence helper (also reused by the GDB
         # failover subclass). See AsyncRetryUtil.get_writer_connection.
@@ -131,6 +132,15 @@ class AsyncFailoverPlugin(AsyncPlugin):
     def _determine_mode(props: Properties) -> FailoverMode:
         mode = get_failover_mode(props)
         return mode if mode is not None else FailoverMode.STRICT_WRITER
+
+    @property
+    def _host_list_provider(self) -> AsyncHostListProvider:
+        # The service replaces its provider once the dialect is confirmed
+        # (_update_host_list_provider), so read it at call time. Sync reads
+        # the topology through the plugin service too.
+        # The factory's provider only serves a service that has none.
+        current = self._plugin_service.host_list_provider
+        return current if current is not None else self._factory_host_list_provider
 
     @property
     def subscribed_methods(self) -> Set[str]:
@@ -212,7 +222,7 @@ class AsyncFailoverPlugin(AsyncPlugin):
                 if not self._should_failover(e):
                     raise
                 self._plugin_service.set_availability(
-                    host_info.as_aliases(), HostAvailability.UNAVAILABLE)
+                    host_info, HostAvailability.UNAVAILABLE)
                 await self._do_failover(driver_dialect)
         else:
             # Known-dead target: refresh topology and fail over without
@@ -424,7 +434,7 @@ class AsyncFailoverPlugin(AsyncPlugin):
         failed_host = self._plugin_service.current_host_info
         if failed_host is not None:
             self._plugin_service.set_availability(
-                failed_host.as_aliases(), HostAvailability.UNAVAILABLE)
+                failed_host, HostAvailability.UNAVAILABLE)
 
         # Invalidate the current (likely broken) connection before
         # attempting failover so any pool-proxied target is evicted from
@@ -555,8 +565,6 @@ class AsyncFailoverPlugin(AsyncPlugin):
                     new_conn = await self._within_deadline(
                         self._open_connection(candidate, driver_dialect), deadline)
                 except Exception as e:  # noqa: BLE001
-                    self._plugin_service.set_availability(
-                        candidate.as_aliases(), HostAvailability.UNAVAILABLE)
                     last_error = e
                     if candidate in remaining:
                         remaining.remove(candidate)
@@ -578,7 +586,7 @@ class AsyncFailoverPlugin(AsyncPlugin):
                 if role == HostRole.READER or self._mode != FailoverMode.STRICT_READER:
                     verified = HostInfo(candidate.host, candidate.port, role)
                     self._plugin_service.set_availability(
-                        candidate.as_aliases(), HostAvailability.AVAILABLE)
+                        candidate, HostAvailability.AVAILABLE)
                     await self._plugin_service.set_current_connection(new_conn, verified)
                     if self._failover_reader_completed is not None:
                         self._failover_reader_completed.inc()
@@ -607,8 +615,6 @@ class AsyncFailoverPlugin(AsyncPlugin):
                 new_conn = await self._within_deadline(
                     self._open_connection(original_writer, driver_dialect), deadline)
             except Exception as e:  # noqa: BLE001
-                self._plugin_service.set_availability(
-                    original_writer.as_aliases(), HostAvailability.UNAVAILABLE)
                 last_error = e
             else:
                 role = await self._probe_role(new_conn)
@@ -620,7 +626,7 @@ class AsyncFailoverPlugin(AsyncPlugin):
                     verified = HostInfo(
                         original_writer.host, original_writer.port, role)
                     self._plugin_service.set_availability(
-                        original_writer.as_aliases(), HostAvailability.AVAILABLE)
+                        original_writer, HostAvailability.AVAILABLE)
                     await self._plugin_service.set_current_connection(
                         new_conn, verified)
                     if self._failover_reader_completed is not None:
@@ -799,7 +805,7 @@ class AsyncFailoverPlugin(AsyncPlugin):
             target, self._plugin_service.props, self)
 
     def _build_target_props(self, target: HostInfo) -> Properties:
-        props_copy = self._plugin_service.props.copy()  # type: ignore[attr-defined]
+        props_copy = self._plugin_service.props.copy()
         props_copy["host"] = target.host
         if target.is_port_specified():
             props_copy["port"] = str(target.port)

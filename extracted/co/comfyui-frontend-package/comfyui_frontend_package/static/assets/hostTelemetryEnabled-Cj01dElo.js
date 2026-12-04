@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{n as e}from"./remoteConfigStore-YI-tlBvo.js";import{t}from"./devFeatureFlagOverride-Uoc3CX1-.js";var n=`enable_telemetry`;function isHostTelemetryEnabled(){let r=t(n);return r===void 0?e().config.enable_telemetry===!0:r}export{isHostTelemetryEnabled as t};

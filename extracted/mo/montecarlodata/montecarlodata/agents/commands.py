@@ -695,7 +695,7 @@ def health(ctx, agent_id):
 @click.option("--agent-id", help="UUID of Agent to upgrade.", required=True)
 @click.option(
     "--image-tag",
-    help="Image version to upgrade to.",
+    help="Image version to upgrade to (default: latest). Fails if the tag does not exist.",
     required=False,
 )
 @click.option(

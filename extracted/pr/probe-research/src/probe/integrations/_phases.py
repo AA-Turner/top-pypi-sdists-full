@@ -9,10 +9,15 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
+from probe.sdk.run.losses import HeldLosses, LossKind
+
+
 #: Phases held between two metrics rows; past it new ones are not kept (a process that never logs).
 MAX_PENDING_PHASES = 10_000
 #: Who the phases belong to (`sdk/run/samples/phases.py` `Phase.role`).
 ROLE = "trainer"
+#: Why a phase was not kept.
+DROPPED_PHASE = f"phase timings not kept: over {MAX_PENDING_PHASES} waited for a metrics row to report them"
 
 
 class PhaseClock:
@@ -25,10 +30,13 @@ class PhaseClock:
         self._pending: list[dict] = []
         self._lock = threading.Lock()
         self._node = socket.gethostname()
+        #: Phases not kept (A-ph), counted on the run's `run.losses` once `losses.bind(run)` names it.
+        self.losses = HeldLosses()
 
     def record(self, name: Any, started: float, ended: float) -> None:
         with self._lock:
             if len(self._pending) >= MAX_PENDING_PHASES:
+                self.losses.add(LossKind.PHASES, 1, DROPPED_PHASE)
                 return
             self._pending.append({"name": str(name), "started_at": _to_iso(started), "ended_at": _to_iso(ended),
                                   "role": ROLE, "node": self._node, "attributes": {"source": self._source}})

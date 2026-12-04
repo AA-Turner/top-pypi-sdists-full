@@ -46,8 +46,11 @@ digit groups after a country code, `+34` or `0034`, stay as written. A fraction 
 `0,264 7`, stays as written, because the file reads no group in a fraction, and so does a run such as `3.141 592 6`,
 whose last group is short. Three digits before groups of two digits, as `981 12 34 56` or `400 00`, stay as written:
 CLDR 49 `gl` groups the digits of a number in threes (the pattern `#,##0.###`), so the run is no one number, and its
-first group read alone would give a wrong amount. A decimal reads as numtag writes it: the whole part, "coma" and
-the decimal part. A minus sign reads "menos": DRAG "menos", "Signo matemático que indica que un elemento
+first group read alone would give a wrong amount. A decimal with one digit after the comma reads "coma": DRAG
+"coma", "Dous coma cinco puntos (2,5)". A bare decimal with two or more digits reads the Xunta way, Xunta de
+Galicia, Números racionais, unidade 8, sec. 1.1: "16,725 → dezaseis unidades e setecentas vinte e cinco milésimas".
+The source covers a bare number only: before a word, as a unit or a currency name, in a percentage and in an
+amount of money, a decimal reads "coma". A minus sign reads "menos": DRAG "menos", "Signo matemático que indica que un elemento
 se lle resta a outro. O signo menos represéntase cun trazo (-)".
 
 A fraction is a cardinal and the name of the part, from numtag, by NOMIG section 16.4 (Partitivos): "medio, -a",
@@ -316,8 +319,13 @@ def signed(words: str, sign: str, request: Request) -> str:
 
 
 def speak_decimal(span: Span, context: SpanContext) -> str:
-    check_sign(span.fields["sign"], context.request)
-    return core_speak_decimal(span, context)
+    """A bare decimal of two or more digits reads the Xunta way. One digit, or a word after the number, reads "coma"."""
+    fields, request = span.fields, context.request
+    check_sign(fields["sign"], request)
+    if len(fields["fraction"]) < 2 or (context.after and context.after[0][:1].isalpha()):
+        return core_speak_decimal(span, context)
+    words = SPELLER.numtag.decimal_in_parts(fields["integer"], fields["fraction"], Features(), request)
+    return signed(words, fields["sign"], request)
 
 
 def speak_percent(span: Span, context: SpanContext) -> str:
@@ -375,8 +383,8 @@ def speak_measure(span: Span, context: SpanContext) -> str:
 def speak_money(span: Span, context: SpanContext) -> str:
     """The amount and the currency name in the plural category of the amount: "quince euros", "un euro". A scale
     word comes between them, with de: "dous millóns de euros". Two non-zero decimals after a whole part of one or
-    more are the minor unit, after `e`, when the currency names one: "trescentos dezaseis euros e setenta e
-    dous céntimos" (Xunta SXPL manual, p. 112, note 42: the note attests «e» and «con» with no preference and gives no reading rule; «e» is the first form shown). Any other decimals stay as written."""
+    more are the minor unit, after `con`, when the currency names one: "trescentos dezaseis euros con setenta e
+    dous céntimos" (Xunta SXPL note 42 attests «e» and «con»; in CORGA, amounts in number words have «con» in 4 sources and «e» in 1; with digits, 5 and 2). Any other decimals stay as written."""
     request, fields = context.request, span.fields
     amount = fields["amount"]
     currency = currency_table(request)[fields["currency"]]
@@ -390,7 +398,7 @@ def speak_money(span: Span, context: SpanContext) -> str:
         cents = str(int(fraction))
         minor = before_noun(counted(cents, M.value, request),
                             currency_name(currency["minor"], plural_category(request, cents)))
-        return signed(f"{major} e {minor}", amount["sign"], request)
+        return signed(f"{major} con {minor}", amount["sign"], request)
     if fields["scale"]:
         scale = request.data["scales"][fields["scale"]]
         words = f"{SPELLER.cardinal(integer, Features(), request)} {scale} de {currency_name(currency, 'other')}"

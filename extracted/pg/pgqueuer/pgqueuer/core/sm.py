@@ -136,9 +136,9 @@ class SchedulerManager:
             await self._wait_for_next_tick()
 
     async def _wait_for_next_tick(self) -> None:
-        # Under the one-second cron resolution: a full second of slack woke the
-        # loop after the next tick of an every-second schedule had passed.
-        leeway = timedelta(milliseconds=100)
+        # Each tick runs once, at most about 0.5 s late, while query latency stays under 0.5 s.
+        # Worker and database clock skew does not change this for one scheduler process.
+        leeway = timedelta(milliseconds=500)
         delay = (
             min(executor.next_in() for executor in self.registry.values())
             if self.registry

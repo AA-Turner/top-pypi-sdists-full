@@ -581,6 +581,53 @@ class TestDeploy:
 
     @mock.patch("snowflake.cli._plugins.dbt.manager.StageManager.create")
     @mock.patch("snowflake.cli._plugins.dbt.manager.StageManager.put_recursive")
+    @pytest.mark.parametrize(
+        "force,existing,statement",
+        [
+            pytest.param(False, None, "CREATE DBT PROJECT", id="create"),
+            pytest.param(True, None, "CREATE OR REPLACE DBT PROJECT", id="replace"),
+            pytest.param(
+                False,
+                {"default_target": "dev", "external_access_integrations": None},
+                "ALTER DBT PROJECT test_project SET",
+                id="alter",
+            ),
+        ],
+    )
+    def test_deploy_escapes_quote_in_default_target(
+        self,
+        _mock_put_recursive,
+        _mock_create,
+        dbt_project_path,
+        profile,
+        mock_get_dbt_object_attributes,
+        mock_execute_query,
+        mock_get_cli_context,
+        mock_from_resource,
+        mock_validate_role,
+        force,
+        existing,
+        statement,
+    ):
+        outputs = profile["dev"]["outputs"]
+        outputs["O'Brien"] = outputs["prod"]
+        (dbt_project_path / PROFILES_FILENAME).write_text(yaml.dump(profile))
+        mock_get_dbt_object_attributes.return_value = existing
+
+        DBTManager().deploy(
+            fqn=FQN.from_string("test_project"),
+            path=SecurePath(dbt_project_path),
+            profiles_path=SecurePath(dbt_project_path),
+            force=force,
+            attrs=DBTDeployAttributes(default_target="O'Brien"),
+        )
+
+        query = mock_execute_query.call_args_list[0].args[0]
+        assert query.startswith(statement)
+        assert "DEFAULT_TARGET='O''Brien'" in query
+
+    @mock.patch("snowflake.cli._plugins.dbt.manager.StageManager.create")
+    @mock.patch("snowflake.cli._plugins.dbt.manager.StageManager.put_recursive")
     def test_deploy_existing_project_sets_default_target(
         self,
         _mock_put_recursive,
@@ -2101,6 +2148,48 @@ class TestExecute:
         )
 
         mock_execute_query.assert_called_once_with(expected_query, _exec_async=False)
+
+    @pytest.mark.parametrize(
+        "external_access_integrations,expected_query",
+        [
+            (
+                ["dbt_ext_access"],
+                "EXECUTE DBT PROJECT pipeline "
+                "EXTERNAL_ACCESS_INTEGRATIONS=(dbt_ext_access) args='deps'",
+            ),
+            (
+                ["dbthub_eai", "github_eai"],
+                "EXECUTE DBT PROJECT pipeline "
+                "EXTERNAL_ACCESS_INTEGRATIONS=(dbthub_eai, github_eai) args='deps'",
+            ),
+            (None, "EXECUTE DBT PROJECT pipeline args='deps'"),
+            ([], "EXECUTE DBT PROJECT pipeline args='deps'"),
+        ],
+    )
+    def test_execute_with_external_access_integrations(
+        self, mock_execute_query, external_access_integrations, expected_query
+    ):
+        DBTManager().execute(
+            "deps",
+            FQN.from_string("pipeline"),
+            False,
+            external_access_integrations=external_access_integrations,
+        )
+
+        mock_execute_query.assert_called_once_with(expected_query, _exec_async=False)
+
+    def test_execute_rejects_invalid_external_access_integration(
+        self, mock_execute_query
+    ):
+        with pytest.raises(CliError, match="Invalid --external-access-integration"):
+            DBTManager().execute(
+                "deps",
+                FQN.from_string("pipeline"),
+                False,
+                external_access_integrations=["eai) WRITEBACK=TRUE --"],
+            )
+
+        mock_execute_query.assert_not_called()
 
     @pytest.mark.parametrize(
         "raw_value,expected_error",

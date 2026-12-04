@@ -18,6 +18,19 @@
 // units and left SelectionScheme undefined for others.
 #include "optimaru/select/scheme.hpp"
 
+// Extension point: a build may put `optimaru/ext/run.hpp` on the include path.
+// It defines optimaru::ext::RunExtension, settings of the build's own that
+// every start of a solve carries (RunSettings::extension, and
+// SolverConfigBase::extension in solver_config.hpp), and the hooks the engine
+// calls with them: ext::StartGroup in the multi-start pools
+// (Solver::solve_multistart, solve_parallel_starts) and ext::StepHook in the
+// search (Solver::run). This repository has no such header, so none of it is
+// compiled. docs/extending.md describes the contract.
+#if __has_include("optimaru/ext/run.hpp")
+#include "optimaru/ext/run.hpp"
+#define OPTIMARU_EXT_RUN 1
+#endif
+
 namespace optimaru {
 
 // Plain structs, set field by field; every field has a working default. A
@@ -420,6 +433,11 @@ struct RunSettings {
 
     // Called with (step, score) on every new best, from the solving thread.
     std::function<void(std::int64_t, const Score&)> on_new_best;
+
+#ifdef OPTIMARU_EXT_RUN
+    // The build's own run settings (see the extension point above).
+    ext::RunExtension extension;
+#endif
 };
 
 // Everything one solve is configured with, by stage of the solve.

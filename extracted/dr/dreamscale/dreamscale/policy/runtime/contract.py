@@ -414,8 +414,8 @@ def resolve_runtime_contract(
                 f"{exported.label} uses the checkpoint's exported action rate and horizon"
             )
         return contract
-    execution_horizon = _optional_attr(resolved_config, "execution_horizon")
-    generated_horizon = _optional_attr(resolved_config, "chunk_size")
+    execution_horizon = optional_attr(resolved_config, "execution_horizon")
+    generated_horizon = optional_attr(resolved_config, "chunk_size")
     if execution_horizon is not None and (
         type(execution_horizon) is not int
         or type(generated_horizon) is not int
@@ -512,8 +512,8 @@ def resolve_runtime_contract(
 def _strictly_differs(resolved_config: Any | None, expected: dict) -> bool:
     """A served value that isn't the expected one, or is a bool standing in for a number."""
     return any(
-        isinstance(_optional_attr(resolved_config, key), bool)
-        or _optional_attr(resolved_config, key) != value
+        isinstance(optional_attr(resolved_config, key), bool)
+        or optional_attr(resolved_config, key) != value
         for key, value in expected.items()
     )
 
@@ -570,28 +570,29 @@ def fixed_check(
 
 
 def _optional_float_attr(value: Any | None, name: str) -> float | None:
-    raw = _optional_attr(value, name)
+    raw = optional_attr(value, name)
     if raw is None:
         return None
     return float(raw)
 
 
 def _optional_int_attr(value: Any | None, name: str) -> int | None:
-    raw = _optional_attr(value, name)
+    raw = optional_attr(value, name)
     if raw is None:
         return None
     return int(raw)
 
 
 def _optional_str_attr(value: Any | None, name: str) -> str | None:
-    raw = _optional_attr(value, name)
+    raw = optional_attr(value, name)
     if raw is None:
         return None
     text = str(raw)
     return text or None
 
 
-def _optional_attr(value: Any | None, name: str) -> Any | None:
+def optional_attr(value: Any | None, name: str) -> Any | None:
+    """Read a resolved contract field from a dict or object, returning None if absent."""
     if value is None:
         return None
     if isinstance(value, dict):

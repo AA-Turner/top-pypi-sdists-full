@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: firebase_functions
-Version: 0.6.0
+Version: 0.7.0
 Summary: Firebase Functions Python SDK
 Author: Firebase Team
 License-Expression: Apache-2.0
@@ -16,6 +16,8 @@ Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
@@ -27,8 +29,9 @@ Requires-Dist: typing-extensions>=4.4.0
 Requires-Dist: cloudevents<2.0.0,>=1.2.0
 Requires-Dist: flask-cors>=3.0.10
 Requires-Dist: pyjwt[crypto]>=2.5.0
-Requires-Dist: google-events==0.5.0
+Requires-Dist: google-events<1.0.0,>=0.5.0
 Requires-Dist: google-cloud-firestore>=2.11.0
+Requires-Dist: tzdata>=2024.1
 Dynamic: license-file
 
 # Cloud Functions for Firebase Python SDK
@@ -56,6 +59,7 @@ If the official documentation doesn't help, try asking through our official supp
 # functions/main.py
 from firebase_functions import db_fn
 from notify_users import api
+
 
 @db_fn.on_value_created(reference="/posts/{post_id}")
 def new_post(event):

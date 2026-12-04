@@ -290,11 +290,13 @@ class StreamWorkspace(pulumi.CustomResource):
 
         ## Import
 
-        You can import stream workspace resource using the project ID and workspace name, in the format `PROJECT_ID-WORKSPACE_NAME`. For example:
+        You can import stream workspace resource using the project ID and workspace name, in the format `{project_id}/{workspace_name}`. For example:
 
         ```sh
-        $ pulumi import mongodbatlas:index/streamWorkspace:StreamWorkspace test 650972848269185c55f40ca1-WorkspaceName
+        $ pulumi import mongodbatlas:index/streamWorkspace:StreamWorkspace test 650972848269185c55f40ca1/WorkspaceName
         ```
+
+        The legacy `{project_id}-{workspace_name}` format is still accepted but deprecated.
 
 
         :param str resource_name: The name of the resource.
@@ -374,11 +376,13 @@ class StreamWorkspace(pulumi.CustomResource):
 
         ## Import
 
-        You can import stream workspace resource using the project ID and workspace name, in the format `PROJECT_ID-WORKSPACE_NAME`. For example:
+        You can import stream workspace resource using the project ID and workspace name, in the format `{project_id}/{workspace_name}`. For example:
 
         ```sh
-        $ pulumi import mongodbatlas:index/streamWorkspace:StreamWorkspace test 650972848269185c55f40ca1-WorkspaceName
+        $ pulumi import mongodbatlas:index/streamWorkspace:StreamWorkspace test 650972848269185c55f40ca1/WorkspaceName
         ```
+
+        The legacy `{project_id}-{workspace_name}` format is still accepted but deprecated.
 
 
         :param str resource_name: The name of the resource.
@@ -465,6 +469,24 @@ class StreamWorkspace(pulumi.CustomResource):
         __props__.__dict__["stream_config"] = stream_config
         __props__.__dict__["workspace_name"] = workspace_name
         return StreamWorkspace(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            data_process_region: pulumi.Input[Optional[Union['StreamWorkspaceDataProcessRegionArgs', 'StreamWorkspaceDataProcessRegionArgsDict', 'outputs.StreamWorkspaceDataProcessRegion']]] = None,
+            failover_regions: pulumi.Input[Optional[Sequence[pulumi.Input[Union['StreamWorkspaceFailoverRegionArgs', 'StreamWorkspaceFailoverRegionArgsDict', 'outputs.StreamWorkspaceFailoverRegion']]]]] = None,
+            hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            project_id: pulumi.Input[Optional[_builtins.str]] = None,
+            stream_config: pulumi.Input[Optional[Union['StreamWorkspaceStreamConfigArgs', 'StreamWorkspaceStreamConfigArgsDict', 'outputs.StreamWorkspaceStreamConfig']]] = None,
+            workspace_name: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["dataProcessRegion"] = data_process_region
+        __props__["failoverRegions"] = failover_regions
+        __props__["hostnames"] = hostnames
+        __props__["projectId"] = project_id
+        __props__["streamConfig"] = stream_config
+        __props__["workspaceName"] = workspace_name
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/streamWorkspace:StreamWorkspace', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="dataProcessRegion")

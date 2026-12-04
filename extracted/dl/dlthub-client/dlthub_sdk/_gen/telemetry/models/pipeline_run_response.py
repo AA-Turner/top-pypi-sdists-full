@@ -34,12 +34,19 @@ class PipelineRunResponse:
         finished_at (datetime.datetime | None | Unset): End of the run from the dlt trace, UTC.
         has_schema_migration (bool | None | Unset): True when the load step created or changed user tables (`_dlt_*`
             tables are ignored).
+        is_total_rows_extracted_partial (bool | Unset): True when a resource of this run was extracted without a row
+            count (see `is_rows_extracted_unknown`): `total_rows_extracted` then covers only the resources that were
+            counted, a lower bound. Default: False.
+        is_total_rows_loaded_partial (bool | Unset): True when a table of this run was loaded without a row count (see
+            `is_row_count_unknown`): `total_rows_loaded` then covers only the tables that were counted, a lower bound.
+            Default: False.
         started_at (datetime.datetime | None | Unset): Start of the run from the dlt trace, UTC.
         total_bytes_loaded (int | Unset): Bytes that dlt prepared for loading in this run (size of the normalized
             files). dlt does not report per-row load counts, so this is set even when loading failed. Default: 0.
-        total_rows_extracted (int | Unset): Rows written by the extract step. Default: 0.
-        total_rows_loaded (int | Unset): Rows that dlt prepared for loading in this run (normalized rows). dlt does not
-            report per-row load counts, so this is set even when loading failed. Default: 0.
+        total_rows_extracted (int | Unset): Rows written by the extract step, without SQL model items. Default: 0.
+        total_rows_loaded (int | Unset): Rows that dlt prepared for loading in this run (normalized rows), without the
+            tables a SQL model loaded, which dlt counts as one item each. dlt does not report per-row load counts, so this
+            is set even when loading failed. Default: 0.
     """
 
     created_at: datetime.datetime
@@ -55,6 +62,8 @@ class PipelineRunResponse:
     error_step: None | str | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
     has_schema_migration: bool | None | Unset = UNSET
+    is_total_rows_extracted_partial: bool | Unset = False
+    is_total_rows_loaded_partial: bool | Unset = False
     started_at: datetime.datetime | None | Unset = UNSET
     total_bytes_loaded: int | Unset = 0
     total_rows_extracted: int | Unset = 0
@@ -126,6 +135,10 @@ class PipelineRunResponse:
         else:
             has_schema_migration = self.has_schema_migration
 
+        is_total_rows_extracted_partial = self.is_total_rows_extracted_partial
+
+        is_total_rows_loaded_partial = self.is_total_rows_loaded_partial
+
         started_at: None | str | Unset
         if isinstance(self.started_at, Unset):
             started_at = UNSET
@@ -167,6 +180,12 @@ class PipelineRunResponse:
             field_dict["finished_at"] = finished_at
         if has_schema_migration is not UNSET:
             field_dict["has_schema_migration"] = has_schema_migration
+        if is_total_rows_extracted_partial is not UNSET:
+            field_dict["is_total_rows_extracted_partial"] = (
+                is_total_rows_extracted_partial
+            )
+        if is_total_rows_loaded_partial is not UNSET:
+            field_dict["is_total_rows_loaded_partial"] = is_total_rows_loaded_partial
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
         if total_bytes_loaded is not UNSET:
@@ -284,6 +303,12 @@ class PipelineRunResponse:
             d.pop("has_schema_migration", UNSET)
         )
 
+        is_total_rows_extracted_partial = d.pop(
+            "is_total_rows_extracted_partial", UNSET
+        )
+
+        is_total_rows_loaded_partial = d.pop("is_total_rows_loaded_partial", UNSET)
+
         def _parse_started_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -321,6 +346,8 @@ class PipelineRunResponse:
             error_step=error_step,
             finished_at=finished_at,
             has_schema_migration=has_schema_migration,
+            is_total_rows_extracted_partial=is_total_rows_extracted_partial,
+            is_total_rows_loaded_partial=is_total_rows_loaded_partial,
             started_at=started_at,
             total_bytes_loaded=total_bytes_loaded,
             total_rows_extracted=total_rows_extracted,

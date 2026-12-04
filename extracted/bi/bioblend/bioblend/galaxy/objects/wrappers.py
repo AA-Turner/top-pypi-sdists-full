@@ -5,6 +5,7 @@ A basic object-oriented interface for Galaxy entities.
 """
 
 import abc
+import functools
 import json
 from collections.abc import (
     Callable,
@@ -21,6 +22,7 @@ from typing import (
     IO,
     Literal,
     Optional,
+    Self,
     TYPE_CHECKING,
     TypeVar,
     Union,
@@ -31,33 +33,33 @@ from bioblend.galaxy.workflows import InputsBy
 from bioblend.util import abstractclass
 
 if TYPE_CHECKING:
+    from bioblend.galaxy.dataset_collections import CollectionDescription
     from . import client
     from .galaxy_instance import GalaxyInstance
 
 __all__ = (
-    "Wrapper",
-    "Step",
-    "Workflow",
-    "LibraryContentInfo",
-    "HistoryContentInfo",
-    "DatasetContainer",
-    "History",
-    "Library",
-    "Folder",
+    "BoundWrapper",
     "Dataset",
-    "HistoryDatasetAssociation",
     "DatasetCollection",
+    "DatasetContainer",
+    "Folder",
+    "History",
+    "HistoryContentInfo",
+    "HistoryDatasetAssociation",
     "HistoryDatasetCollectionAssociation",
-    "LibraryDatasetDatasetAssociation",
-    "LibraryDataset",
-    "Tool",
-    "Job",
-    "LibraryPreview",
     "HistoryPreview",
+    "Job",
+    "Library",
+    "LibraryContentInfo",
+    "LibraryDataset",
+    "LibraryDatasetDatasetAssociation",
+    "LibraryPreview",
+    "Step",
+    "Tool",
+    "Workflow",
     "WorkflowPreview",
+    "Wrapper",
 )
-
-WrapperSubtype = TypeVar("WrapperSubtype", bound="Wrapper")
 
 
 @abstractclass
@@ -76,11 +78,11 @@ class Wrapper:
     """
 
     BASE_ATTRS: tuple[str, ...] = ("id",)
-    gi: Optional["GalaxyInstance"]
     id: str
     is_modified: bool
     wrapped: dict
     _cached_parent: Optional["Wrapper"]
+    _gi: Optional["GalaxyInstance"]
 
     def __init__(
         self, wrapped: dict[str, Any], parent: Optional["Wrapper"] = None, gi: Optional["GalaxyInstance"] = None
@@ -107,7 +109,14 @@ class Wrapper:
             object.__setattr__(self, k, self.wrapped.get(k))
         object.__setattr__(self, "_cached_parent", parent)
         object.__setattr__(self, "is_modified", False)
-        object.__setattr__(self, "gi", gi)
+        object.__setattr__(self, "_gi", gi)
+
+    @property
+    def gi(self) -> Optional["GalaxyInstance"]:
+        """
+        The GalaxyInstance through which we can access this wrapper.
+        """
+        return self._gi
 
     @property
     def parent(self) -> Optional["Wrapper"]:
@@ -129,7 +138,7 @@ class Wrapper:
         """
         object.__setattr__(self, "id", None)
 
-    def clone(self: WrapperSubtype) -> WrapperSubtype:
+    def clone(self) -> Self:
         """
         Return an independent copy of this wrapper.
         """
@@ -150,7 +159,7 @@ class Wrapper:
         return json.dumps(self.wrapped)
 
     @classmethod
-    def from_json(cls: type[WrapperSubtype], jdef: str) -> WrapperSubtype:
+    def from_json(cls, jdef: str) -> Self:
         """
         Build a new wrapper from a JSON dump.
         """
@@ -166,6 +175,22 @@ class Wrapper:
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self.wrapped!r})"
+
+
+@abstractclass
+class BoundWrapper(Wrapper):
+    """
+    Abstract base class for wrappers which are always bound to a
+    GalaxyInstance.
+    """
+
+    @property
+    def gi(self) -> "GalaxyInstance":
+        """
+        The GalaxyInstance through which we can access this wrapper.
+        """
+        assert self._gi is not None
+        return self._gi
 
 
 class Step(Wrapper):
@@ -193,7 +218,7 @@ class Step(Wrapper):
     tool_inputs: dict
     tool_version: str | None
 
-    def __init__(self, step_dict: dict[str, Any], parent: Wrapper) -> None:
+    def __init__(self, step_dict: dict[str, Any], parent: "Workflow") -> None:
         super().__init__(step_dict, parent=parent, gi=parent.gi)
         try:
             stype = step_dict["type"]
@@ -202,8 +227,13 @@ class Step(Wrapper):
         if stype not in {"data_collection_input", "data_input", "parameter_input", "pause", "subworkflow", "tool"}:
             raise ValueError(f"Unknown step type: {stype!r}")
 
+    @property
+    def parent(self) -> "Workflow":
+        assert isinstance(self._cached_parent, Workflow)
+        return self._cached_parent
 
-class InvocationStep(Wrapper):
+
+class InvocationStep(BoundWrapper):
     """
     Invocation step.
     """
@@ -219,7 +249,6 @@ class InvocationStep(Wrapper):
         "workflow_step_uuid",
     )
     action: object | None
-    gi: "GalaxyInstance"
     job_id: str
     order_index: int
     state: str
@@ -228,14 +257,13 @@ class InvocationStep(Wrapper):
     workflow_step_label: str
     workflow_step_uuid: str
 
-    @property
-    def parent(self) -> Wrapper:
-        ret = super().parent
-        assert ret is not None
-        return ret
-
-    def __init__(self, wrapped: dict[str, Any], parent: Wrapper, gi: "GalaxyInstance") -> None:
+    def __init__(self, wrapped: dict[str, Any], parent: "Invocation", gi: "GalaxyInstance") -> None:
         super().__init__(wrapped, parent, gi)
+
+    @property
+    def parent(self) -> "Invocation":
+        assert isinstance(self._cached_parent, Invocation)
+        return self._cached_parent
 
     def refresh(self) -> "InvocationStep":
         """
@@ -464,7 +492,7 @@ class Workflow(Wrapper):
     def preview(self) -> "WorkflowPreview":
         assert self.gi is not None
         try:
-            return [_ for _ in self.gi.workflows.get_previews(published=True) if _.id == self.id][0]
+            return next(_ for _ in self.gi.workflows.get_previews(published=True) if _.id == self.id)
         except IndexError:
             raise ValueError(f"no object for id {self.id}")
 
@@ -653,7 +681,7 @@ class Workflow(Wrapper):
         return self.gi.invocations.get(inv_dict["id"])
 
 
-class Invocation(Wrapper):
+class Invocation(BoundWrapper):
     """
     Invocation of a workflow.
     This causes the steps of a workflow to be executed in sequential order.
@@ -666,7 +694,6 @@ class Invocation(Wrapper):
         "uuid",
         "workflow_id",
     )
-    gi: "GalaxyInstance"
     history_id: str
     state: str
     steps: list[InvocationStep]
@@ -808,7 +835,7 @@ class Invocation(Wrapper):
         """
         return self.gi.gi.invocations.get_invocation_report(self.id)
 
-    def save_report_pdf(self, file_path: str, chunk_size: int = bioblend.CHUNK_SIZE) -> None:
+    def save_report_pdf(self, file_path: str, chunk_size: int = bioblend.CHUNK_SIZE, maxwait: float = 1200) -> None:
         """
         Download a PDF report for this invocation.
 
@@ -817,8 +844,13 @@ class Invocation(Wrapper):
 
         :type chunk_size: int
         :param chunk_size: chunk size in bytes for reading remote data
+
+        :type maxwait: float
+        :param maxwait: Total time (in seconds) to wait for the PDF report to
+          become ready. After this time, a ``TimeoutException`` will be raised.
+          Ignored if the PDF is requested directly.
         """
-        self.gi.gi.invocations.get_invocation_report_pdf(self.id, file_path, chunk_size)
+        self.gi.gi.invocations.get_invocation_report_pdf(self.id, file_path, chunk_size, maxwait=maxwait)
 
     def biocompute_object(self) -> dict[str, Any]:
         """
@@ -850,10 +882,7 @@ class Invocation(Wrapper):
         self.__init__(inv_dict, gi=self.gi)  # type: ignore[misc]
 
 
-DatasetSubtype = TypeVar("DatasetSubtype", bound="Dataset")
-
-
-class Dataset(Wrapper, metaclass=abc.ABCMeta):
+class Dataset(BoundWrapper, metaclass=abc.ABCMeta):
     """
     Abstract base class for Galaxy datasets.
     """
@@ -870,7 +899,6 @@ class Dataset(Wrapper, metaclass=abc.ABCMeta):
     )
     container: "DatasetContainer"
     genome_build: str
-    gi: "GalaxyInstance"
     misc_info: str
     name: str
     POLLING_INTERVAL = 1  # for state monitoring
@@ -936,7 +964,7 @@ class Dataset(Wrapper, metaclass=abc.ABCMeta):
         """
         return b"".join(self.get_stream(chunk_size=chunk_size))
 
-    def refresh(self: DatasetSubtype) -> DatasetSubtype:
+    def refresh(self) -> Self:
         """
         Re-fetch the attributes pertaining to this object.
 
@@ -1042,10 +1070,7 @@ class HistoryDatasetAssociation(Dataset):
         self.refresh()
 
 
-DatasetCollectionSubtype = TypeVar("DatasetCollectionSubtype", bound="DatasetCollection")
-
-
-class DatasetCollection(Wrapper, metaclass=abc.ABCMeta):
+class DatasetCollection(BoundWrapper, metaclass=abc.ABCMeta):
     """
     Abstract base class for Galaxy dataset collections.
     """
@@ -1060,7 +1085,6 @@ class DatasetCollection(Wrapper, metaclass=abc.ABCMeta):
     API_MODULE = "dataset_collections"
     collection_type: str
     deleted: bool
-    gi: "GalaxyInstance"
     name: str
 
     def __init__(
@@ -1069,7 +1093,7 @@ class DatasetCollection(Wrapper, metaclass=abc.ABCMeta):
         super().__init__(dsc_dict, gi=gi)
         object.__setattr__(self, "container", container)
 
-    def refresh(self: DatasetCollectionSubtype) -> DatasetCollectionSubtype:
+    def refresh(self) -> Self:
         """
         Re-fetch the attributes pertaining to this object.
 
@@ -1195,10 +1219,10 @@ class HistoryContentInfo(ContentInfo):
     visible: bool
 
 
-DatasetContainerSubtype = TypeVar("DatasetContainerSubtype", bound="DatasetContainer")
+DatasetSubtype = TypeVar("DatasetSubtype", bound="Dataset")
 
 
-class DatasetContainer(Wrapper, Generic[DatasetSubtype], metaclass=abc.ABCMeta):
+class DatasetContainer(BoundWrapper, Generic[DatasetSubtype], metaclass=abc.ABCMeta):
     """
     Abstract base class for dataset containers (histories and libraries).
     """
@@ -1212,7 +1236,6 @@ class DatasetContainer(Wrapper, Generic[DatasetSubtype], metaclass=abc.ABCMeta):
     DS_TYPE: ClassVar[Callable]
     content_infos: list[ContentInfo]
     deleted: bool
-    gi: "GalaxyInstance"
     name: str
     obj_gi_client: "client.ObjDatasetContainerClient"
 
@@ -1245,15 +1268,15 @@ class DatasetContainer(Wrapper, Generic[DatasetSubtype], metaclass=abc.ABCMeta):
         getf = self.obj_gi_client.get_previews
         # self.state could be stale: check both regular and deleted containers
         try:
-            p = [_ for _ in getf() if _.id == self.id][0]
+            p = next(_ for _ in getf() if _.id == self.id)
         except IndexError:
             try:
-                p = [_ for _ in getf(deleted=True) if _.id == self.id][0]
+                p = next(_ for _ in getf(deleted=True) if _.id == self.id)
             except IndexError:
                 raise ValueError(f"no object for id {self.id}")
         return p
 
-    def refresh(self: DatasetContainerSubtype) -> DatasetContainerSubtype:
+    def refresh(self) -> Self:
         """
         Re-fetch the attributes pertaining to this object.
 
@@ -1486,7 +1509,7 @@ class History(DatasetContainer[HistoryDatasetAssociation]):
 
     def create_dataset_collection(
         self,
-        collection_description: bioblend.galaxy.dataset_collections.CollectionDescription,
+        collection_description: "CollectionDescription",
         copy_elements: bool = True,
     ) -> "HistoryDatasetCollectionAssociation":
         """
@@ -1708,7 +1731,7 @@ class Library(DatasetContainer[LibraryDataset]):
         return self.get_folder(self.gi.gi.libraries._get_root_folder_id(self.id))
 
 
-class Folder(Wrapper):
+class Folder(BoundWrapper):
     """
     Maps to a folder in a Galaxy library.
     """
@@ -1722,15 +1745,13 @@ class Folder(Wrapper):
     container: Library
     deleted: bool
     description: str
-    gi: "GalaxyInstance"
     name: str
-    _cached_parent: Optional["Folder"]
 
     def __init__(self, f_dict: dict[str, Any], container: Library, gi: "GalaxyInstance") -> None:
         super().__init__(f_dict, gi=gi)
         object.__setattr__(self, "container", container)
 
-    @property
+    @functools.cached_property
     def parent(self) -> Optional["Folder"]:
         """
         The parent folder of this folder. The parent of the root folder is
@@ -1738,14 +1759,6 @@ class Folder(Wrapper):
 
         :rtype: :class:`~.Folder`
         :return: the parent of this folder
-        """
-        if self._cached_parent is None:
-            object.__setattr__(self, "_cached_parent", self._get_parent())
-        return self._cached_parent
-
-    def _get_parent(self) -> Optional["Folder"]:
-        """
-        Return the parent folder of this folder.
         """
         parent_id = self.wrapped["parent_id"]
         if parent_id is None:
@@ -1760,10 +1773,12 @@ class Folder(Wrapper):
         """
         f_dict = self.gi.gi.libraries.show_folder(self.container.id, self.id)
         self.__init__(f_dict, self.container, gi=self.gi)  # type: ignore[misc]
+        # Invalidate the cached parent, the folder may have been moved
+        self.__dict__.pop("parent", None)
         return self
 
 
-class Tool(Wrapper):
+class Tool(BoundWrapper):
     """
     Maps to a Galaxy tool.
     """
@@ -1772,7 +1787,6 @@ class Tool(Wrapper):
         "name",
         "version",
     )
-    gi: "GalaxyInstance"
     name: str
     POLLING_INTERVAL = 10  # for output state monitoring
 
@@ -1809,8 +1823,16 @@ class Tool(Wrapper):
         format.
         """
         for k, v in inputs.items():
-            if isinstance(v, Dataset):
-                inputs[k] = {"src": v.SRC, "id": v.id}  # type: ignore
+            if isinstance(
+                v,
+                (
+                    HistoryDatasetAssociation,
+                    HistoryDatasetCollectionAssociation,
+                    LibraryDatasetDatasetAssociation,
+                    LibraryDataset,
+                ),
+            ):
+                inputs[k] = {"src": v.SRC, "id": v.id}
         out_dict = self.gi.gi.tools.run_tool(history.id, self.id, inputs)
         outputs = [history.get_dataset(_["id"]) for _ in out_dict["outputs"]]
         if wait:
@@ -1818,7 +1840,7 @@ class Tool(Wrapper):
         return outputs
 
 
-class Job(Wrapper):
+class Job(BoundWrapper):
     """
     Maps to a Galaxy job.
     """
@@ -1827,11 +1849,8 @@ class Job(Wrapper):
     state: str
 
 
-DatasetContainerPreviewSubtype = TypeVar("DatasetContainerPreviewSubtype", bound="DatasetContainerPreview")
-
-
 @abstractclass
-class DatasetContainerPreview(Wrapper):
+class DatasetContainerPreview(BoundWrapper):
     """
     Abstract base class for dataset container (history and library) 'previews'.
     """
@@ -1873,7 +1892,7 @@ class HistoryPreview(DatasetContainerPreview):
     tags: list[str]
 
 
-class WorkflowPreview(Wrapper):
+class WorkflowPreview(BoundWrapper):
     """
     Models Galaxy workflow 'previews'.
 
@@ -1899,7 +1918,7 @@ class WorkflowPreview(Wrapper):
     tags: list[str]
 
 
-class InvocationPreview(Wrapper):
+class InvocationPreview(BoundWrapper):
     """
     Models Galaxy invocation 'previews'.
 
@@ -1921,7 +1940,7 @@ class InvocationPreview(Wrapper):
     workflow_id: str
 
 
-class JobPreview(Wrapper):
+class JobPreview(BoundWrapper):
     """
     Models Galaxy job 'previews'.
 

@@ -66,7 +66,7 @@ from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence
 
 from coord import board_doctor_followthrough, queue_diagnose
 from coord.dao import TERMINAL_STATUSES as _ASSIGNMENT_TERMINAL_STATUSES
-from coord.models import Board, coordinator_owned_docs
+from coord.models import Assignment, Board, coordinator_owned_docs
 
 if TYPE_CHECKING:
     from coord.entry_truth import EntryTruth
@@ -142,6 +142,31 @@ CAUSE_CEILING_BLOCKED_MERGEABLE = "ceiling-blocked-mergeable"
 #: requeue repeating forever.
 CAUSE_SMOKE_NO_VERDICT = "smoke-no-verdict"
 
+#: #4303: a row whose live Work/Test/Review leg sits ``running`` on a
+#: machine that has failed `/status` continuously long enough for
+#: :func:`coord.reconcile.reconcile_completed_assignments` to have reaped it
+#: to ``lost`` (or is about to, next tick) — see :func:`host_unreachable_rows`.
+#: Deliberately NOT registered in `coord.board_doctor_policy.ALLOWLIST`: the
+#: actual reap-and-redispatch mechanism already lives in
+#: :mod:`coord.reconcile`/:mod:`coord.smoke` and runs on the daemon's own
+#: passive tick independent of this sweep (#2096 — "one question, one
+#: answer": a SECOND sweep action reaping the same row would be a second,
+#: competing answer to "is this assignment still running"). This cause
+#: exists purely so a human/dashboard reading `coord doctor`'s report can
+#: see WHY a row is stuck without that competing action — never routed into
+#: the same same-host restage `CAUSE_TEST_STALE`/`CAUSE_REVIEW_STALE` use.
+CAUSE_HOST_UNREACHABLE = "host-unreachable"
+
+#: #4303: the human-facing description of what actually resolves
+#: :data:`CAUSE_HOST_UNREACHABLE` — reap the stuck leg to `lost`
+#: (:func:`coord.reconcile._reconcile_host_unreachable`) and let the
+#: stage's own dispatch pick a different capable machine
+#: (:func:`coord.smoke.dispatch_pending_smoke` /
+#: :func:`coord.review.dispatch_pending_reviews`), never a restage onto the
+#: SAME unreachable host the way the ordinary `test-stale`/`review-stale`
+#: causes restage.
+HOST_UNREACHABLE_ACTION = "reap + re-dispatch"
+
 #: A repo whose merge base has hit `coord.state.BASELINE_RED_STREAK_LIMIT`
 #: consecutive confirmed-red classifications (#3386) poisons every row in
 #: both queues for that repo — the rows are not individually stuck, the
@@ -151,6 +176,21 @@ CAUSE_SMOKE_NO_VERDICT = "smoke-no-verdict"
 #: affected repo to exactly ONE such row rather than one per queue entry,
 #: so a repo with ten blocked PRs produces one alert, not ten.
 CAUSE_BASELINE_RED = "baseline-red"
+
+#: #4312: a sharper variant of :data:`CAUSE_BASELINE_RED` for the streak
+#: where every confirmed-red run landed on ONE host while another host ran
+#: the SAME base and got a genuine `passed` — macmini running the full
+#: suite on macOS while the Linux hosts stayed green on an identical base
+#: is the motivating case. That is not "the base is red", it is "this
+#: host's environment disagrees with the base" (a missing toolchain, a
+#: platform-specific test assumption, …) — a human should go fix the HOST
+#: or the test's platform guard, not treat `main` itself as broken.
+#: Never registered in `coord.board_doctor_policy.ALLOWLIST`, same as
+#: :data:`CAUSE_BASELINE_RED` — there is no safe auto-action for either
+#: shape, only a human decision. :func:`host_env_baseline_red_host` is the
+#: detector; :func:`baseline_red_rows` mints this cause instead of the
+#: plain one whenever that detector names a host.
+CAUSE_HOST_ENV_BASELINE_RED = "host-env-baseline-red"
 
 #: A narrow cause minted by :func:`_reclassify_checks_stale_race`, never by
 #: `queue_diagnose` itself (#3859) — mirrors :data:`CAUSE_CEILING_BLOCKED_
@@ -602,6 +642,26 @@ CAUSE_TEST_FAILED = "test-failed"
 #: needs no bypass at all.
 CAUSE_TEST_FAILED_AT_CEILING = "test-failed-at-ceiling"
 
+#: A fix-round-ceiling row (same `fix_round_ceiling_blocked_for_issue` gate
+#: as :data:`CAUSE_CEILING_BLOCKED_MERGEABLE`) whose only red is a #3182
+#: fan-out leg that timed out at a low host load — `coord.smoke.
+#: finalize_smoke_fanout` already parks that shape at `test_state=
+#: "skipped"` (#4301) once it has spent its one low-load-timeout retry,
+#: never `"failed"`, so it never actually spends a fix round on a branch
+#: with nothing to fix; this cause exists for the row whose ceiling-block
+#: predates that `skipped` write reaching it (a sweep that ran between the
+#: retry and the second timeout), or whose stored cause this sweep has not
+#: yet refreshed from it. It can never match a row from BEFORE #4301
+#: shipped — those recorded `test_state="failed"` with no #4301 marker at
+#: all, a shape :func:`coord.smoke.smoke_timeout_green_cause` does not
+#: recognize. Minted only by :func:`_reclassify_smoke_timeout_green`, mirroring
+#: :data:`CAUSE_CEILING_BLOCKED_MERGEABLE`'s own "a narrow reclassifier,
+#: never the first pass" shape (see that constant's own docstring just
+#: above): seen twice in one night (quadraui#3193/PR#3219,
+#: quadraui#3227/PR#3230), each blocking every downstream quadraui row
+#: behind an `alert-skipped` the board doctor otherwise never acted on.
+CAUSE_SMOKE_TIMEOUT_GREEN = "smoke-timeout-green"
+
 #: How long a row may sit with a live, dispatchable `next_action` and no leg
 #: in flight before this sweep acts on it (#4045) — a much tighter floor
 #: than :attr:`coord.config.BoardDoctorConfig.no_progress_minutes`'s
@@ -664,16 +724,22 @@ def next_action_unperformed_rows(
 
     Only :data:`~coord.entry_truth.NEXT_ACTION_DISPATCH_REVIEW`/
     :data:`~coord.entry_truth.NEXT_ACTION_MERGE`/:data:`~coord.entry_truth.
-    NEXT_ACTION_MARK_DONE` are "dispatchable" here.
-    :data:`~coord.entry_truth.NEXT_ACTION_DISPATCH_CI_FIX` and
-    :data:`~coord.entry_truth.NEXT_ACTION_CONFLICT_FIX` are deliberately
-    excluded: each already has its own dedicated detection/dispatch path in
+    NEXT_ACTION_MARK_DONE`/:data:`~coord.entry_truth.
+    NEXT_ACTION_DISPATCH_CI_FIX` are "dispatchable" here.
+    :data:`~coord.entry_truth.NEXT_ACTION_CONFLICT_FIX` is deliberately
+    excluded: it already has its own dedicated detection/dispatch path in
     this module (`queue_diagnose.CAUSE_MERGE_CONFLICT`,
-    :data:`CAUSE_CONFLICT_FIX_HEAD_UNMOVED`), and no safe-tier mechanical
-    primitive exists yet for an unattended CI-fix dispatch FROM this cause —
-    adding one is follow-up work, not a silent extension of this one.
+    :data:`CAUSE_CONFLICT_FIX_HEAD_UNMOVED`). :data:`~coord.entry_truth.
+    NEXT_ACTION_DISPATCH_CI_FIX` (#4290) is covered by
+    `coord.board_doctor_policy._perform_next_action_unperformed`'s own
+    ``dispatch_ci_fix`` branch — a plain CI rerun for an infra-triaged
+    failure, or an ordinary fix-it leg (gated by the #2972/#3454 fix-round
+    ceiling) for a substantive one — distinct from `queue_diagnose.
+    CAUSE_CI_RED`'s own investigate-tier remedy, which only ever reaches a
+    row the merge queue has ALREADY classified `CAUSE_CI_RED` on (and which
+    `covered_keys` therefore already excludes from this cause entirely).
     :data:`~coord.entry_truth.NEXT_ACTION_DISPATCH_TEST` is ALSO excluded,
-    for a sharper reason than the other two: `reconcile_entry`'s
+    for a sharper reason than :data:`NEXT_ACTION_CONFLICT_FIX`'s: `reconcile_entry`'s
     ``latest_worker_status`` check (what makes a leg genuinely in flight
     read as :data:`~coord.entry_truth.NEXT_ACTION_WAIT` instead of
     dispatchable) comes from `coord.gates.gate_columns_for_issue`, which
@@ -707,6 +773,7 @@ def next_action_unperformed_rows(
     """
     from coord.drive_queue import STATE_DONE_LIKE, STATE_WAITING  # noqa: PLC0415
     from coord.entry_truth import (  # noqa: PLC0415
+        NEXT_ACTION_DISPATCH_CI_FIX,
         NEXT_ACTION_DISPATCH_REVIEW,
         NEXT_ACTION_MARK_DONE,
         NEXT_ACTION_MERGE,
@@ -717,6 +784,7 @@ def next_action_unperformed_rows(
             NEXT_ACTION_DISPATCH_REVIEW,
             NEXT_ACTION_MERGE,
             NEXT_ACTION_MARK_DONE,
+            NEXT_ACTION_DISPATCH_CI_FIX,
         }
     )
     stamp = _utcnow().timestamp() if now is None else now
@@ -2670,6 +2738,7 @@ def run_followthrough_sweep(
     ),
     writer: board_doctor_followthrough.FollowThroughWriter | None = None,
     issue_open: Callable[[str, int], bool] | None = None,
+    issue_closed: Callable[[str, int], bool] | None = None,
     max_rows: int = DEFAULT_FOLLOWTHROUGH_ROWS_PER_SWEEP,
     covering_pr_check: Callable[[str, int], int | None] | None = None,
     pending_loader: Callable[
@@ -2687,6 +2756,14 @@ def run_followthrough_sweep(
     the issue is STILL open (*issue_open*, defaulting to :func:`_issue_open`
     — the one place this is checked, see :func:`merged_partial_rows`'s
     docstring for why it isn't checked there).
+
+    *issue_closed* (default :func:`_issue_closed_default`) is forwarded to
+    :func:`~coord.board_doctor_followthrough.run_followthrough` as its own
+    ``issue_closed`` (#4293): a proposed follow-up's ``after`` edge naming
+    an issue this confirms CLOSED is dropped rather than rejecting the
+    whole plan over it not being declared in the epic's ``## Work order``.
+    Injectable the same way *issue_open* is, so a test can fake the read
+    without a live ``gh`` call.
 
     *board*, when ``None`` (the default), is read once here via
     :func:`coord.state.build_board` — a caller that already has one from
@@ -2763,6 +2840,7 @@ def run_followthrough_sweep(
         board = build_board()
 
     is_open = issue_open or _issue_open
+    is_closed = issue_closed or _issue_closed_default
     check_covering_pr = covering_pr_check or _default_covering_pr_check()
     load_pending = pending_loader or _load_pending_followthrough
     load_rejected_signature = (
@@ -2869,6 +2947,7 @@ def run_followthrough_sweep(
                 epic_exists=lambda epic_number, _r=github_repo: _issue_exists(_r, epic_number),
                 milestone_exists=lambda title, _r=github_repo: _milestone_exists(_r, title),
                 covering_issue_open=lambda number, _r=github_repo: _issue_open(_r, number),
+                issue_closed=lambda number, _r=github_repo: is_closed(_r, number),
                 coordinator_owned_docs=coordinator_owned_docs(config.repo(repo_name)),
                 process_upstream_gaps=(
                     lambda final_message, *, repo_name=repo_name, issue_number=issue_number: (
@@ -3007,7 +3086,8 @@ class Decision:
     tier: str
     #: "auto-dispatch" | "auto-dispatch-noop" | "alert" | "would-alert" |
     #: "alert-failed" | "alert-skipped" | "no-dispatcher" | "converged-noop" |
-    #: "suppressed-baseline-red" | "investigate-deferred"
+    #: "suppressed-baseline-red" | "investigate-deferred" |
+    #: "convergence-bypass" | "would-convergence-bypass"
     action: str
     count: int
     escalated: bool
@@ -3277,7 +3357,10 @@ def _confirm_merge_pending_stuck(
 _BASELINE_RED_ROW_ISSUE = 0
 
 
-def baseline_red_rows(blocked_streaks: Mapping[str, int]) -> list[StuckRow]:
+def baseline_red_rows(
+    blocked_streaks: Mapping[str, int],
+    host_env_red_hosts: Mapping[str, str] | None = None,
+) -> list[StuckRow]:
     """One :class:`StuckRow` per repo whose base is confirmed red (#3386).
 
     *blocked_streaks* is ``{repo: streak}`` for every repo already past
@@ -3290,19 +3373,157 @@ def baseline_red_rows(blocked_streaks: Mapping[str, int]) -> list[StuckRow]:
     rows that repo has in either queue, so the escalation ladder files ONE
     alert for the repo, not one per stuck PR: the rows underneath are not
     individually wrong, the base is.
+
+    *host_env_red_hosts* (#4312) is ``{repo: host}`` for every repo in
+    *blocked_streaks* whose streak :func:`host_env_baseline_red_host` has
+    pinned to a SINGLE host that disagrees with every other host running
+    the same base — e.g. a macOS-only Test leg going red while Linux hosts
+    stay green on an identical commit. A repo present there gets
+    :data:`CAUSE_HOST_ENV_BASELINE_RED` instead of the plain
+    :data:`CAUSE_BASELINE_RED`, naming the host in *evidence*, so this
+    never reads as "the repo-wide base is broken" when the evidence only
+    supports "this one host's environment is". Defaults to ``None`` (every
+    existing caller keeps the pre-#4312 plain classification).
     """
-    return [
-        StuckRow(
-            queue="baseline-red",
-            key=f"{repo_name}#{_BASELINE_RED_ROW_ISSUE}",
-            state="blocked",
-            cause=CAUSE_BASELINE_RED,
-            confidence=queue_diagnose.CONFIDENCE_HIGH,
-            evidence=(f"baseline_red_streak={streak}",),
-            fresh=True,
+    host_env_red_hosts = host_env_red_hosts or {}
+    rows = []
+    for repo_name, streak in blocked_streaks.items():
+        host = host_env_red_hosts.get(repo_name)
+        evidence = (f"baseline_red_streak={streak}",)
+        if host is not None:
+            cause = CAUSE_HOST_ENV_BASELINE_RED
+            evidence = evidence + (f"host={host}",)
+        else:
+            cause = CAUSE_BASELINE_RED
+        rows.append(
+            StuckRow(
+                queue="baseline-red",
+                key=f"{repo_name}#{_BASELINE_RED_ROW_ISSUE}",
+                state="blocked",
+                cause=cause,
+                confidence=queue_diagnose.CONFIDENCE_HIGH,
+                evidence=evidence,
+                fresh=True,
+            )
         )
-        for repo_name, streak in blocked_streaks.items()
+    return rows
+
+
+def host_env_baseline_red_host(board: Board, repo_name: str) -> str | None:
+    """Name the single host behind *repo_name*'s current baseline-red
+    streak, when the streak is host-specific rather than repo-wide (#4312).
+
+    Walks *repo_name*'s Test-stage verdicts (both `board.active` and
+    `board.completed`) newest-first and reconstructs the SAME consecutive
+    window `coord.state._record_test_verdict_local` counts into the
+    persisted streak: a `skipped`/`baseline_red`-confirmed verdict extends
+    the window, a genuine `passed` verdict (`coord.state.
+    is_genuine_test_pass` — the SAME predicate that function uses to clear
+    the streak, #2096: one question, one answer) closes it, and anything
+    else (`failed`, an unconfirmed `passed`) is skipped over without
+    affecting either.
+
+    `record_test_verdict` writes a verdict onto the PARENT `type="work"`
+    row (`coord.notify`'s `review_of_assignment_id` fold), whose own
+    `machine_name` is the WORK host, not the host that ran the Test leg —
+    those are routinely different machines (`coord.smoke.
+    rank_smoke_machines` deliberately prefers a host different from the
+    worker). Every verdict is therefore attributed to the `type="smoke"`
+    child row `review_of_assignment_id` points at — that row's
+    `machine_name` IS the Test leg's actual host — falling back to the
+    verdict row's own `machine_name` only when no such child is found (the
+    row already IS the smoke leg itself, e.g. a fan-out partition that
+    self-records its own verdict, #3182).
+
+    A #3182 capability-partition fan-out self-records each leg's own
+    verdict directly onto that leg's `type="smoke"` row, THEN folds the
+    worst-wins aggregate onto the same parent `record_test_verdict` would
+    have written a single-leg verdict to (`coord.smoke.
+    finalize_smoke_fanout`). Counting the parent's aggregate as a SECOND
+    verdict on top of each leg's own would double up every fanned-out Test
+    round, so a parent whose children already carry their own verdicts is
+    dropped — each leg is counted once, under its own real host.
+
+    Returns the one machine name behind every verdict in that window when,
+    and only when, (a) that window names exactly one machine, and (b) at
+    least one OTHER machine has a genuine `passed` verdict for the same
+    `test_base_sha` the window's own verdicts carry (falling back to any
+    other machine's genuine `passed` at all, for the rare case none of the
+    window's own verdicts recorded a `test_base_sha`). Returns ``None``
+    otherwise — including when every host agrees, or when nothing else
+    contradicts the redness — so callers default to the repo-wide
+    :data:`CAUSE_BASELINE_RED` unless this positively identifies a single
+    disagreeing host.
+    """
+    from coord.state import is_genuine_test_pass  # noqa: PLC0415
+
+    assignments = [a for a in (*board.active, *board.completed) if a.repo_name == repo_name]
+
+    def _test_host(a: Assignment) -> str:
+        if a.type != "smoke":
+            child = next(
+                (
+                    c for c in assignments
+                    if c.type == "smoke" and c.review_of_assignment_id == a.assignment_id
+                ),
+                None,
+            )
+            if child is not None:
+                return child.machine_name
+        return a.machine_name
+
+    # #3182: a fan-out leg self-records its own verdict onto ITS OWN
+    # `type="smoke"` row before `finalize_smoke_fanout` folds the
+    # worst-wins aggregate onto the parent — excluding any parent that has
+    # such a child keeps each leg's verdict counted exactly once, under
+    # its own real host, instead of once per leg PLUS once more for the
+    # parent's derived fold of the same round.
+    fanned_out_parents = {
+        a.review_of_assignment_id
+        for a in assignments
+        if a.type == "smoke" and a.test_state is not None and a.review_of_assignment_id
+    }
+    verdicts = [
+        a for a in assignments
+        if a.test_state is not None and a.assignment_id not in fanned_out_parents
     ]
+    verdicts.sort(key=lambda a: a.finished_at or a.dispatched_at or 0.0, reverse=True)
+
+    red_hosts: set[str] = set()
+    red_base_shas: set[str] = set()
+    other_pass_hosts_same_base: set[str] = set()
+    other_pass_hosts_any: set[str] = set()
+    in_window = True
+    for a in verdicts:
+        is_red_skip = a.test_state == "skipped" and a.test_confirmation == "baseline_red"
+        is_genuine_pass = is_genuine_test_pass(a.test_state, a.test_confirmation)
+        host = _test_host(a)
+        if in_window:
+            if is_red_skip:
+                red_hosts.add(host)
+                if a.test_base_sha:
+                    red_base_shas.add(a.test_base_sha)
+                continue
+            if is_genuine_pass:
+                in_window = False
+            else:
+                # Neither extends nor closes the window (#3386's own
+                # increment/clear branches agree) — skip over it.
+                continue
+        if is_genuine_pass:
+            other_pass_hosts_any.add(host)
+            if a.test_base_sha and a.test_base_sha in red_base_shas:
+                other_pass_hosts_same_base.add(host)
+
+    if len(red_hosts) != 1:
+        return None
+    red_host = next(iter(red_hosts))
+    other_pass_hosts_same_base.discard(red_host)
+    other_pass_hosts_any.discard(red_host)
+
+    if red_base_shas:
+        return red_host if other_pass_hosts_same_base else None
+    return red_host if other_pass_hosts_any else None
 
 
 #: Synthetic queue for the one-row-per-root alert a repo idling entirely
@@ -3529,6 +3750,76 @@ def smoke_no_verdict_rows(board: Board) -> list[StuckRow]:
             cause=CAUSE_SMOKE_NO_VERDICT,
             confidence=queue_diagnose.CONFIDENCE_HIGH,
             evidence=(f"mute_smoke_legs={legs}",),
+            fresh=True,
+        )
+    return list(seen.values())
+
+
+def host_unreachable_rows(
+    board: Board, *, unreachable_minutes_fn=None,
+) -> list[StuckRow]:
+    """One :class:`StuckRow` per *issue* with a live leg stuck `running` on
+    a machine that `coord.reconcile` has been unable to reach continuously
+    for at least `coord.reconcile.HOST_UNREACHABLE_LOST_MINUTES` (#4303).
+
+    This is the board-doctor DIAGNOSIS for the exact incident #4303 was
+    filed for: quadrafiles#48's Test leg sat `status="running"` for 5.5
+    hours on a host Tailscale had already marked offline, and the board
+    doctor's own `test-stale` action made it WORSE by restaging the same
+    leg back onto the same dead host. This detector exists so `coord
+    doctor`/`coord status` can show the real cause — `host-unreachable`,
+    :data:`HOST_UNREACHABLE_ACTION` — rather than that misleading restage.
+
+    Deliberately read-only: the actual reap (to `lost`) and re-dispatch
+    happen in :mod:`coord.reconcile`/:mod:`coord.smoke` on the daemon's own
+    passive tick, independent of whether this sweep ever runs
+    (#2096 — "one question, one answer": a second sweep action reaping the
+    identical row would be a second, competing answer to "is this
+    assignment still running", not a complementary one). This function
+    only tells the two apart for a human/dashboard: it reports the cause,
+    never clears it.
+
+    *unreachable_minutes_fn* is the injectable seam for
+    `coord.reconcile.machine_unreachable_minutes` — defaults to the real
+    function; tests substitute a fake that never touches
+    `~/.coord/machine_unreachable.json`.
+
+    Deduped by issue, same convention as :func:`smoke_no_verdict_rows`: two
+    live legs on the same dead machine for the same issue (a work row and
+    its Test-stage child, say) produce exactly one `StuckRow`.
+
+    Called from :func:`collect_rows` ahead of the ordinary `test-stale`/
+    `review-stale` classification, so a key this function covers is never
+    ALSO reported (and restaged) under either of those causes — see
+    :data:`CAUSE_HOST_UNREACHABLE`'s own docstring.
+    """
+    from coord.reconcile import HOST_UNREACHABLE_LOST_MINUTES
+
+    if unreachable_minutes_fn is None:
+        from coord.reconcile import machine_unreachable_minutes as unreachable_minutes_fn  # noqa: PLC0415
+
+    seen: dict[str, StuckRow] = {}
+    for assignment in board.active:
+        if assignment.status != "running":
+            continue
+        minutes = unreachable_minutes_fn(assignment.machine_name)
+        if minutes is None or minutes < HOST_UNREACHABLE_LOST_MINUTES:
+            continue
+        key = f"{assignment.repo_name}#{assignment.issue_number}"
+        if key in seen:
+            continue
+        seen[key] = StuckRow(
+            queue="host-unreachable",
+            key=key,
+            state="blocked",
+            cause=CAUSE_HOST_UNREACHABLE,
+            confidence=queue_diagnose.CONFIDENCE_HIGH,
+            evidence=(
+                f"machine={assignment.machine_name}",
+                f"unreachable_minutes={minutes:.1f}",
+                f"leg_type={assignment.type}",
+                f"action={HOST_UNREACHABLE_ACTION}",
+            ),
             fresh=True,
         )
     return list(seen.values())
@@ -4594,6 +4885,184 @@ def _resolve_test_failure_evidence(
     return test_failure_evidence, base_failing_tests_by_repo, test_failure_triage_bucket
 
 
+#: Evidence-string marker naming the #4301 remediation for this cause, so
+#: an operator reading the row sees it (mirrors
+#: :data:`TRIAGE_BUCKET_EVIDENCE_PREFIX` above). The action itself is
+#: performed by `coord.board_doctor_policy._requeue_smoke_timeout_green`,
+#: registered as this cause's ``drive_queue_requeue`` auto-action: "remove
+#: and re-add at position 0" — exactly the by-hand recovery the
+#: quadraui#3227/PR#3230 incident needed — never the ordinary investigate-
+#: tier fix-it leg a plain `CAUSE_TEST_FAILED_AT_CEILING` row would get.
+SMOKE_TIMEOUT_GREEN_ACTION_EVIDENCE = "action=requeue-position-0"
+
+
+def _reclassify_smoke_timeout_green(
+    rows: list[StuckRow],
+    *,
+    work_test_state_by_key: Mapping[str, str | None] | None = None,
+    work_test_reason_by_key: Mapping[str, str | None] | None = None,
+    pr_ci_green_by_key: Mapping[str, bool] | None = None,
+) -> list[StuckRow]:
+    """Relabel a #2972 fix-round-ceiling row whose only red is a #4301
+    low-load #3182 fan-out smoke timeout (quadraui#3193/PR#3219,
+    quadraui#3227/PR#3230).
+
+    Runs strictly AFTER :func:`queue_diagnose.diagnose` has already picked
+    a cause from live evidence alone, the same "classify first, reclassify
+    a narrow confirmed subset second" shape every other reclassifier in
+    this module uses — never fed the entry's own stated reason into that
+    first pass (#2235's invariant).
+
+    Only a ``drive-queue`` row is eligible, and only one that is ALREADY
+    blocked on the #2972 fix-round ceiling
+    (:func:`coord.drive_queue.fix_round_ceiling_blocked_for_issue`) —
+    a row with budget left needs no rescue, it will simply dispatch its
+    next fix round as usual (which, now that `coord.smoke.
+    finalize_smoke_fanout` parks this exact shape at ``skipped`` rather
+    than ``failed``, it never will for THIS cause again; this
+    reclassifier exists for a row that reached the ceiling before that
+    fix landed, or whose stored cause this sweep has not yet refreshed).
+
+    *work_test_state_by_key*/*work_test_reason_by_key* (keyed by
+    ``"{repo}#{issue}"``) are the row's own WORK assignment's terminal
+    Test-stage fields — fed to :func:`coord.smoke.smoke_timeout_green_cause`,
+    the ONE existing answer to "is this row's only red the #4301 shape",
+    never re-derived here (#2096). *pr_ci_green_by_key* is whether that
+    SAME assignment's own PR read every check green, not stale, per
+    :func:`coord.smoke._ci_green_for_sha` — the acceptance criteria's own
+    "with PR CI green" condition, required in ADDITION to the board's own
+    ``skipped`` verdict (never a substitute for it): a board verdict can
+    lag a PR that has since gone red for an unrelated reason, and this
+    cause must never recommend a position-0 requeue onto a branch that
+    is not actually safe to re-test right now.
+
+    A row absent from any of the three mappings, or not matching the
+    #4301 shape, or not PR-CI-green, or not ceiling-blocked, is returned
+    completely unchanged — the same "no evidence, no reclassification"
+    posture every other reclassifier in this module takes.
+    """
+    from coord.drive_queue import (  # noqa: PLC0415
+        fix_round_ceiling_blocked_for_issue,
+        parse_key as _parse_row_key,
+    )
+    from coord.smoke import smoke_timeout_green_cause  # noqa: PLC0415
+
+    state_by_key = work_test_state_by_key or {}
+    reason_by_key = work_test_reason_by_key or {}
+    ci_green_by_key = pr_ci_green_by_key or {}
+
+    reclassified: list[StuckRow] = []
+    for row in rows:
+        if (
+            row.queue != "drive-queue"
+            or not ci_green_by_key.get(row.key, False)
+            or not smoke_timeout_green_cause(
+                state_by_key.get(row.key), reason_by_key.get(row.key),
+            )
+        ):
+            reclassified.append(row)
+            continue
+        parsed = _parse_row_key(row.key)
+        if parsed is None or not fix_round_ceiling_blocked_for_issue(*parsed):
+            reclassified.append(row)
+            continue
+        reclassified.append(
+            replace(
+                row,
+                cause=CAUSE_SMOKE_TIMEOUT_GREEN,
+                # Appended, not replaced — keeps whatever live
+                # `queue_diagnose` evidence a human or dispatched leg
+                # still needs, same discipline every sibling
+                # reclassifier in this module follows.
+                evidence=row.evidence + (
+                    "work: Test stage's only red leg timed out at a low "
+                    "host load after already spending its one retry, "
+                    "while every sibling leg passed and PR CI read green "
+                    "(#4301)",
+                    SMOKE_TIMEOUT_GREEN_ACTION_EVIDENCE,
+                ),
+                suppressed=False,
+                fresh=True,
+            )
+        )
+    return reclassified
+
+
+def _resolve_smoke_timeout_green_evidence(
+    board: Board, config: Any,
+) -> tuple[dict[str, str | None], dict[str, str | None], dict[str, bool]]:
+    """Real production source for :func:`_reclassify_smoke_timeout_green`'s
+    three mappings — mirrors :func:`_resolve_test_failure_evidence`'s own
+    "walk board.active+board.completed once, build the caller's lookups"
+    shape, sharing the SAME board :func:`_collect_rows_with_board` already
+    built rather than a second :func:`coord.state.build_board` read.
+
+    *work_test_state*/*work_test_reason* (keyed by ``"{repo}#{issue}"``):
+    the MOST RECENT :data:`coord.models.WORK_LIKE_TYPES` assignment this
+    walk finds per issue key that already matches :func:`coord.smoke.
+    smoke_timeout_green_cause` — that filter runs BEFORE anything else,
+    mirroring the #4210 walk this docstring says it mirrors (state filter
+    before any work): almost no row on the board is ever this exact
+    shape, and the *pr_ci_green* read below costs up to three GitHub
+    calls per match, so filtering first is what keeps a full
+    :func:`run_sweep` from making one such call per work-like row ever
+    dispatched (#4301 review). "First match per issue wins" over
+    unordered rows picks the issue's OLDEST assignment in practice, which
+    a row that went through a bounce or retry has several of — this
+    instead keeps whichever matching assignment has the latest
+    ``finished_at``/``dispatched_at``, so a stale `test_state` from an
+    earlier round can never shadow the real, current ``skipped`` row.
+
+    *pr_ci_green*: :func:`coord.smoke._ci_green_for_sha` — the SAME
+    CI-green-and-not-stale read the #3673 Test-stage staleness check
+    already trusts (#2096), pinned to that assignment's own
+    ``test_head_sha`` so a PR that has since moved on from the exact SHA
+    this smoke verdict covers reads correctly as NOT (yet) confirmed
+    green for THIS verdict — never a bare "is the PR green right now"
+    with no anchor to what was actually tested.
+    """
+    from coord.models import WORK_LIKE_TYPES  # noqa: PLC0415
+    from coord.smoke import _ci_green_for_sha, smoke_timeout_green_cause  # noqa: PLC0415
+
+    # Pass 1: pick the best (most recent #4301-shaped) match per key —
+    # no GitHub call anywhere in this pass. Almost every assignment on a
+    # real board is filtered out by `smoke_timeout_green_cause` right here,
+    # which is the point: the expensive pass 2 below then runs AT MOST once
+    # per distinct issue key, never once per assignment.
+    best_recency: dict[str, float] = {}
+    best: dict[str, Assignment] = {}
+    for assignment in (*board.active, *board.completed):
+        if assignment.type not in WORK_LIKE_TYPES:
+            continue
+        if not smoke_timeout_green_cause(assignment.test_state, assignment.test_reason):
+            continue
+        key = f"{assignment.repo_name}#{assignment.issue_number}"
+        recency = assignment.finished_at or assignment.dispatched_at or 0.0
+        if key in best_recency and recency <= best_recency[key]:
+            continue  # an already-kept match is at least as recent
+        best_recency[key] = recency
+        best[key] = assignment
+
+    # Pass 2: exactly one `_ci_green_for_sha` read per key, for whichever
+    # assignment pass 1 settled on.
+    work_test_state: dict[str, str | None] = {}
+    work_test_reason: dict[str, str | None] = {}
+    pr_ci_green: dict[str, bool] = {}
+    for key, assignment in best.items():
+        work_test_state[key] = assignment.test_state
+        work_test_reason[key] = assignment.test_reason
+        repo_cfg = config.repo(assignment.repo_name) if config is not None else None
+        repo_github = getattr(repo_cfg, "github", None)
+        head_sha = assignment.test_head_sha
+        pr_ci_green[key] = bool(
+            repo_github
+            and assignment.branch
+            and head_sha
+            and _ci_green_for_sha(repo_github, assignment.branch, head_sha, config)
+        )
+    return work_test_state, work_test_reason, pr_ci_green
+
+
 def _reclassify_checks_stale_race(rows: list[StuckRow], *, config) -> list[StuckRow]:
     """Relabel checks-stale-race-but-live-clear rows (#3859).
 
@@ -5115,6 +5584,161 @@ def _reclassify_blocked_on_prereq(
                         f"is itself {dep_state} — fixing this row means "
                         f"fixing {dep}, not dispatching another leg here "
                         "(#4003)",
+                    ),
+                )
+        reclassified.append(row)
+    return reclassified
+
+
+#: #4310: a `blocked` row whose `resumes` counter has already reached
+#: `coord.drive_queue.MAX_BLOCKED_RESUMES` — but from the row's OWN capped
+#: oscillation note (`_reconcile_blocked`/`_reconcile_blocked_test_routing`/
+#: `_reconcile_blocked_credential_routing` all write one once they hit that
+#: ceiling), not from its `after=` graph — while every named pre-req reads
+#: healthy right now: still queued (`waiting`/`running`), or landed; never
+#: itself `blocked`/`failed`. The own-failure cap note overwrote
+#: `entry.last_reason`, so `coord.drive_queue.is_unsatisfiable_prereq_
+#: reason` no longer matches it — the one marker `_reconcile_blocked_after`
+#: needs to recognise this row as `after=`-caused at all — so the ordinary
+#: tick's self-heal can never see it again, however healthy its `after=`
+#: graph now reads. The claude-coordinator#4310 incident: a chain of
+#: several DIFFERENT pre-reqs each hitting their own fix-round ceiling in
+#: turn burned a dependent's `resumes` counter past the cap purely from
+#: healthy pre-req churn (#4310's drive_queue.py fix stops that going
+#: forward), leaving rows already in this state with nothing left to
+#: re-diagnose them — `blocked-on-prereq` above does not match either,
+#: since it requires the OPPOSITE: a named pre-req that is itself still
+#: dead. Deliberately unregistered on every `coord.board_doctor_policy`
+#: tier list except the one `_register_auto_action` call this cause gets
+#: (`drive_queue_requeue`): the row is not actually broken, it is just
+#: carrying a stale cap note.
+CAUSE_RESUME_CAP_STALE = "resume-cap-stale"
+
+
+def resume_cap_stale_for_entry(
+    entry: Any, entries_by_key: Mapping[str, Any],
+) -> bool:
+    """Does *entry* match :data:`CAUSE_RESUME_CAP_STALE`'s shape (#4310) —
+    the ONE predicate both :func:`_reclassify_resume_cap_stale`
+    (classification) and `coord.board_doctor_policy`'s own pre-dispatch
+    live re-check call, rather than two independently-maintained copies of
+    the same question (#2096).
+
+    True only when ALL of:
+
+    * *entry*'s state is `blocked` (`coord.drive_queue.STATE_BLOCKED`) —
+      an operator who already resumed it (or the ordinary tick's own
+      self-heal, once it still can) no longer matches, which is exactly
+      what makes this callable safely as the live re-check too;
+    * `entry.resumes` has reached `coord.drive_queue.MAX_BLOCKED_RESUMES`
+      — never a row still short of the ceiling, however healthy its
+      `after=` graph reads: that row is still live-resuming on the
+      ordinary tick's own schedule, nothing stuck to rescue;
+    * *entry* declares a non-empty `after=` and is NOT a permanent block
+      (`coord.drive_queue.is_permanent_block_reason`) — a genuine #1844/
+      #2019 guard refusal or dead end needs its own real fix, never a
+      requeue;
+    * `entry.last_reason` is NOT (any longer) `_resolve_prereqs`'s own
+      unsatisfiable-`after=` verdict text (`coord.drive_queue.
+      is_unsatisfiable_prereq_reason`) — a row that STILL carries that
+      marker is still being re-diagnosed by `_reconcile_blocked_after` on
+      every ordinary tick (#4310: that path no longer gates on the
+      resume ceiling at all), so there is nothing here for board-doctor
+      to rescue; this cause exists for exactly the row that marker has
+      already been overwritten for;
+    * `entry.last_reason` is ALSO NOT one of THIS module's own own-failure
+      resume-ceiling "oscillating" notes (`coord.drive_queue.
+      is_resume_ceiling_oscillation_reason` — every `_reconcile_blocked`/
+      `_reconcile_blocked_test_routing`/`_reconcile_blocked_credential_
+      routing`/merge-only-fast-path "staying blocked rather than ..."
+      write). A row carrying ONE of those IS the #2230 oscillation ceiling
+      this review finding warns against disturbing: its OWN dispatch or
+      merge-gate failure is why it is blocked, not its `after=` graph,
+      whatever that graph happens to read right now — an unrelated,
+      possibly coincidental `--after` edge must never let this cause
+      override that ceiling and requeue it anyway;
+    * every named pre-req is NOT itself sitting `blocked`/`failed` in the
+      queue right now (`coord.drive_queue.STATE_BLOCKED`/`STATE_FAILED`)
+      — a dep absent from the queue (landed, or never queued at all) or
+      present as `waiting`/`running`/`done` all count as healthy; this is
+      the deliberate complement of :func:`blocked_on_prereq_dep_for_entry`,
+      which looks for the opposite (a dep still genuinely dead);
+    * board-doctor has NOT already spent its one lifetime requeue on this
+      exact `(repo, issue)` (`coord.state.board_doctor_resume_cap_stale_
+      spent`) — same remove+add-resistant, per-issue (never per-row-key)
+      cap :func:`coord.board_doctor_policy._fixit_rebudget_eligible` uses
+      for its own lifetime auto-rebudget leg, for the identical reason:
+      without it a row that oscillates back up to the ceiling a second
+      time — for whatever cause — would get auto-requeued again and
+      again, forever, which is exactly the unbounded loop this cause must
+      never become.
+    """
+    from coord.drive_queue import (  # noqa: PLC0415
+        MAX_BLOCKED_RESUMES,
+        STATE_BLOCKED,
+        STATE_FAILED,
+        is_permanent_block_reason,
+        is_resume_ceiling_oscillation_reason,
+        is_unsatisfiable_prereq_reason,
+    )
+    from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
+    from coord.state import board_doctor_resume_cap_stale_spent  # noqa: PLC0415
+
+    if entry.state != STATE_BLOCKED:
+        return False
+    if entry.resumes < MAX_BLOCKED_RESUMES:
+        return False
+    if not entry.after or is_permanent_block_reason(entry.last_reason):
+        return False
+    if is_unsatisfiable_prereq_reason(entry.last_reason):
+        return False
+    if is_resume_ceiling_oscillation_reason(entry.last_reason):
+        return False
+    for dep in entry.after:
+        dep_entry = entries_by_key.get(dep)
+        if dep_entry is not None and dep_entry.state in (STATE_BLOCKED, STATE_FAILED):
+            return False
+    parsed = _parse_row_key(entry.key)
+    if parsed is not None and board_doctor_resume_cap_stale_spent(*parsed):
+        return False
+    return True
+
+
+def _reclassify_resume_cap_stale(
+    rows: list[StuckRow], entries_by_key: Mapping[str, Any],
+) -> list[StuckRow]:
+    """Relabel a `blocked` drive-queue row stuck behind its OWN stale
+    resume-ceiling note while its `after=` graph now reads entirely
+    healthy (#4310).
+
+    Applies to any `fresh` drive-queue row regardless of incoming cause —
+    unlike :func:`_reclassify_after_prereqs_landed`/:func:`_reclassify_
+    blocked_on_prereq`, which both require an incoming cause still naming
+    the `after=` graph, this cause exists SPECIFICALLY for a row whose
+    `last_reason` no longer does (the own-failure cap note overwrote it),
+    so `queue_diagnose.diagnose` could have landed on nearly anything for
+    it (same breadth :func:`_reclassify_branch_merged_guard` already uses,
+    for the identical reason: a deterministic, text-based marker that
+    outranks whatever the live-evidence walk concluded).
+    """
+    from coord.drive_queue import MAX_BLOCKED_RESUMES  # noqa: PLC0415
+
+    reclassified: list[StuckRow] = []
+    for row in rows:
+        if row.queue == "drive-queue" and row.fresh and row.cause != CAUSE_RESUME_CAP_STALE:
+            entry = entries_by_key.get(row.key)
+            if entry is not None and resume_cap_stale_for_entry(entry, entries_by_key):
+                row = replace(
+                    row,
+                    cause=CAUSE_RESUME_CAP_STALE,
+                    evidence=row.evidence
+                    + (
+                        f"drive_queue: resumes={entry.resumes}/"
+                        f"{MAX_BLOCKED_RESUMES} already at the oscillation "
+                        "ceiling from this row's own cap note, but every "
+                        f"--after prereq ({', '.join(entry.after)}) reads "
+                        "healthy right now — requeuing in place rather "
+                        "than leaving it for the alert tier (#4310)",
                     ),
                 )
         reclassified.append(row)
@@ -6280,6 +6904,10 @@ def collect_rows(
     baseline_red_failing_tests: Mapping[str, tuple[str, ...]] | None = None,
     test_failure_triage_bucket: Mapping[str, str] | None = None,
     resolve_test_failure_evidence: bool = False,
+    work_test_state_for_smoke_timeout: Mapping[str, str | None] | None = None,
+    work_test_reason_for_smoke_timeout: Mapping[str, str | None] | None = None,
+    pr_ci_green_for_smoke_timeout: Mapping[str, bool] | None = None,
+    resolve_smoke_timeout_green_evidence: bool = False,
 ) -> list[StuckRow]:
     """The impure production walk over both queues (#3758). Thin wrapper
     over :func:`_collect_rows_with_board` for every caller that only wants
@@ -6297,6 +6925,11 @@ def collect_rows(
     resolve them itself from the board this walk already builds — see
     :func:`_resolve_test_failure_evidence`. :func:`run_sweep` is the one
     caller that passes it.
+
+    *work_test_state_for_smoke_timeout*/*work_test_reason_for_smoke_timeout*/
+    *pr_ci_green_for_smoke_timeout*/*resolve_smoke_timeout_green_evidence*
+    (#4301) are the identical shape for :func:`_reclassify_smoke_timeout_
+    green` — see :func:`_resolve_smoke_timeout_green_evidence`.
     """
     rows, _board = _collect_rows_with_board(
         config=config,
@@ -6306,6 +6939,10 @@ def collect_rows(
         baseline_red_failing_tests=baseline_red_failing_tests,
         test_failure_triage_bucket=test_failure_triage_bucket,
         resolve_test_failure_evidence=resolve_test_failure_evidence,
+        work_test_state_for_smoke_timeout=work_test_state_for_smoke_timeout,
+        work_test_reason_for_smoke_timeout=work_test_reason_for_smoke_timeout,
+        pr_ci_green_for_smoke_timeout=pr_ci_green_for_smoke_timeout,
+        resolve_smoke_timeout_green_evidence=resolve_smoke_timeout_green_evidence,
     )
     return rows
 
@@ -6319,6 +6956,10 @@ def _collect_rows_with_board(
     baseline_red_failing_tests: Mapping[str, tuple[str, ...]] | None = None,
     test_failure_triage_bucket: Mapping[str, str] | None = None,
     resolve_test_failure_evidence: bool = False,
+    work_test_state_for_smoke_timeout: Mapping[str, str | None] | None = None,
+    work_test_reason_for_smoke_timeout: Mapping[str, str | None] | None = None,
+    pr_ci_green_for_smoke_timeout: Mapping[str, bool] | None = None,
+    resolve_smoke_timeout_green_evidence: bool = False,
 ) -> tuple[list[StuckRow], Board]:
     """The impure production walk over both queues (#3758).
 
@@ -6453,12 +7094,31 @@ def _collect_rows_with_board(
     live_settled_episodes = [
         ep for ep in settled_episodes if str(ep.get("key") or "") in entries_by_key
     ]
-    rows = drive_queue_rows(diagnoses)
+    # #4303: computed BEFORE `drive_queue_rows(diagnoses)` and the episode
+    # rebuild below so a key with a live leg stuck on an unreachable host
+    # reports its real cause (`CAUSE_HOST_UNREACHABLE`) instead of the
+    # ordinary `test-stale`/`review-stale` cause `queue_diagnose.run_pass`
+    # (or a `block_log` episode it previously wrote) would otherwise
+    # assign it — the restage those two causes drive is exactly the
+    # behaviour that made the #4303 incident worse (same dead host, every
+    # time).
+    host_unreachable = host_unreachable_rows(board)
+    host_unreachable_keys = frozenset(row.key for row in host_unreachable)
+
+    def _not_stale_restage_on_unreachable_host(row: StuckRow) -> bool:
+        return not (
+            row.key in host_unreachable_keys
+            and row.cause in (queue_diagnose.CAUSE_TEST_STALE, queue_diagnose.CAUSE_REVIEW_STALE)
+        )
+
+    rows = [row for row in drive_queue_rows(diagnoses) if _not_stale_restage_on_unreachable_host(row)]
+    rows.extend(host_unreachable)
     rows.extend(refreshed_rows)
     rows.extend(
         row
         for ep in live_settled_episodes
         if (row := _episode_stuck_row(ep, entries_by_key=entries_by_key)) is not None
+        and _not_stale_restage_on_unreachable_host(row)
     )
     merge_entries = load_merge_queue()
     rows.extend(
@@ -6542,6 +7202,7 @@ def _collect_rows_with_board(
         rows, entries_by_key, board=board, board_view=board_view,
     )
     rows = _reclassify_blocked_on_prereq(rows, entries_by_key)
+    rows = _reclassify_resume_cap_stale(rows, entries_by_key)
     rows = _reclassify_branch_merged_guard(rows, entries_by_key)
     rows = _confirm_merge_pending_stuck(rows, merge_entries, board=board, config=config)
     rows = _reclassify_merge_never_attempted(
@@ -6633,6 +7294,31 @@ def _collect_rows_with_board(
         triage_bucket_by_key=test_failure_triage_bucket,
     )
 
+    # #4301: same "caller's explicit mapping always wins, else resolve
+    # live from the board this walk already built" shape as #4210's own
+    # `_reclassify_test_failed` wiring just above — run right after it so
+    # a row `_reclassify_test_failed` already confirmed branch-specific
+    # (`CAUSE_TEST_FAILED`/`CAUSE_TEST_FAILED_AT_CEILING`) is the exact
+    # input :func:`_reclassify_smoke_timeout_green` checks against the
+    # #4301 shape.
+    if (
+        resolve_smoke_timeout_green_evidence
+        and work_test_state_for_smoke_timeout is None
+        and work_test_reason_for_smoke_timeout is None
+        and pr_ci_green_for_smoke_timeout is None
+    ):
+        (
+            work_test_state_for_smoke_timeout,
+            work_test_reason_for_smoke_timeout,
+            pr_ci_green_for_smoke_timeout,
+        ) = _resolve_smoke_timeout_green_evidence(board, config)
+    rows = _reclassify_smoke_timeout_green(
+        rows,
+        work_test_state_by_key=work_test_state_for_smoke_timeout,
+        work_test_reason_by_key=work_test_reason_for_smoke_timeout,
+        pr_ci_green_by_key=pr_ci_green_for_smoke_timeout,
+    )
+
     # #4269: the catch-all — every reclassifier above has already had its
     # turn to promote a `blocked`/`CAUSE_NOTHING_BLOCKING` row to a sharper,
     # independently-confirmed cause; whatever is left in that shape is
@@ -6687,7 +7373,12 @@ def _collect_rows_with_board(
             return row
 
         rows = [_suppress_if_blocked(row) for row in rows]
-        rows.extend(baseline_red_rows(blocked_streaks))
+        host_env_red_hosts = {
+            repo_name: host
+            for repo_name in blocked_streaks
+            if (host := host_env_baseline_red_host(board, repo_name)) is not None
+        }
+        rows.extend(baseline_red_rows(blocked_streaks, host_env_red_hosts))
 
     # A live read over *entries*, cross-referenced against every row this
     # walk has classified so far — independent of where in the walk it
@@ -6967,6 +7658,7 @@ def sweep(
     clear_absent_rows: bool = True,
     escalation_resolver: Callable[[str, str], None] | None = None,
     capacity_check: Callable[[StuckRow], bool] | None = None,
+    convergence_bypass: Mapping[str, Callable[[StuckRow], bool]] | None = None,
     log_retention_days: float | None = None,
     backoff_initial_hours: float | None = None,
     backoff_cap_hours: float | None = None,
@@ -7013,6 +7705,23 @@ def sweep(
          rather than ``"auto-dispatch"``, so the decision log never
          claims an action happened when the queue was, in fact, left
          untouched.
+
+    *convergence_bypass*, if given, is consulted at/past *convergence_limit*
+    — BEFORE the generic alert path step 4 above falls back to — keyed by
+    ``row.cause`` the same way *auto_dispatchers* is (#4291). This is for a
+    dispatcher that enforces its OWN narrower cap on the SAME cause (e.g.
+    a per-head-SHA CI-infra-rerun budget) and wants to deliver its own
+    escalation message once that cap is spent, rather than be pre-empted
+    by this module's generic ``converged-noop``/alert once the shared
+    *convergence_limit* counter runs out first. A registered callable
+    returning ``True`` (action becomes ``"convergence-bypass"``) is taken
+    to mean the row was fully handled — rerun, or its own escalation
+    already delivered — and the generic alert path is skipped entirely;
+    ``False`` falls through to the ordinary alert path exactly as if no
+    bypass were registered. Never called when *dry_run* (action becomes
+    ``"would-convergence-bypass"`` instead, same "classify, don't dispatch"
+    posture as every other tier above) or when no callable is registered
+    for *row.cause*.
 
     *dry_run* classifies and logs but dispatches nothing and writes no
     convergence counter — a second sweep immediately after a dry run sees
@@ -7376,7 +8085,22 @@ def sweep(
             else:
                 action = "no-dispatcher"
         else:
-            if alert_due:
+            # #4291: a cause with its OWN narrower cap (e.g. the per-head-SHA
+            # CI-infra-rerun budget) gets a chance to act — or deliver its
+            # own escalation — BEFORE the generic alert path below, so its
+            # cap's escalation is never pre-empted by this module's shared
+            # `convergence_limit` counter running out first. `bypass_dispatcher`
+            # being `None` (no entry registered for this cause) or `dry_run`
+            # (classify, never dispatch, same as every tier above) both fall
+            # straight through to the unchanged generic alert path.
+            bypass_dispatcher = (
+                convergence_bypass.get(row.cause) if convergence_bypass else None
+            )
+            if bypass_dispatcher is not None and dry_run:
+                action = "would-convergence-bypass"
+            elif bypass_dispatcher is not None and bypass_dispatcher(row):
+                action = "convergence-bypass"
+            elif alert_due:
                 escalated, action = _alert_action(row)
 
         current_by_row[(row.queue, row.key)] = {"cause": row.cause, "escalated": escalated}
@@ -8004,6 +8728,7 @@ def run_sweep(
     capacity_check: Callable[[StuckRow], bool] | _CapacityCheckUnset | None = (
         _CAPACITY_CHECK_UNSET
     ),
+    convergence_bypass: Mapping[str, Callable[[StuckRow], bool]] | None = None,
     followthrough: bool = True,
     followthrough_sweep: Callable[..., list[board_doctor_followthrough.Disposition]] = (
         run_followthrough_sweep
@@ -8230,6 +8955,9 @@ def run_sweep(
         # pays for the extra board walk (or, on a ceiling-blocked candidate,
         # a triage classification) on top of its narrower per-minute budget.
         resolve_test_failure_evidence=mechanical_causes is None,
+        # #4301: same gate, same reused board walk — see
+        # `_resolve_smoke_timeout_green_evidence`.
+        resolve_smoke_timeout_green_evidence=mechanical_causes is None,
     )
     followthrough_rows = [r for r in rows if r.cause == CAUSE_MERGED_PARTIAL]
     # A `branch-merged-guard` row is pulled out of *other_rows* ONLY when
@@ -8459,6 +9187,7 @@ def run_sweep(
         convergence_limit=convergence_limit,
         escalation_resolver=escalation_resolver,
         capacity_check=resolved_capacity_check,
+        convergence_bypass=convergence_bypass,
         clear_absent_rows=mechanical_causes is None,
         log_retention_days=getattr(board_doctor_cfg, "log_retention_days", None),
         backoff_initial_hours=getattr(board_doctor_cfg, "backoff_initial_hours", None),

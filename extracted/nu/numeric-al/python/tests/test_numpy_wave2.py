@@ -15,6 +15,13 @@ except ImportError:
     np = None
 
 
+def _ours(dtype):
+    """NumPy's default integer (intp, int32 on a 32-bit Python) as NumericAL's one integer dtype, int64; any other
+    dtype as itself. Taken on both sides: a value NumPy converts itself (a shape, a tuple) is intp there too, while a
+    Tensor's integers are int64 everywhere."""
+    return np.dtype(np.int64) if np.dtype(dtype) == np.dtype(np.intp) else np.dtype(dtype)
+
+
 class CubeRoot(unittest.TestCase):
     @staticmethod
     def within(root, x, single):
@@ -57,7 +64,7 @@ class NumpyWave2(unittest.TestCase):
     def same(self, got, expected, ulps=0):
         got, expected = np.asarray(got), np.asarray(expected)
         self.assertEqual(got.shape, expected.shape)
-        self.assertEqual(got.dtype, expected.dtype)
+        self.assertEqual(_ours(got.dtype), _ours(expected.dtype))
         if ulps:
             np.testing.assert_array_max_ulp(got, expected, maxulp=ulps)
         else:
@@ -128,7 +135,14 @@ class NumpyWave2(unittest.TestCase):
             for array in (x, x.astype(np.float32), x[::3], x.reshape(30, 100).T):
                 with self.subTest(name=name, dtype=array.dtype, contiguous=array.flags.c_contiguous):
                     self.same(getattr(numerical, name)(array), getattr(numerical, name)(numerical.asarray(array)))
-        self.same(numerical.floor(np.array([True, False])), np.array([1.0, 0.0]))  # a bool array read as float64
+        for name in ("floor", "ceil", "trunc"):  # a bool its own floor, ceiling and truncation, still a bool, as NumPy's
+            mask = np.array([True, False])
+            got = getattr(numerical, name)(mask)
+            self.assertEqual((got.dtype, np.asarray(got).tolist()), ("bool", getattr(np, name)(mask).tolist()))
+            self.assertEqual(str(getattr(np, name)(mask).dtype), "bool")
+            tensor = numerical.asarray(mask)
+            self.assertIs(getattr(numerical, name)(tensor), tensor)  # an immutable tensor itself
+        self.same(numerical.rint(np.array([True, False])), np.array([1.0, 0.0]))  # NumPy's float16, read as float64
         with self.assertRaises(TypeError):
             numerical.floor(np.array([1j]))
 
@@ -167,7 +181,7 @@ class NumpyWave2(unittest.TestCase):
                 np.testing.assert_allclose(np.asarray(numerical.prod(a, axis=axis)), np.prod(a, axis=axis), rtol=1e-14)
         self.same(numerical.prod(a, axis=1, keepdims=True).shape, np.prod(a, axis=1, keepdims=True).shape)
         self.assertEqual(numerical.prod(np.ones(0)), 1.0)
-        self.same(numerical.prod(np.array([True, True, False])), np.prod(np.array([True, True, False])).astype(float))
+        self.same(numerical.prod(np.array([True, True, False])), np.prod(np.array([True, True, False])))
         for function in ("cumsum", "cumprod"):
             for axis in (None, 0, 1, -1):
                 with self.subTest(function=function, axis=axis):

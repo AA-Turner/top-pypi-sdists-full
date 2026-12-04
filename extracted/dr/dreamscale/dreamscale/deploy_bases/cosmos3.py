@@ -11,13 +11,13 @@ from typing import Any
 
 from dreamscale.control import ControlPlaneClient
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     ExportedBase,
+    Presentation,
     Session,
-    Show,
     cli,
     cmd,
 )
@@ -91,20 +91,20 @@ def run_add_cosmos3(*, repo: str, revision=None, name=None, hf_token=None, path=
     deploy it. The export owns its robot; the robot names how many actions it runs per chunk
     (``executed``) and (``cameras``, ``{key, feature}`` in the checkpoint's order) the names its
     cameras send under."""
-    region = cmd._check_region(client_factory, NAME, LABEL, region, print_fn=print_fn)
-    folder = cmd._local_source(repo, NAME)
+    region = cmd.check_region(client_factory, NAME, LABEL, region, print_fn=print_fn)
+    folder = cmd.local_source(repo, NAME)
     if folder and (revision is not None or hf_token is not None):
-        raise cmd._invalid("a local folder has no Hub revision or token",
+        raise cmd.invalid_deployment("a local folder has no Hub revision or token",
                            "omit --revision and --hf-token")
     token = cmd.hugging_face.token(hf_token) if folder is None else None
     if folder:
-        found = cmd._inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
+        found = cmd.inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME, path=path,
         )
     if found.get("source_format") != FORMAT:
-        raise cmd._invalid("the server did not read a Cosmos 3 policy export",
+        raise cmd.invalid_deployment("the server did not read a Cosmos 3 policy export",
                            "update the SDK and retry")
     for line in cosmos3_found_lines(found):
         print_fn(line)
@@ -117,7 +117,7 @@ def run_add_cosmos3(*, repo: str, revision=None, name=None, hf_token=None, path=
     local = {}
     if folder:
         local = {
-            "upload_id": cmd._upload_checkpoint(client_factory, folder, found, print_fn,
+            "upload_id": cmd.upload_checkpoint(client_factory, folder, found, print_fn,
                                                 base_model=NAME),
             "source_format": FORMAT, "shown": str(folder.root),
         }
@@ -133,10 +133,8 @@ def run_add_cosmos3(*, repo: str, revision=None, name=None, hf_token=None, path=
     )
 
 
-def _create_cosmos3(
-    *, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc, rtc_prefix,
-    revision, name, hf_token, region, wait, keep_warm, slug, region_fallback=None,
-) -> None:
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
     """`deployments create --base cosmos3-nano-policy`: the export's robot, the robot's camera
     names and executed actions; nothing else may be set."""
     if preset is not None:
@@ -157,15 +155,10 @@ def _create_cosmos3(
         cameras = parse_feature_cameras(camera)
     except ValueError as exc:
         raise cli.typer.BadParameter(str(exc), param_hint="'--camera'") from exc
-    result = {}
-    cli._run(
-        lambda **kwargs: result.update(run_add_cosmos3(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
-        executed=executed, cameras=cameras, region=region or cmd.AUTO_REGION, wait=wait,
-        keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
-    )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "executed": executed,
+        "cameras": cameras,
+    }
 
 
 def runner(embodiment: Any, checkpoint_id: str, row: dict, model: str) -> str:
@@ -176,11 +169,11 @@ def runner(embodiment: Any, checkpoint_id: str, row: dict, model: str) -> str:
     fix = (f'drive it from Python: dreamscale.connect("{NAME}", deployment="{checkpoint_id}"), '
            "then policy.next_action(...)")
     if getattr(embodiment, "name", None) != "franka" or spec.get("preset") != "droid":
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is a {LABEL} deployment; `dreamscale run` drives those on a "
             "Franka with the DROID preset only", fix)
     if keys != DROID_CAMERAS:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id}'s cameras are named {', '.join(map(str, keys))}; the Franka "
             f"sends {', '.join(DROID_CAMERAS)}",
             "deploy it again without --camera (the DROID preset names them as the Franka "
@@ -194,9 +187,17 @@ EXPORTED = ExportedBase(
     "dreamscale.policy.cosmos3_deployment:runtime_contract",
 )
 BASE = DeployBase(
-    family="cosmos3", name=NAME, label=LABEL, cli=CLI, aliases=("cosmos3-nano",),
-    create=Create(command=_create_cosmos3),
-    show=Show(robot_line=cosmos3_robot_line),
-    detect=Detect(as_itself=True, found_lines=cosmos3_found_lines),
-    session=Session(exported=EXPORTED, runner=runner),
+    family="cosmos3",
+    name=NAME,
+    label=LABEL,
+    cli=CLI,
+    aliases=("cosmos3-nano",),
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=cosmos3_robot_line,
+            found_lines=cosmos3_found_lines,
+        ),
+        runtime=Session(exported=EXPORTED, runner=runner),
+        checkpoint=CheckpointImport(f"{__name__}:run_add_cosmos3", _create_options),
+    ),
 )

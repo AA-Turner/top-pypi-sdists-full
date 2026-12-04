@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-common
-Version: 0.7.12
+Version: 0.7.13
 Summary: Common operators and tasks for airflow
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-common
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-common
@@ -26,7 +26,7 @@ Requires-Dist: apache-airflow<3,>=2.8; extra == 'airflow'
 Provides-Extra: airflow3
 Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow3'
 Requires-Dist: apache-airflow-providers-standard; extra == 'airflow3'
-Requires-Dist: apache-airflow<3.2,>=3; extra == 'airflow3'
+Requires-Dist: apache-airflow<3.5,>=3; extra == 'airflow3'
 Provides-Extra: develop
 Requires-Dist: airflow-config>=1; extra == 'develop'
 Requires-Dist: build; extra == 'develop'
@@ -35,6 +35,7 @@ Requires-Dist: check-dist; extra == 'develop'
 Requires-Dist: codespell; extra == 'develop'
 Requires-Dist: hatchling; extra == 'develop'
 Requires-Dist: mdformat; extra == 'develop'
+Requires-Dist: mdformat-myst; extra == 'develop'
 Requires-Dist: mdformat-tables>=1; extra == 'develop'
 Requires-Dist: pytest; extra == 'develop'
 Requires-Dist: pytest-cov; extra == 'develop'

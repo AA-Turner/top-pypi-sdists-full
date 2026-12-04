@@ -105,7 +105,9 @@ def sync_detailed(
     (or `job`), `interactive` and `stream` select every trigger of jobs of that type. A job
     matched by a selector fires the trigger it matched. When a job is matched both by id and by
     selector, it fires its `default_trigger` if that is among the matched triggers, otherwise
-    one of the matched triggers. Archived jobs are never matched.
+    one of the matched triggers. Archived jobs are never matched, and neither are externally
+    controlled ones: their external runner starts them, and one named in `job_ids` is listed in
+    `failed`.
 
     Jobs start upstream first, and each must pass the freshness check: a job whose upstream is
     also triggered in this request is skipped with `skipped_upstream_pending`, and a job whose
@@ -115,7 +117,9 @@ def sync_detailed(
     Runs start one by one; a failure part-way through leaves the runs created before it.
 
     Answers a receipt: `succeeded` jobs started a run, `skipped` jobs did not (their `status` and
-    `reasons` say why), and `failed` lists requested ids that name no job or an archived job.
+    `reasons` say why), and `failed` lists requested ids that name no job, an archived job or an
+    externally controlled
+    one.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
     Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
@@ -164,7 +168,9 @@ def sync(
     (or `job`), `interactive` and `stream` select every trigger of jobs of that type. A job
     matched by a selector fires the trigger it matched. When a job is matched both by id and by
     selector, it fires its `default_trigger` if that is among the matched triggers, otherwise
-    one of the matched triggers. Archived jobs are never matched.
+    one of the matched triggers. Archived jobs are never matched, and neither are externally
+    controlled ones: their external runner starts them, and one named in `job_ids` is listed in
+    `failed`.
 
     Jobs start upstream first, and each must pass the freshness check: a job whose upstream is
     also triggered in this request is skipped with `skipped_upstream_pending`, and a job whose
@@ -174,7 +180,9 @@ def sync(
     Runs start one by one; a failure part-way through leaves the runs created before it.
 
     Answers a receipt: `succeeded` jobs started a run, `skipped` jobs did not (their `status` and
-    `reasons` say why), and `failed` lists requested ids that name no job or an archived job.
+    `reasons` say why), and `failed` lists requested ids that name no job, an archived job or an
+    externally controlled
+    one.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
     Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
@@ -218,7 +226,9 @@ async def asyncio_detailed(
     (or `job`), `interactive` and `stream` select every trigger of jobs of that type. A job
     matched by a selector fires the trigger it matched. When a job is matched both by id and by
     selector, it fires its `default_trigger` if that is among the matched triggers, otherwise
-    one of the matched triggers. Archived jobs are never matched.
+    one of the matched triggers. Archived jobs are never matched, and neither are externally
+    controlled ones: their external runner starts them, and one named in `job_ids` is listed in
+    `failed`.
 
     Jobs start upstream first, and each must pass the freshness check: a job whose upstream is
     also triggered in this request is skipped with `skipped_upstream_pending`, and a job whose
@@ -228,7 +238,9 @@ async def asyncio_detailed(
     Runs start one by one; a failure part-way through leaves the runs created before it.
 
     Answers a receipt: `succeeded` jobs started a run, `skipped` jobs did not (their `status` and
-    `reasons` say why), and `failed` lists requested ids that name no job or an archived job.
+    `reasons` say why), and `failed` lists requested ids that name no job, an archived job or an
+    externally controlled
+    one.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
     Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
@@ -275,7 +287,9 @@ async def asyncio(
     (or `job`), `interactive` and `stream` select every trigger of jobs of that type. A job
     matched by a selector fires the trigger it matched. When a job is matched both by id and by
     selector, it fires its `default_trigger` if that is among the matched triggers, otherwise
-    one of the matched triggers. Archived jobs are never matched.
+    one of the matched triggers. Archived jobs are never matched, and neither are externally
+    controlled ones: their external runner starts them, and one named in `job_ids` is listed in
+    `failed`.
 
     Jobs start upstream first, and each must pass the freshness check: a job whose upstream is
     also triggered in this request is skipped with `skipped_upstream_pending`, and a job whose
@@ -285,7 +299,9 @@ async def asyncio(
     Runs start one by one; a failure part-way through leaves the runs created before it.
 
     Answers a receipt: `succeeded` jobs started a run, `skipped` jobs did not (their `status` and
-    `reasons` say why), and `failed` lists requested ids that name no job or an archived job.
+    `reasons` say why), and `failed` lists requested ids that name no job, an archived job or an
+    externally controlled
+    one.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
     Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare

@@ -6,6 +6,8 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="SitePlanCoverageSite")
 
 
@@ -26,6 +28,10 @@ class SitePlanCoverageSite:
             on a PBN plan, for instance. Surfaced rather than filtered: it is why a storage card can show two lines' numbers
             (one resource resolved from the plan, another from the site's line default), and a customer is better served
             seeing it than by a list that quietly omits most of their sites.
+        line_move_to (str | Unset): P2-113: the hosting type this site can move to (`mainstream` for a Footprint-Free
+            site), blank when its line has none. The plan page offers "move a website to another hosting type" only for a
+            site where this names one, and hands to that site's own move card (`getSiteLineMove`), which decides the rest.
+            Always sent by this engine; absent from an older one reads as blank.
     """
 
     site_id: UUID
@@ -35,6 +41,7 @@ class SitePlanCoverageSite:
     status: str
     is_current: bool
     line_mismatch: bool
+    line_move_to: str | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         site_id = str(self.site_id)
@@ -51,6 +58,8 @@ class SitePlanCoverageSite:
 
         line_mismatch = self.line_mismatch
 
+        line_move_to = self.line_move_to
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -64,6 +73,8 @@ class SitePlanCoverageSite:
                 "line_mismatch": line_mismatch,
             }
         )
+        if line_move_to is not UNSET:
+            field_dict["line_move_to"] = line_move_to
 
         return field_dict
 
@@ -84,6 +95,8 @@ class SitePlanCoverageSite:
 
         line_mismatch = d.pop("line_mismatch")
 
+        line_move_to = d.pop("line_move_to", UNSET)
+
         site_plan_coverage_site = cls(
             site_id=site_id,
             name=name,
@@ -92,6 +105,7 @@ class SitePlanCoverageSite:
             status=status,
             is_current=is_current,
             line_mismatch=line_mismatch,
+            line_move_to=line_move_to,
         )
 
         return site_plan_coverage_site

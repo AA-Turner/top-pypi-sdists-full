@@ -4,11 +4,14 @@ from ..services.utils.base_service import BaseService
 from ..types.utils.cast_models import cast_models
 from ..types.utils.base_model import construct_lenient
 from ..types import (
+    BadGatewayEncoded,
     BadRequestEncoded,
     ConflictEncoded,
     ForbiddenEncoded,
+    GatewayTimeoutEncoded,
     InternalServerErrorEncoded,
     NotFoundEncoded,
+    ServiceUnavailableEncoded,
     StorageUploadCreate,
     StorageUploadReceipt,
     StorageUploadSession,
@@ -107,6 +110,9 @@ class StorageClient(BaseService):
             .add_error(404, NotFoundEncoded)
             .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("POST")
             .set_body(request_body)
@@ -159,6 +165,9 @@ class StorageClient(BaseService):
             .add_error(404, NotFoundEncoded)
             .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("POST")
         )

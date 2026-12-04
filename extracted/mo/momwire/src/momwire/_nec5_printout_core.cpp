@@ -2899,9 +2899,10 @@ Lines structure_specification(const Deck &deck, const RunDataC &data) {
     }
     lines.push_back(" GE" + d(deck.ge_flag, 5) + d(deck.ge_second, 5));
     lines.push_back("");
-    if (!deck.ge_flag.is_zero())
-        add(lines, {"   GROUND PLANE SPECIFIED.", "",
-                    "   WHERE WIRE ENDS TOUCH GROUND, CURRENT WILL BE INTERPOLATED TO IMAGE IN "
+    // By GE's sign: GE 1 the whole note, GE -1 its first line alone, GE 0 none.
+    if (!deck.ge_flag.is_zero()) add(lines, {"   GROUND PLANE SPECIFIED.", ""});
+    if (deck.ge_flag > Int(0))
+        add(lines, {"   WHERE WIRE ENDS TOUCH GROUND, CURRENT WILL BE INTERPOLATED TO IMAGE IN "
                     "GROUND PLANE.",
                     "", ""});
     const std::vector<std::string> notes = split_notes(deck);
@@ -3637,18 +3638,41 @@ std::string engine_stamp(const std::string &basis, const EngineStamp &stamp) {
     if (version.empty()) version = "unknown";
     std::string variant = stamp_field(stamp.variant);
     if (variant.empty()) variant = "none";
-    // `_printout.compose_stamp`: the pragma note's names, the note, the
-    // rename note, and only then the basis name give way, each step taken
-    // while the whole basis still does not fit.
-    std::string short_pragma = stamp.pragma_note;
-    const std::size_t colon = short_pragma.find(": ");
-    if (colon != std::string::npos) short_pragma = short_pragma.substr(0, colon) + ")";
+    // `_printout.compose_stamp`: the pragma notes' names, the notes, the
+    // rename note's old name, the rename note, and only then the basis name
+    // give way, each step taken while the whole basis still does not fit.
+    // The pragma notes are parenthesised groups joined by ") (" (their
+    // values never hold a blank): each is cut at its ": ".
+    std::string short_pragma;
+    for (std::size_t at = 0; at < stamp.pragma_note.size();) {
+        std::size_t end = stamp.pragma_note.find(") (", at);
+        std::string group = stamp.pragma_note.substr(
+            at, end == std::string::npos ? std::string::npos : end + 1 - at);
+        at = end == std::string::npos ? stamp.pragma_note.size() : end + 2;
+        const std::size_t colon = group.find(": ");
+        if (colon != std::string::npos) group = group.substr(0, colon) + ")";
+        short_pragma += (short_pragma.empty() ? "" : " ") + group;
+    }
+    // `_printout._short_rename`: what follows the basis name in the old name
+    std::string short_rename = stamp.rename_note;
+    {
+        const std::string head = "(renamed from ";
+        const std::string basis_name = stamp_field(basis);
+        if (short_rename.size() > head.size() && short_rename.compare(0, head.size(), head) == 0 &&
+            short_rename.back() == ')') {
+            const std::string old = short_rename.substr(head.size(), short_rename.size() - head.size() - 1);
+            const std::size_t at = basis_name.empty() ? std::string::npos : old.find(basis_name);
+            const std::string tail = at == std::string::npos ? std::string() : old.substr(at + basis_name.size());
+            short_rename = tail.empty() ? std::string("(renamed)") : head + tail + ")";
+        }
+    }
     const std::string full_name = stamp_field(basis);
     const long long fixed_cols = 9 + static_cast<long long>(version.size()) +
                                  static_cast<long long>(variant.size()) + 2;
-    const std::string steps[4][2] = {{stamp.pragma_note, stamp.rename_note},
+    const std::string steps[5][2] = {{stamp.pragma_note, stamp.rename_note},
                                      {short_pragma, stamp.rename_note},
                                      {"", stamp.rename_note},
+                                     {"", short_rename},
                                      {"", ""}};
     std::string tail;
     long long room = 0;

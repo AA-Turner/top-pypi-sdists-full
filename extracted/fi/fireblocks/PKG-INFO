@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fireblocks
-Version: 37.0.0
+Version: 37.1.0
 Summary: Fireblocks API
 Home-page: https://github.com/fireblocks/py-sdk/tree/master
 Author: Fireblocks
@@ -345,6 +345,7 @@ Class | Method | HTTP request | Description
 *BlockchainsAssetsApi* | [**update_asset_user_metadata**](https://github.com/fireblocks/py-sdk/tree/master/docs/BlockchainsAssetsApi.md#update_asset_user_metadata) | **PATCH** /assets/{id} | Update the user’s metadata for an asset
 *CantonApi* | [**create_canton_call**](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonApi.md#create_canton_call) | **POST** /operations/canton/calls | Make a Canton call
 *CantonApi* | [**respond_to_canton_offer**](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonApi.md#respond_to_canton_offer) | **POST** /operations/canton/offers/{offerId}/responses | Answer an offer
+*CantonBetaApi* | [**get_canton_active_contracts**](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonBetaApi.md#get_canton_active_contracts) | **POST** /operations/canton/active_contracts | Get active Canton contracts
 *ComplianceApi* | [**activate_ars_config**](https://github.com/fireblocks/py-sdk/tree/master/docs/ComplianceApi.md#activate_ars_config) | **POST** /screening/ars/config/activate | Activate ARS (Address Registry Screening)
 *ComplianceApi* | [**activate_byork_config**](https://github.com/fireblocks/py-sdk/tree/master/docs/ComplianceApi.md#activate_byork_config) | **POST** /screening/byork/config/activate | Activate BYORK Light
 *ComplianceApi* | [**add_address_registry_vault_opt_outs**](https://github.com/fireblocks/py-sdk/tree/master/docs/ComplianceApi.md#add_address_registry_vault_opt_outs) | **POST** /address_registry/vaults | Add vault accounts to the address registry opt-out list
@@ -714,6 +715,7 @@ Class | Method | HTTP request | Description
 *TransactionsApi* | [**set_confirmation_threshold_by_transaction_hash**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransactionsApi.md#set_confirmation_threshold_by_transaction_hash) | **POST** /txHash/{txHash}/set_confirmation_threshold | Set confirmation threshold by transaction hash
 *TransactionsApi* | [**set_transaction_confirmation_threshold**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransactionsApi.md#set_transaction_confirmation_threshold) | **POST** /transactions/{txId}/set_confirmation_threshold | Set confirmation threshold by Fireblocks Transaction ID
 *TransactionsApi* | [**unfreeze_transaction**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransactionsApi.md#unfreeze_transaction) | **POST** /transactions/{txId}/unfreeze | Unfreeze a transaction
+*TransactionsApi* | [**utxo_boost_transaction**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransactionsApi.md#utxo_boost_transaction) | **POST** /transactions/{txId}/utxo/boost | Boost a stuck UTXO transaction
 *TransactionsApi* | [**validate_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransactionsApi.md#validate_address) | **GET** /transactions/validate_address/{assetId}/{address} | Validate destination address
 *TravelRuleApi* | [**create_trust_proof_of_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/TravelRuleApi.md#create_trust_proof_of_address) | **POST** /screening/travel_rule/providers/trust/proof_of_address | Create Trust Network Proof of Address
 *TravelRuleApi* | [**get_trust_proof_of_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/TravelRuleApi.md#get_trust_proof_of_address) | **GET** /screening/travel_rule/providers/trust/proof_of_address/{transactionId} | Retrieve Trust Network Proof of Address Signature
@@ -854,6 +856,25 @@ Class | Method | HTTP request | Description
  - [AchPaymentInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/AchPaymentInfo.md)
  - [ActionRecord](https://github.com/fireblocks/py-sdk/tree/master/docs/ActionRecord.md)
  - [ActivateBlockchainResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ActivateBlockchainResponse.md)
+ - [ActiveContractCreatedEvent](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractCreatedEvent.md)
+ - [ActiveContractEntry](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractEntry.md)
+ - [ActiveContractEntryBody](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractEntryBody.md)
+ - [ActiveContractsCumulativeFilter](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsCumulativeFilter.md)
+ - [ActiveContractsCumulativeFilterIdentifierFilter](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsCumulativeFilterIdentifierFilter.md)
+ - [ActiveContractsEventFormat](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsEventFormat.md)
+ - [ActiveContractsInterfaceFilter](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsInterfaceFilter.md)
+ - [ActiveContractsInterfaceFilterBody](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsInterfaceFilterBody.md)
+ - [ActiveContractsInterfaceFilterValue](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsInterfaceFilterValue.md)
+ - [ActiveContractsPartyFilter](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsPartyFilter.md)
+ - [ActiveContractsRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsRequest.md)
+ - [ActiveContractsRequestPayload](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsRequestPayload.md)
+ - [ActiveContractsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsResponse.md)
+ - [ActiveContractsTemplateFilter](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsTemplateFilter.md)
+ - [ActiveContractsTemplateFilterBody](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsTemplateFilterBody.md)
+ - [ActiveContractsTemplateFilterValue](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsTemplateFilterValue.md)
+ - [ActiveContractsWildcardFilter](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsWildcardFilter.md)
+ - [ActiveContractsWildcardFilterBody](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsWildcardFilterBody.md)
+ - [ActiveContractsWildcardFilterValue](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveContractsWildcardFilterValue.md)
  - [ActiveRolesResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ActiveRolesResponse.md)
  - [AdapterProcessingResult](https://github.com/fireblocks/py-sdk/tree/master/docs/AdapterProcessingResult.md)
  - [AddAbiRequestDto](https://github.com/fireblocks/py-sdk/tree/master/docs/AddAbiRequestDto.md)
@@ -1012,13 +1033,22 @@ Class | Method | HTTP request | Description
  - [CantonCall](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCall.md)
  - [CantonCallAllowListAdd](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallAllowListAdd.md)
  - [CantonCallAllowListRemove](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallAllowListRemove.md)
+ - [CantonCallCreateCommand](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallCreateCommand.md)
+ - [CantonCallCreateCommandItem](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallCreateCommandItem.md)
  - [CantonCallDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallDetails.md)
  - [CantonCallEndInvestorInvite](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallEndInvestorInvite.md)
  - [CantonCallEndInvestorInviteCancel](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallEndInvestorInviteCancel.md)
  - [CantonCallEndInvestorOffboard](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallEndInvestorOffboard.md)
+ - [CantonCallExerciseCommand](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallExerciseCommand.md)
+ - [CantonCallExerciseCommandItem](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallExerciseCommandItem.md)
+ - [CantonCallGeneric](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallGeneric.md)
+ - [CantonCallGenericPayload](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallGenericPayload.md)
+ - [CantonCallJsCommands](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallJsCommands.md)
+ - [CantonCallJsCommandsCommandsInner](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallJsCommandsCommandsInner.md)
  - [CantonCallParticipantOnboarding](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonCallParticipantOnboarding.md)
  - [CantonDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonDetails.md)
  - [CantonDomainEnum](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonDomainEnum.md)
+ - [CantonGenericCallDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonGenericCallDetails.md)
  - [CantonOfferResponseDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonOfferResponseDetails.md)
  - [CantonSettlementDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonSettlementDetails.md)
  - [CantonVendorEnum](https://github.com/fireblocks/py-sdk/tree/master/docs/CantonVendorEnum.md)
@@ -1175,6 +1205,7 @@ Class | Method | HTTP request | Description
  - [CreateValidationKeyResponseDto](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateValidationKeyResponseDto.md)
  - [CreateVaultAccountConnectionRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateVaultAccountConnectionRequest.md)
  - [CreateVaultAccountRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateVaultAccountRequest.md)
+ - [CreateVaultAccountsReportRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateVaultAccountsReportRequest.md)
  - [CreateVaultAssetResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateVaultAssetResponse.md)
  - [CreateWalletRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateWalletRequest.md)
  - [CreateWebhookCustomHeadersRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateWebhookCustomHeadersRequest.md)
@@ -1406,6 +1437,7 @@ Class | Method | HTTP request | Description
  - [InvalidParamaterValueError](https://github.com/fireblocks/py-sdk/tree/master/docs/InvalidParamaterValueError.md)
  - [IssueApiUserPairingTokenResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/IssueApiUserPairingTokenResponse.md)
  - [JobCreated](https://github.com/fireblocks/py-sdk/tree/master/docs/JobCreated.md)
+ - [JsActiveContract](https://github.com/fireblocks/py-sdk/tree/master/docs/JsActiveContract.md)
  - [LayerZeroAdapterCreateParams](https://github.com/fireblocks/py-sdk/tree/master/docs/LayerZeroAdapterCreateParams.md)
  - [LbtPaymentInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/LbtPaymentInfo.md)
  - [LeanAbiFunction](https://github.com/fireblocks/py-sdk/tree/master/docs/LeanAbiFunction.md)
@@ -2089,6 +2121,10 @@ Class | Method | HTTP request | Description
  - [UserRole](https://github.com/fireblocks/py-sdk/tree/master/docs/UserRole.md)
  - [UserStatus](https://github.com/fireblocks/py-sdk/tree/master/docs/UserStatus.md)
  - [UserType](https://github.com/fireblocks/py-sdk/tree/master/docs/UserType.md)
+ - [UtxoBoostErrorResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoBoostErrorResponse.md)
+ - [UtxoBoostErrorResponseOneOf](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoBoostErrorResponseOneOf.md)
+ - [UtxoBoostTransactionRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoBoostTransactionRequest.md)
+ - [UtxoBoostTransactionResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoBoostTransactionResponse.md)
  - [UtxoIdentifier](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoIdentifier.md)
  - [UtxoInput](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoInput.md)
  - [UtxoInput2](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoInput2.md)
@@ -2110,6 +2146,7 @@ Class | Method | HTTP request | Description
  - [VaultAccountTagAttachmentOperation](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultAccountTagAttachmentOperation.md)
  - [VaultAccountTagAttachmentPendingOperation](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultAccountTagAttachmentPendingOperation.md)
  - [VaultAccountTagAttachmentRejectedOperation](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultAccountTagAttachmentRejectedOperation.md)
+ - [VaultAccountsFilters](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultAccountsFilters.md)
  - [VaultAccountsPagedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultAccountsPagedResponse.md)
  - [VaultAccountsPagedResponsePaging](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultAccountsPagedResponsePaging.md)
  - [VaultAccountsTagAttachmentOperationsRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultAccountsTagAttachmentOperationsRequest.md)

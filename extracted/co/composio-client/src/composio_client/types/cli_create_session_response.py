@@ -21,6 +21,7 @@ class CliCreateSessionResponse(BaseModel):
     "The key scope for this session"
     status: Literal['pending', 'linked']
     "The current status of the session"
+    code_challenge_method: Literal["S256"] | None = None
 
 
 __all__ = [

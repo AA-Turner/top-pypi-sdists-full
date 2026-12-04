@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";function sum(e){let t=0;for(let n=0;n<e.length;n++)t+=e[n];return t}export{sum as t};

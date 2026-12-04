@@ -61,7 +61,10 @@ from pytest_gremlins.cache.incremental import (
     RerunBudget,
     subprocess_optimize_level,
 )
-from pytest_gremlins.cache.periodic_flush import PeriodicFlusher
+from pytest_gremlins.cache.periodic_flush import (
+    FLUSH_EVERY_SECONDS,
+    PeriodicFlusher,
+)
 from pytest_gremlins.config import (
     DEFAULT_PRESCAN_WORKERS,
     MAX_PRESCAN_WORKERS,
@@ -106,6 +109,13 @@ from pytest_gremlins.instrumentation.transformer import (
     transform_source,
 )
 from pytest_gremlins.node_id_file import command_with_node_ids_file
+from pytest_gremlins.notices import (
+    NOTICE_PREFIX,
+    PACKAGE_LOGGER_NAME,
+    TERMINAL_NOTICE,
+    TerminalNoticeHandler,
+    neutralize_control_characters,
+)
 from pytest_gremlins.operators.entry_points import (
     GremlinEntryPointWarning,
     discard_warning,
@@ -177,6 +187,7 @@ from pytest_gremlins.xdist_options import (
 if TYPE_CHECKING:
     from collections.abc import (
         Callable,
+        Iterable,
         Mapping,
         Sequence,
     )
@@ -415,6 +426,7 @@ class GremlinSession:
 _gremlin_session: GremlinSession | None = None
 _displaced_session_key = pytest.StashKey[GremlinSession | None]()
 _own_session_key = pytest.StashKey[GremlinSession]()
+_notice_handler_key = pytest.StashKey[TerminalNoticeHandler]()
 _configured_configs: list[pytest.Config] = []
 
 
@@ -540,9 +552,27 @@ def _session_for(config: pytest.Config) -> GremlinSession | None:
 
 
 def _install_session(config: pytest.Config, session: GremlinSession) -> None:
-    """Make ``session`` the current session and the one ``config`` owns."""
+    """Make ``session`` the current session and the one ``config`` owns.
+
+    Marked warnings reach the session ``config`` owns when they are logged, so installing a second session
+    for the same config (the enabled one replacing the disabled one) needs no second handler.
+    """
     config.stash[_own_session_key] = session
     _set_session(session)
+    if _notice_handler_key in config.stash:
+        return
+    notice_handler = TerminalNoticeHandler(
+        lambda notice: _queue_terminal_notice(config.stash[_own_session_key], notice),
+        lambda: _is_accepting_notices(config),
+    )
+    config.stash[_notice_handler_key] = notice_handler
+    logging.getLogger(PACKAGE_LOGGER_NAME).addHandler(notice_handler)
+
+
+def _is_accepting_notices(config: pytest.Config) -> bool:
+    """Return whether ``config``'s session is the current, enabled one, so it will print what it is given."""
+    session = _session_for(config)
+    return session is not None and session.enabled and session is _get_session()
 
 
 def _release_session(config: pytest.Config) -> None:
@@ -557,6 +587,9 @@ def _release_session(config: pytest.Config) -> None:
     for configured in _configured_configs:
         if configured.stash[_displaced_session_key] is owned:
             configured.stash[_displaced_session_key] = displaced
+    notice_handler = config.stash.get(_notice_handler_key, None)
+    if notice_handler is not None:
+        logging.getLogger(PACKAGE_LOGGER_NAME).removeHandler(notice_handler)
     try:
         _cleanup_instrumented_dir(owned.instrumented_dir)
         if owned.cache is not None:
@@ -910,7 +943,7 @@ def _init_cache(
     )
     if clear_cache:
         cache.clear()
-        print('pytest-gremlins: cache cleared')
+        _print_to_stdout('pytest-gremlins: cache cleared')
     return cache
 
 
@@ -1241,7 +1274,7 @@ def pytest_configure(config: pytest.Config) -> None:
         config,
         GremlinSession(
             enabled=True,
-            terminal_notices=[f'pytest-gremlins: warning: {warning}' for warning in config_warnings],
+            terminal_notices=[f'{NOTICE_PREFIX}{warning}' for warning in config_warnings],
             operators=operators,
             report_formats=report_formats,
             target_paths=target_paths,
@@ -1849,7 +1882,7 @@ def _skip_file(gremlin_session: GremlinSession, file_path: str, reason: str) -> 
 
 def _neutralize_control_characters(text: str) -> str:
     """Replace control characters (such as ESC) so untrusted text cannot drive the terminal."""
-    return ''.join(char if char.isprintable() else '?' for char in text)
+    return neutralize_control_characters(text)
 
 
 def _describe_exception(exc: BaseException) -> str:
@@ -1903,6 +1936,7 @@ def _without_duplicate_origins(source_files: dict[str, str], rootdir: Path) -> t
                 'List only one of them in the gremlin targets to silence this warning',
                 file_path,
                 first_seen[identity],
+                extra=TERMINAL_NOTICE,
             )
             duplicates[first_seen[identity]].append(file_path)
             continue
@@ -2665,7 +2699,9 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
                 if gremlin_session.skipped_files
                 else 'Check your `paths`/`--gremlin-targets` configuration.'
             )
-            print(f'--gremlin-explain: no gremlins were generated in this session (nothing to explain). {cause}')
+            _print_to_stdout(
+                f'--gremlin-explain: no gremlins were generated in this session (nothing to explain). {cause}'
+            )
             gremlin_session.enabled = False
         return
 
@@ -2883,10 +2919,50 @@ def _skip_mutation_unless_baseline_is_green(gremlin_session: GremlinSession, exi
     return True
 
 
+def _encodable_for_stdout(text: str) -> str:
+    """Return ``text`` with any character the current stdout cannot encode replaced, so printing never raises.
+
+    A character the stdout encoding cannot hold is replaced by its backslash escape. Stdout with no known encoding is
+    treated as UTF-8.
+
+    Args:
+        text: The text about to be printed.
+
+    Returns:
+        ``text``, unchanged when stdout can encode it.
+
+    Examples:
+        >>> import sys
+        >>> from unittest import mock
+        >>> dash = chr(0x2014)
+        >>> with mock.patch.object(sys, 'stdout', mock.Mock(encoding='ascii')):
+        ...     escaped = _encodable_for_stdout(f'a {dash} b')
+        >>> escaped == 'a ' + chr(92) + 'u2014 b'
+        True
+        >>> with mock.patch.object(sys, 'stdout', mock.Mock(encoding='utf-8')):
+        ...     kept = _encodable_for_stdout(f'a {dash} b')
+        >>> kept == f'a {dash} b'
+        True
+    """
+    encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+    return text.encode(encoding, errors='backslashreplace').decode(encoding, errors='replace')
+
+
+def _print_to_stdout(text: str, *, end: str = '\n', flush: bool = False) -> None:
+    """Print ``text`` to stdout, escaping any character the stdout encoding cannot hold.
+
+    Args:
+        text: The line to print.
+        end: What to print after ``text``.
+        flush: Whether to flush stdout after printing.
+    """
+    print(_encodable_for_stdout(text), end=end, flush=flush)
+
+
 def _print_terminal_notices(gremlin_session: GremlinSession) -> None:
     """Print the queued terminal notices for paths that disable the session before the summary hook."""
     for notice in gremlin_session.terminal_notices:
-        print(notice)
+        _print_to_stdout(notice)
 
 
 def _maybe_short_circuit_for_explain(gremlin_session: GremlinSession) -> bool:
@@ -4023,7 +4099,7 @@ def _run_tests_with_coverage(
         conn.close()
 
     except (sqlite3.Error, OSError) as exc:  # pragma: no cover
-        logger.warning('Failed to read coverage data: %s', exc)
+        logger.warning('Failed to read coverage data: %s', exc, extra=TERMINAL_NOTICE)
     finally:
         try:
             coverage_db_path.unlink(missing_ok=True)
@@ -4051,6 +4127,50 @@ def _decode_numbits(numbits: bytes) -> list[int]:
         for bit_idx in range(8)
         if byte_val & (1 << bit_idx)
     ]
+
+
+def _collect_batch_results(
+    batches: Iterable[list[WorkerResult]],
+    gremlin_by_id: Mapping[str, Gremlin],
+    gremlin_tests: Mapping[str, list[str]],
+    gremlin_session: GremlinSession,
+) -> tuple[list[GremlinResult], set[str]]:
+    """Take each batch as it returns, caching final verdicts at once (#979); return all results and the ids cached.
+
+    Uses the same flusher and finalness rule as :func:`_collect_pooled_results`, so a killed batch run keeps
+    the batches that finished. The flush also runs when anything, including ``KeyboardInterrupt``, propagates.
+    """
+    unconfirmed: list[GremlinResult] = []
+    early_cached_ids: set[str] = set()
+    flusher = _cache_flusher_for(gremlin_session)
+    try:
+        for batch_results in batches:
+            for worker_result in batch_results:
+                gremlin_id = worker_result.gremlin_id
+                if gremlin_id not in gremlin_by_id:
+                    continue
+
+                gremlin = gremlin_by_id[gremlin_id]
+                selected_tests = gremlin_tests[gremlin_id]
+                unconfirmed.append(_result_from_worker(gremlin, worker_result, selected_tests))
+                if _cache_final_worker_result(gremlin, worker_result, selected_tests, gremlin_session):
+                    early_cached_ids.add(gremlin_id)
+                    flusher.note_result()
+            flusher.flush_if_due()
+    finally:
+        # A generator left suspended by an interrupt would close its pool only on garbage collection (#1092).
+        try:
+            _close_if_closable(batches)
+        finally:
+            flusher.flush()
+    return unconfirmed, early_cached_ids
+
+
+def _close_if_closable(source: object) -> None:
+    """Close ``source`` now when it is a generator or anything else with ``close``; lists are left alone."""
+    close = getattr(source, 'close', None)
+    if callable(close):
+        close()
 
 
 def _run_batch_mutation_testing(  # pragma: no cover
@@ -4101,7 +4221,7 @@ def _run_batch_mutation_testing(  # pragma: no cover
 
     batch_size = gremlin_session.batch_size
     num_batches = (len(uncached_gremlins) + batch_size - 1) // batch_size
-    print(
+    _print_to_stdout(
         f'\npytest-gremlins: Starting batch execution '
         f'({len(uncached_gremlins)} gremlins, {num_batches} batches of {batch_size})'
     )
@@ -4140,24 +4260,21 @@ def _run_batch_mutation_testing(  # pragma: no cover
         timeout=gremlin_session.mutant_timeout,
     )
 
-    worker_results = executor.execute(
-        gremlin_ids=gremlins_to_test,
-        test_command=test_command,
-        rootdir=str(rootdir),
-        instrumented_dir=instrumented_dir_str,
-        env_vars={},
-    )
-
     results: list[GremlinResult] = list(cached_results)
-
     batch_node_ids = _node_ids_for_tests(all_covering_tests, gremlin_session)
-    unconfirmed: list[GremlinResult] = []
-    for worker_result in worker_results:
-        gremlin_id = worker_result.gremlin_id
-        if gremlin_id not in gremlin_by_id:
-            continue
-
-        unconfirmed.append(_result_from_worker(gremlin_by_id[gremlin_id], worker_result, gremlin_tests[gremlin_id]))
+    unconfirmed, early_cached_ids = _collect_batch_results(
+        executor.execute_batches(
+            gremlin_ids=gremlins_to_test,
+            test_command=test_command,
+            rootdir=str(rootdir),
+            instrumented_dir=instrumented_dir_str,
+            env_vars={},
+            idle_tick_seconds=FLUSH_EVERY_SECONDS,
+        ),
+        gremlin_by_id,
+        gremlin_tests,
+        gremlin_session,
+    )
 
     # Batch runs every gremlin with the one unified command, so that is the selection to confirm.
     _prefill_collection_kill_confirmations([(r, batch_node_ids) for r in unconfirmed], gremlin_session, rootdir)
@@ -4166,6 +4283,8 @@ def _run_batch_mutation_testing(  # pragma: no cover
             unconfirmed_result, test_command, batch_node_ids, gremlin_session, rootdir
         )
         results.append(gremlin_result)
+        if unconfirmed_result.gremlin.gremlin_id in early_cached_ids:
+            continue
         _cache_gremlin_result(
             unconfirmed_result.gremlin, unconfirmed_result.selected_tests, gremlin_result, gremlin_session
         )
@@ -4226,10 +4345,14 @@ def _run_parallel_mutation_testing(  # pragma: no cover
     # Map gremlin_id -> Gremlin for result reconstruction
     gremlin_by_id = {g.gremlin_id: g for g in uncached_gremlins}
 
-    print(f'\npytest-gremlins: Starting parallel execution with {gremlin_session.parallel_workers or "auto"} workers')
+    _print_to_stdout(
+        f'\npytest-gremlins: Starting parallel execution with {gremlin_session.parallel_workers or "auto"} workers'
+    )
 
     test_commands: dict[str, list[str]] = {}
-    launch_failed_ids: set[str] = set()
+    # Gremlins scored ERROR because their worker could not be launched or crashed (#981): their tests never
+    # ran, so the verdict is neither confirmed nor cached, and the next run tests them again.
+    not_run_ids: set[str] = set()
     with WorkerPool(
         max_workers=gremlin_session.parallel_workers,
         timeout=gremlin_session.mutant_timeout,
@@ -4248,7 +4371,7 @@ def _run_parallel_mutation_testing(  # pragma: no cover
             except OSError as write_error:
                 logger.warning('Cannot launch gremlin %s: %s', gremlin.gremlin_id, write_error)
                 aggregator.add_error(gremlin.gremlin_id, OSError(_node_ids_write_failure_output(write_error)))
-                launch_failed_ids.add(gremlin.gremlin_id)
+                not_run_ids.add(gremlin.gremlin_id)
                 continue
             test_commands[gremlin.gremlin_id] = test_command
 
@@ -4262,7 +4385,13 @@ def _run_parallel_mutation_testing(  # pragma: no cover
             futures[future] = gremlin.gremlin_id
 
         early_cached_ids = _collect_pooled_results(
-            futures, aggregator, gremlin_by_id, gremlin_tests, gremlin_session, service=pool.service
+            futures,
+            aggregator,
+            gremlin_by_id,
+            gremlin_tests,
+            gremlin_session,
+            service=pool.service,
+            not_run_ids=not_run_ids,
         )
 
     print()  # New line after progress
@@ -4275,7 +4404,7 @@ def _run_parallel_mutation_testing(  # pragma: no cover
             continue
 
         gremlin_result = _result_from_worker(gremlin_by_id[gremlin_id], worker_result, gremlin_tests[gremlin_id])
-        if gremlin_id in launch_failed_ids:
+        if gremlin_id in not_run_ids:
             results.append(gremlin_result)
             continue
         unconfirmed.append(gremlin_result)
@@ -4293,13 +4422,20 @@ def _collect_one_result(
     selected_tests: list[str],
     aggregator: ResultAggregator,
     gremlin_session: GremlinSession,
+    *,
+    not_run_ids: set[str],
 ) -> bool:
-    """Add one finished future to the aggregator; return whether its verdict was final and handed to the cache."""
+    """Add one finished future to the aggregator; return whether its verdict was final and handed to the cache.
+
+    A future that raised (a crashed worker, ``BrokenProcessPool``) is scored ERROR and its gremlin id goes to
+    ``not_run_ids``, so the verdict is never cached (#981).
+    """
     try:
         worker_result = future.result()
         aggregator.add_result(worker_result)
     except Exception as execution_error:
         aggregator.add_error(gremlin.gremlin_id, execution_error)
+        not_run_ids.add(gremlin.gremlin_id)
         return False
     return _cache_final_worker_result(gremlin, worker_result, selected_tests, gremlin_session)
 
@@ -4312,8 +4448,11 @@ def _collect_pooled_results(
     gremlin_session: GremlinSession,
     *,
     service: Callable[[], Sequence[str]] | None = None,
+    not_run_ids: set[str],
 ) -> set[str]:
     """Collect worker results as they complete, caching final verdicts at once; return the ids cached that way.
+
+    The id of every gremlin whose future raised is added to ``not_run_ids`` (#981).
 
     A run that is killed or stalls keeps what it finished (#974): each final verdict goes to the cache the
     moment its worker returns, and the cache is flushed on a timer, so a kill loses at most one flush window.
@@ -4335,12 +4474,17 @@ def _collect_pooled_results(
             for future in done:
                 gremlin_id = futures[future]
                 if _collect_one_result(
-                    future, gremlin_by_id[gremlin_id], gremlin_tests[gremlin_id], aggregator, gremlin_session
+                    future,
+                    gremlin_by_id[gremlin_id],
+                    gremlin_tests[gremlin_id],
+                    aggregator,
+                    gremlin_session,
+                    not_run_ids=not_run_ids,
                 ):
                     early_cached_ids.add(gremlin_id)
                     flusher.note_result()
                 completed, total = aggregator.get_progress()
-                print(f'\rpytest-gremlins: Progress {completed}/{total}', end='', flush=True)
+                _print_to_stdout(f'\rpytest-gremlins: Progress {completed}/{total}', end='', flush=True)
             flusher.flush_if_due()
     finally:
         flusher.flush()
@@ -4461,7 +4605,7 @@ def _emit_selection_explainer(gremlin_session: GremlinSession) -> None:
 
     if target_gremlin is None:
         skipped_hint = ' Files were skipped (see above).' if gremlin_session.skipped_files else ''
-        print(
+        _print_to_stdout(
             f'--gremlin-explain: no gremlin with id {target_id!r} in this session. '
             f'Run with --gremlins (without --gremlin-explain) to see the full list of '
             f'gremlin ids in the progress log.{skipped_hint}'
@@ -4478,10 +4622,10 @@ def _emit_selection_explainer(gremlin_session: GremlinSession) -> None:
     _print_explainer_header(target_gremlin, covering, selected)
 
     if gremlin_session.no_coverage_filter:
-        print('  Note: coverage filter disabled -- all tests selected (--gremlin-no-coverage-filter).')
+        _print_to_stdout('  Note: coverage filter disabled -- all tests selected (--gremlin-no-coverage-filter).')
 
     if not covering_minus_selected and not selected_minus_runnable:
-        print(
+        _print_to_stdout(
             '  Result: selection is consistent with covering set (no drift). '
             'If this gremlin still survived, the cause is elsewhere (e.g. a weak '
             'assertion in the covering tests).'
@@ -4520,14 +4664,14 @@ def _pluralize_test_count(count: int) -> str:
 
 def _print_explainer_header(gremlin: Gremlin, covering: set[str], selected: list[str]) -> None:
     """Print the banner plus the covering and selected lists for the diagnostic."""
-    print(f'--gremlin-explain: diagnostic for {gremlin.gremlin_id}')
-    print(f'  file: {gremlin.file_path}:{gremlin.line_number}')
-    print(f'  Covering set ({_pluralize_test_count(len(covering))}):')
+    _print_to_stdout(f'--gremlin-explain: diagnostic for {gremlin.gremlin_id}')
+    _print_to_stdout(f'  file: {gremlin.file_path}:{gremlin.line_number}')
+    _print_to_stdout(f'  Covering set ({_pluralize_test_count(len(covering))}):')
     for key in sorted(covering):
-        print(f'    {key!r}')
-    print(f'  Selected list ({_pluralize_test_count(len(selected))}):')
+        _print_to_stdout(f'    {key!r}')
+    _print_to_stdout(f'  Selected list ({_pluralize_test_count(len(selected))}):')
     for key in selected:
-        print(f'    {key!r}')
+        _print_to_stdout(f'    {key!r}')
 
 
 def _close_matches_display(needle: str, haystack: list[str]) -> str:
@@ -4540,21 +4684,21 @@ def _print_dropped_tests(dropped: list[str], runnable_candidates: list[str]) -> 
     """Print the covering-minus-selected breakdown with close-match hints."""
     if not dropped:
         return
-    print(f'  Covering minus selected ({len(dropped)} dropped):')
+    _print_to_stdout(f'  Covering minus selected ({len(dropped)} dropped):')
     for key in dropped:
-        print(f'    dropped    : {key!r}')
-        print(f'    stripped   : {strip_marker_suffix(key)!r}')
-        print(f'    close match: {_close_matches_display(key, runnable_candidates)}')
+        _print_to_stdout(f'    dropped    : {key!r}')
+        _print_to_stdout(f'    stripped   : {strip_marker_suffix(key)!r}')
+        _print_to_stdout(f'    close match: {_close_matches_display(key, runnable_candidates)}')
 
 
 def _print_unrunnable_selections(orphans: list[str], runnable_candidates: list[str]) -> None:
     """Print selections that can't be matched back to ``test_node_ids``."""
     if not orphans:
         return
-    print(f'  Selected but not in test_node_ids ({len(orphans)}):')
+    _print_to_stdout(f'  Selected but not in test_node_ids ({len(orphans)}):')
     for key in orphans:
-        print(f'    selected   : {key!r}')
-        print(f'    close match: {_close_matches_display(key, runnable_candidates)}')
+        _print_to_stdout(f'    selected   : {key!r}')
+        _print_to_stdout(f'    close match: {_close_matches_display(key, runnable_candidates)}')
 
 
 def _split_gremlins_needing_a_run(
@@ -4602,7 +4746,7 @@ def _split_gremlins_needing_a_run(
         gremlins_to_test.append(gremlin)
 
     if known_results:
-        print(
+        _print_to_stdout(
             _format_cache_report(
                 cache_hits=len(known_results) - settled_without_running,
                 settled_without_running=settled_without_running,
@@ -4878,7 +5022,7 @@ def _report_gremlin_cache_hit(
         gremlin: The gremlin that had a cache hit.
     """
     prefix = f'Gremlin {index}/{total_gremlins}: {gremlin.gremlin_id}'
-    print(f'{prefix} - cache hit (skipping)')
+    _print_to_stdout(f'{prefix} - cache hit (skipping)')
 
 
 def _report_gremlin_cache_miss(
@@ -4894,7 +5038,7 @@ def _report_gremlin_cache_miss(
         gremlin: The gremlin that had a cache miss.
     """
     prefix = f'Gremlin {index}/{total_gremlins}: {gremlin.gremlin_id}'
-    print(f'{prefix} - cache miss')
+    _print_to_stdout(f'{prefix} - cache miss')
 
 
 def _selected_test_names_for_gremlin(
@@ -5004,7 +5148,7 @@ def _report_gremlin_progress(
         total_tests: Total number of tests in the suite.
     """
     prefix = f'Gremlin {index}/{total_gremlins}: {gremlin.gremlin_id}'
-    print(f'{prefix} - running {test_count}/{total_tests} tests')
+    _print_to_stdout(f'{prefix} - running {test_count}/{total_tests} tests')
 
 
 def _build_filtered_test_command(
@@ -5111,7 +5255,24 @@ def _write_file_reports(
     config: pytest.Config,
     score: MutationScore,
 ) -> None:
-    """Write the HTML and JSON reports the session asked for and say where they went."""
+    """Write the HTML and JSON reports the session asked for and say where they went.
+
+    A warning the writers raise (an unreadable history file) is queued as a terminal notice after the summary
+    already printed the queue, so the notices added here are printed before returning.
+    """
+    printed_notice_count = len(gremlin_session.terminal_notices)
+    _write_requested_reports(terminalreporter, gremlin_session, config, score)
+    for notice in gremlin_session.terminal_notices[printed_notice_count:]:
+        terminalreporter.write_line(notice)
+
+
+def _write_requested_reports(
+    terminalreporter: pytest.TerminalReporter,
+    gremlin_session: GremlinSession,
+    config: pytest.Config,
+    score: MutationScore,
+) -> None:
+    """Write each requested report format, saying where it went or why it failed."""
     rootdir = _get_rootdir(config)
 
     if 'html' in gremlin_session.report_formats:

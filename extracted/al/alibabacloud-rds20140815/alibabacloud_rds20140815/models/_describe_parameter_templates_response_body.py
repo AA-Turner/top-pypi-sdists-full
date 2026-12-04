@@ -18,7 +18,7 @@ class DescribeParameterTemplatesResponseBody(DaraModel):
     ):
         # The database engine.
         self.engine = engine
-        # The version of the database engine.
+        # The database engine version.
         self.engine_version = engine_version
         # The number of parameters.
         self.parameter_count = parameter_count

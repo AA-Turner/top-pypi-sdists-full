@@ -1,9 +1,9 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: allianceauth-app-utils
-Version: 1.33.2
+Version: 1.34.0
 Summary: Commonly used utilities and helpers for rapid development of Alliance Auth apps.
 Author-email: Erik Kalkoken <erik.kalkoken@gmail.com>
-Requires-Python: >=3.8
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 Classifier: Environment :: Web Environment
 Classifier: Framework :: Django
@@ -13,8 +13,6 @@ Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
@@ -29,6 +27,7 @@ Project-URL: Documentation, https://allianceauth-app-utils.readthedocs.io/en/lat
 Project-URL: Homepage, https://github.com/AllianceAuth-Apps/allianceauth-app-utils
 Project-URL: Source, https://github.com/AllianceAuth-Apps/allianceauth-app-utils
 Project-URL: Tracker, https://github.com/AllianceAuth-Apps/allianceauth-app-utils/issues
+Import-Name: app_utils
 
 # allianceauth-app-utils
 

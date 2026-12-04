@@ -28,6 +28,8 @@ class JobVersionResponse:
         created_at (datetime.datetime): When it was created.
         created_by (UUID): The `organization_membership_id` of the member who created the job.
         id (UUID): Unique ID (a UUID).
+        is_externally_controlled (bool): Whether an external runner, not dltHub, starts and ends the job's runs; such a
+            job can't be run, paused or cancelled here.
         job_definition (TJobDefinition): Job definition from the dlt deployment manifest.
         job_definition_engine_version (int): Version of the job definition format.
         job_definition_hash (str): Hash of the job definition; a deploy compares it to detect changes.
@@ -37,8 +39,8 @@ class JobVersionResponse:
         max_run_time_seconds (int): Maximum allowed run duration in seconds for this job version
         profile (str): The profile the job runs under
         provider (RunProvider | str): Run provider for runs using this job version (e.g. 'tower', 'modal', 'local')
-        retry_policy (None | RetryPolicyResponse): The job's retry settings, resolved from its `__retry*` tags; `null`
-            when there is no `__retry` tag or the tags are malformed.
+        retry_policy (None | RetryPolicyResponse): The job's retry settings. `execute.retry` wins over `__retry*` tags.
+            `null` when neither is set, or the one in force is malformed.
         updated_at (datetime.datetime): When it was last changed.
         version (int): Version number, starting at 1 and incremented by each update to the job: a job's current version,
             or a job version's own number.
@@ -65,6 +67,7 @@ class JobVersionResponse:
     created_at: datetime.datetime
     created_by: UUID
     id: UUID
+    is_externally_controlled: bool
     job_definition: TJobDefinition
     job_definition_engine_version: int
     job_definition_hash: str
@@ -99,6 +102,8 @@ class JobVersionResponse:
         created_by = str(self.created_by)
 
         id = str(self.id)
+
+        is_externally_controlled = self.is_externally_controlled
 
         job_definition = self.job_definition.to_dict()
 
@@ -227,6 +232,7 @@ class JobVersionResponse:
                 "created_at": created_at,
                 "created_by": created_by,
                 "id": id,
+                "is_externally_controlled": is_externally_controlled,
                 "job_definition": job_definition,
                 "job_definition_engine_version": job_definition_engine_version,
                 "job_definition_hash": job_definition_hash,
@@ -279,6 +285,8 @@ class JobVersionResponse:
         created_by = UUID(d.pop("created_by"))
 
         id = UUID(d.pop("id"))
+
+        is_externally_controlled = d.pop("is_externally_controlled")
 
         job_definition = TJobDefinition.from_dict(d.pop("job_definition"))
 
@@ -491,6 +499,7 @@ class JobVersionResponse:
             created_at=created_at,
             created_by=created_by,
             id=id,
+            is_externally_controlled=is_externally_controlled,
             job_definition=job_definition,
             job_definition_engine_version=job_definition_engine_version,
             job_definition_hash=job_definition_hash,

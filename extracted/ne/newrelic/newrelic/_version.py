@@ -28,7 +28,7 @@ version_tuple: VERSION_TUPLE
 commit_id: COMMIT_ID
 __commit_id__: COMMIT_ID
 
-__version__ = version = '14.3.0'
-__version_tuple__ = version_tuple = (14, 3, 0)
+__version__ = version = '14.4.0'
+__version_tuple__ = version_tuple = (14, 4, 0)
 
-__commit_id__ = commit_id = 'g61946aba3'
+__commit_id__ = commit_id = 'gbd3505fc1'

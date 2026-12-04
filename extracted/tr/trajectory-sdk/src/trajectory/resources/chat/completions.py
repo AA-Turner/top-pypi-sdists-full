@@ -100,6 +100,10 @@ class Completions(APIResource):
     """Create Chat Completion
 
     Args:
+      x_trajectory_id: ID returned by creating a trajectory. Required for every Chat Completions request,
+        including requests authenticated with an organization API key. An SDK client can
+        supply it in its default headers.
+
       max_tokens: Maximum generated tokens, including reasoning tokens when emitted.
 
       extra_headers: Send extra headers

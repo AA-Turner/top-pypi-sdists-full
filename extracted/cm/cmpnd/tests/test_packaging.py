@@ -16,7 +16,6 @@ from cmpnd.packaging import (  # noqa: E402
     _get_module_signature,
     _serialize_constant,
     _signature_to_string,
-    generate_source_markdown,
     generate_source_zip,
 )
 
@@ -124,18 +123,15 @@ def _none_constant_metric(example, prediction, trace=None, pred_name=None, pred_
 
 
 class TestGenerateSourceZip:
-    def test_zip_contains_manifest_and_program(self):
-        module = dspy.Predict("question -> answer")
-        zip_bytes = generate_source_zip(module)
+    def test_zip_holds_the_authored_members(self):
+        zip_bytes = generate_source_zip(dspy.Predict("question -> answer"))
 
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            names = zf.namelist()
-            assert "manifest.json" in names
-            assert "program_source.py" in names
-
+            assert sorted(zf.namelist()) == ["entrypoint.py", "manifest.json", "program.json", "program.py"]
             manifest = json.loads(zf.read("manifest.json"))
-            assert manifest["program"] == "program_source.py"
-            assert manifest["metric"] is None
+            assert manifest["program"] == "entrypoint.py"
+            assert manifest["entrypoint"] == "program"
+            assert "metric" not in manifest
             assert "dspy" in manifest["dependency_versions"]
             assert "python" in manifest["dependency_versions"]
 
@@ -144,29 +140,13 @@ class TestGenerateSourceZip:
         ``dspy.__version__`` can lag the release it ships in."""
         import importlib.metadata
 
-        from cmpnd.packaging import manifest_dependency_versions
-
         real_version = importlib.metadata.version
         monkeypatch.setattr(dspy, "__version__", "3.4.1")
         monkeypatch.setattr(
             importlib.metadata, "version", lambda name: "3.5.0" if name == "dspy" else real_version(name)
         )
-        assert manifest_dependency_versions()["dspy"] == "3.5.0"
-
         with zipfile.ZipFile(io.BytesIO(generate_source_zip(dspy.Predict("question -> answer")))) as zf:
             assert json.loads(zf.read("manifest.json"))["dependency_versions"]["dspy"] == "3.5.0"
-
-    def test_manifest_falls_back_to_the_module_version_without_distribution_metadata(self, monkeypatch):
-        import importlib.metadata
-
-        from cmpnd.packaging import manifest_dependency_versions
-
-        def missing(name):
-            raise importlib.metadata.PackageNotFoundError(name)
-
-        monkeypatch.setattr(dspy, "__version__", "3.4.1")
-        monkeypatch.setattr(importlib.metadata, "version", missing)
-        assert manifest_dependency_versions()["dspy"] == "3.4.1"
 
     def test_zip_contains_metric_when_provided(self):
         module = dspy.Predict("question -> answer")
@@ -177,54 +157,17 @@ class TestGenerateSourceZip:
         zip_bytes = generate_source_zip(module, metric=my_metric)
 
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            names = zf.namelist()
-            assert "metric_source.py" in names
-
             manifest = json.loads(zf.read("manifest.json"))
-            assert manifest["metric"] == "metric_source.py"
+            assert manifest["metric"] == "metric.py"
+            assert manifest["metric_entrypoint"] == "my_metric"
+            assert "metric.py" in manifest["members"]
+            assert "def my_metric(" in zf.read("metric.py").decode()
 
-            metric_source = zf.read("metric_source.py").decode()
-            assert "my_metric" in metric_source
-
-    def test_program_source_contains_dspy_import(self):
-        module = dspy.Predict("question -> answer")
-        zip_bytes = generate_source_zip(module)
-
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            source = zf.read("program_source.py").decode()
-            assert "import dspy" in source
-
-    def test_program_source_contains_instantiation(self):
-        module = dspy.Predict("question -> answer")
-        zip_bytes = generate_source_zip(module)
-
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            source = zf.read("program_source.py").decode()
-            assert "dspy.Predict" in source
-            assert "question" in source
-            assert "answer" in source
-
-
-# ---------------------------------------------------------------------------
-# Tests for generate_source_markdown
-# ---------------------------------------------------------------------------
-
-
-class TestGenerateSourceMarkdown:
-    def test_wraps_in_fenced_code_block(self):
-        module = dspy.Predict("question -> answer")
-        md = generate_source_markdown(module)
-        assert md.startswith("```python\n")
-        assert md.endswith("\n```\n")
-
-    def test_includes_metric_source(self):
-        module = dspy.Predict("question -> answer")
-
-        def eval_fn(example, pred, trace=None):
-            return 1.0
-
-        md = generate_source_markdown(module, metric=eval_fn)
-        assert "eval_fn" in md
+    def test_entrypoint_builds_the_module(self):
+        with zipfile.ZipFile(io.BytesIO(generate_source_zip(dspy.Predict("question -> answer")))) as zf:
+            entrypoint = zf.read("entrypoint.py").decode()
+        assert "import dspy" in entrypoint
+        assert "program = dspy.Predict('question -> answer')" in entrypoint
 
 
 # ---------------------------------------------------------------------------

@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-from typing_extensions import Required, TypedDict
+from typing_extensions import NotRequired, Required, TypedDict
 
 
 class CliGetSessionParams(TypedDict, total=False):
     id: Required[str]
     "CLI session ID (UUID format) or 6-character code to check.\n\nBoth formats are supported for flexibility in client implementations."
+    x_cli_session_secret: NotRequired[str]
 
 
 __all__ = [

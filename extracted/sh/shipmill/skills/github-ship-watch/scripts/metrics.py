@@ -105,8 +105,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import importlib.util
 import json
 import math
+import os
 import re
 import statistics
 import subprocess
@@ -114,6 +116,7 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from types import ModuleType
 from typing import Any, NoReturn
 
 STABLE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
@@ -432,8 +435,31 @@ def patient(
     return call()
 
 
+# github-ship-watch's gh_call.py: the one way shipmill's scripts run gh, a read that failed on
+# a transient error run once more (S-011-11, #2117)
+# os.path: metrics reads no file of its own, only GitHub through gh (S-066-6)
+GH_CALL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gh_call.py")
+
+
+def gh_call_module() -> ModuleType:
+    """gh_call.py, loaded once"""
+    loaded = sys.modules.get("shipmill_gh_call")
+    if loaded is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location("shipmill_gh_call", GH_CALL)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"error: can't load {GH_CALL}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+gh_call = gh_call_module()
+
+
 def run_process(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return gh_call.run(cmd)
 
 
 def gh_graphql(
@@ -1570,6 +1596,7 @@ class Decided:
     people: list[str]
     credited: bool
     written: bool
+    sha: str | None
 
 
 def decided_merges(data: Data, window: Window) -> tuple[int, list[Decided]]:
@@ -1581,13 +1608,20 @@ def decided_merges(data: Data, window: Window) -> tuple[int, list[Decided]]:
         people = [] if decision is None else deciders(decision, data.bots)
         if decision is not None and people:
             found.append(
-                Decided(pr["number"], people, credited(decision, people), written_as_decider(decision, people))
+                Decided(
+                    pr["number"],
+                    people,
+                    credited(decision, people),
+                    written_as_decider(decision, people),
+                    (pr.get("mergeCommit") or {}).get("oid"),
+                )
             )
     return len(merged), found
 
 
 def decided_extra(merges: int, found: Sequence[Decided]) -> dict[str, Any]:
-    """The counts both measures carry, and per decider login, sorted, the PRs they decided"""
+    """The counts both measures carry, per decider login, sorted, the PRs they decided, and
+    each decided PR, sorted by number, with its merge commit and both reads"""
     people: dict[str, dict[str, Any]] = {}
     for d in found:
         for login in d.people:
@@ -1603,6 +1637,10 @@ def decided_extra(merges: int, found: Sequence[Decided]) -> dict[str, Any]:
         "credited": sum(d.credited for d in found),
         "written_as_decider": sum(d.written for d in found),
         "people": [people[key] for key in sorted(people)],
+        "pulls": [
+            {"number": d.number, "sha": d.sha, "credited": d.credited, "written_as_decider": d.written}
+            for d in sorted(found, key=lambda d: d.number)
+        ],
     }
 
 

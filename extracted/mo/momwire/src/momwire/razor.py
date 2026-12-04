@@ -2305,6 +2305,9 @@ class RazorSolver(
 
         if not wires:
             raise ValueError("wires must be non-empty")
+        # momwire#2222: a buried wire's free end in the plane ends in the soil
+        # (`_medium_spec.soil_free_ends`), before anything reads the geometry.
+        wires, self.soil_ends = _medium_spec.soil_free_ends(wires, self.ground_z)
         self.wires_polylines = [np.asarray(w, dtype=float) for w in wires]
         # None means infer from the geometry (momwire#590 step 3b). A list
         # overrides it -- most usefully by declaring FEWER junctions than
@@ -5646,7 +5649,18 @@ class RazorSolver(
             th_eval, depth_eval = self._below_remainder_th_min(geom, r1_cap=r1_cap)
             if th_eval < th_min:
                 th_min, depth = th_eval, depth_eval
-        if th_min < floor:
+        # momwire#2209 G1: on a crossing deck (`plan_skip` names its nodes) a
+        # pair under the floor but above the plane is served AT the floor
+        # (`_below_interface.grazing_clamp_rule`; razor has no raised orders
+        # to halve first), and the fill's projection is told so. A point in
+        # or above the plane (th_min <= 0) still refuses.
+        self._grazing_clamped = bool(
+            _below_interface.GRAZING_CLAMP
+            and plan_skip is not None
+            and np.asarray(plan_skip).size > 0
+            and 0.0 < th_min < floor
+        )
+        if th_min < floor and not self._grazing_clamped:
             return _bspline._BURIED_GRAZING_REFUSAL.format(
                 th=math.degrees(th_min),
                 floor=_sommerfeld_below._SOMM_BELOW_TH_MIN_DEG,

@@ -1,71 +1,118 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: diffsol-jax
-Version: 0.0.2
+Version: 0.1.0
+Summary: diffsol solves as JAX operations: write the ODE equations as JAX functions, use them in jax.jit, jax.vmap and jax.grad.
+Project-URL: Homepage, https://github.com/jackbmontgomery/diffsol-jax
+Project-URL: Repository, https://github.com/jackbmontgomery/diffsol-jax
+Project-URL: Issues, https://github.com/jackbmontgomery/diffsol-jax/issues
+Author-email: Jack Montgomery <jackbmontgomery2001@gmail.com>
+License: MIT
+License-File: LICENSE
+Keywords: autodiff,differential-equations,diffsol,jax,ode,scientific-computing
 Classifier: Development Status :: 3 - Alpha
 Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: MIT License
-Classifier: Operating System :: POSIX :: Linux
 Classifier: Operating System :: MacOS :: MacOS X
-Classifier: Programming Language :: Python :: 3.11
+Classifier: Operating System :: POSIX :: Linux
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
-Classifier: Programming Language :: Rust
 Classifier: Topic :: Scientific/Engineering :: Mathematics
-Requires-Dist: jax>=0.10.2
-License-File: LICENSE
-Summary: JAX bindings for the diffsol Rust ODE solver, callable inside jax.jit and differentiable with jax.grad.
-Keywords: jax,ode,differential-equations,diffsol,scientific-computing,autodiff
-Author-email: Jack Montgomery <jackbmontgomery2001@gmail.com>
-License: MIT
-Requires-Python: >=3.11
-Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
-Project-URL: Homepage, https://github.com/jackbmontgomery/diffsol-jax
-Project-URL: Issues, https://github.com/jackbmontgomery/diffsol-jax/issues
-Project-URL: Repository, https://github.com/jackbmontgomery/diffsol-jax
+Requires-Python: >=3.12
+Requires-Dist: jax>=0.12
+Requires-Dist: jaxtyping>=0.3.9
+Provides-Extra: cpu
+Requires-Dist: diffsol-jax-pjrt-cpu==0.12.*; extra == 'cpu'
+Description-Content-Type: text/markdown
 
 <p align="center">
-  <img src="assets/diffsol-jax.png" alt="Logo" style="width: 75%;">
+  <img src="assets/diffsol.svg" alt="Logo" style="width: 75%;">
 </p>
 
-JAX wrapper around [diffsol](https://github.com/martinjrobins/diffsol), a Rust ODE solver library.
-Exposes diffsol's ODE solvers via `jax.ffi` so they can be called from inside `jax.jit` and
-differentiated with `jax.grad`.
+Write JAX native equations, compile them, and solve them with
+[diffsol](https://github.com/martinjrobins/diffsol). Compatible with all
+functional transformations (`jax.jit`, `jax.vmap`, `jax.grad`, etc.).
 
-The user writes an RHS function in Python, which gets lowered to a
-[diffsl](https://martinjrobins.github.io/diffsl/) source string and compiled on first call.
+## Key Features
 
-## Example usage
+- FFI calls are wrapped as primitive operations supporting `jacfwd` and
+  `jacrev`;
+- Double and single precision;
+- Forward and adjoint gradient computations;
+- Semi-explicit DAE support;
+- Vectorized solves are solved as lanes on a single solve;
+- Using PyTrees as the state;
+- Support for neural differential equations;
 
-```python
-import jax
-import jax.numpy as jnp
-from diffsol_jax import ODEProblem
+## Sharp Bits
 
-def lotka_volterra(t, y, p):
-    x, yy = y[0], y[1]
-    alpha, beta, delta, gamma = p[0], p[1], p[2], p[3]
-    return (alpha * x - beta * x * yy, delta * x * yy - gamma * yy)
+- **CPU only, for now.**
+- **No higher-order derivatives.** `grad(grad(solve(...)))` does not work.
+- **Small non-stiff performance.** Each solver callback costs ~2.5 µs of fixed
+  PJRT overhead; an explicit method on a tiny system is often faster in
+  [diffrax](https://github.com/patrick-kidger/diffrax).
 
-params = jnp.array([1.5, 1.0, 0.75, 3.0])
-y0     = jnp.array([1.0, 0.5])
+## Installation
 
-problem = ODEProblem(lotka_volterra, y0=y0, params=params)
-
-t_span = jnp.array([0.0, 10.0])
-ts, ys = jax.jit(lambda p: problem.solve(p, t_span))(params)
-# ts: float64[200],  ys: float64[200, 2]
+```bash
+pip install "diffsol-jax[cpu]"
 ```
 
-## Limitations
+## Documentation
 
-- CPU only
-- No vmap batching rule; `vmap_method="sequential"` gives correct results via a Python loop.
-- The DiffSL lowerer handles elementwise ops and the common ODE patterns (Lotka-Volterra, Lorenz).
-  Operations like `dot_general`, `reduce_sum`, and `concatenate` are not supported, so neural ODEs
-  are not supported yet.
-- Differentiation uses JAX-level forward sensitivities (no separate adjoint pass). DiffSL modules
-  are JIT-compiled with Cranelift and cached per source string; the first call compiles, subsequent
-  calls reuse the compiled module and update parameters via `set_params`.
-- Does not work with `jax.pmap`
-- Higher-order derivatives
+<https://jackbmontgomery.github.io/diffsol-jax/>
 
+## Quick Example
+
+```python
+import jax, jax.numpy as jnp
+from diffsol_jax import ODEProblem, solve
+
+
+def rhs(y, p, t):
+    return p[0] * y * (1.0 - y)
+
+
+N = 50
+y0, p = jnp.array([0.1]), jnp.array([1.1])
+t0, t1 = 0.0, 5.0
+ts = jnp.linspace(t0, t1, N)
+
+problem = ODEProblem(rhs, state=1, params=1)
+ys = solve(problem, y0, p, t0, t1, saveat=ts)  # [N, nstates]
+```
+
+## See Also: Other Libraries in the JAX Ecosystem
+
+### Always Useful
+
+- [Equinox](https://github.com/patrick-kidger/equinox): neural networks and
+everything not already in core JAX!  
+- [jaxtyping](https://github.com/patrick-kidger/jaxtyping): type annotations for
+shape/dtype of arrays.  
+
+### Deep Learning  
+
+- [Optax](https://github.com/deepmind/optax): first-order gradient (SGD,
+  Adam,...)
+optimisers.  
+- [paramax](https://github.com/danielward27/paramax): parameterizations and
+constraints for PyTrees.  
+
+### Scientific Computing
+
+- [diffrax](https://github.com/patrick-kidger/diffrax): numerical differential
+equation solvers.
+- [Optimistix](https://github.com/patrick-kidger/optimistix):
+root finding, minimisation, fixed points, and least squares.  
+- [Lineax](https://github.com/patrick-kidger/lineax): linear solvers.  
+- [BlackJAX](https://github.com/blackjax-devs/blackjax): probabilistic+Bayesian
+sampling.  
+- [sympy2jax](https://github.com/patrick-kidger/sympy2jax): SymPy<->JAX
+conversion; train symbolic expressions via gradient descent.  
+- [PySR](https://github.com/milesCranmer/PySR): symbolic regression. (Non-JAX
+honourable mention!)  
+
+### Awesome JAX
+
+- [Awesome JAX](https://github.com/n2cholas/awesome-jax): a longer list of other
+JAX projects.  

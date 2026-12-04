@@ -10,6 +10,7 @@ from sigma.processing.conditions import (
     IncludeFieldCondition,
     FieldNameProcessingItemAppliedCondition,
     MatchValueCondition,
+    MatchStringCondition,
     IsNullCondition,
 )
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
@@ -44,8 +45,8 @@ ecs_windows_variable_mappings = {
     "Protocol": (("category", "network_connection", "network.transport"),),
     "Initiated": (("category", "network_connection", "network.direction"),),
     "Signature": (
-        ("category", "driver_loaded", "file.code_signature.subject_name"),
-        ("category", "image_loaded", "file.code_signature.subject_name"),
+        ("category", "driver_load", "file.code_signature.subject_name"),
+        ("category", "image_load", "file.code_signature.subject_name"),
     ),
     "EngineVersion": (("service", "powershell-classic", "powershell.engine.version"),),
     "HostVersion": (
@@ -64,7 +65,7 @@ def ecs_windows() -> ProcessingPipeline:
     return ProcessingPipeline(
         name="Elastic Common Schema (ECS) Windows log mappings from Winlogbeat from version 7",
         priority=20,
-        allowed_backends=("elasticsearch", "eql", "lucene", "opensearch"),
+        allowed_backends=("elasticsearch", "eql", "esql", "lucene", "opensearch"),
         items=generate_windows_logsource_items("winlog.channel", "{source}")
         + [  # Variable field mapping depending on category/service
             ProcessingItem(
@@ -94,11 +95,11 @@ def ecs_windows() -> ProcessingPipeline:
                         "FileName": "file.path",
                         "ProcessGuid": "process.entity_id",
                         "ProcessId": "process.pid",
-                        "Image": "process.executable.caseless",
+                        "Image": "process.executable",
                         "CurrentDirectory": "process.working_directory",
                         "ParentProcessGuid": "process.parent.entity_id",
                         "ParentProcessId": "process.parent.pid",
-                        "ParentImage": "process.parent.executable.caseless",
+                        "ParentImage": "process.parent.executable",
                         "ParentCommandLine": "process.parent.command_line",
                         "TargetFilename": "file.path",
                         "SourceIp": "source.ip",
@@ -114,12 +115,13 @@ def ecs_windows() -> ProcessingPipeline:
                         "Imphash": "file.pe.imphash",
                         "SourceProcessGuid": "process.entity_id",
                         "SourceProcessId": "process.pid",
-                        "SourceImage": "process.executable.caseless",
+                        "SourceImage": "process.executable",
                         "Device": "file.path",
                         "SourceThreadId": "process.thread.id",
                         "TargetObject": "registry.path",
+                        "Details": "registry.data.strings",
                         "PipeName": "file.name",
-                        "Destination": "process.executable.caseless",
+                        "Destination": "process.executable",
                         "QueryName": "dns.question.name",
                         "QueryStatus": "sysmon.dns.status",
                         "IsExecutable": "sysmon.file.is_executable",
@@ -144,7 +146,7 @@ def ecs_windows() -> ProcessingPipeline:
                         "ScriptBlockId": "powershell.file.script_block_id",
                         "AccountDomain": "user.domain",
                         "AccountName": "user.name",
-                        "Application": "process.executable.caseless",
+                        "Application": "process.executable",
                         "ClientAddress": "source.ip",
                         "ClientName": "source.domain",
                         "DestAddress": "destination.ip",
@@ -152,9 +154,9 @@ def ecs_windows() -> ProcessingPipeline:
                         "IpAddress": "source.ip",
                         "IpPort": "source.port",
                         "NewProcessId": "process.pid",
-                        "NewProcessName": "process.executable.caseless",
-                        "ParentProcessName": "process.parent.name.caseless",
-                        "ProcessName": "process.executable.caseless",
+                        "NewProcessName": "process.executable",
+                        "ParentProcessName": "process.parent.name",
+                        "ProcessName": "process.executable",
                         "SourceAddress": "source.ip",
                         "TargetDomainName": "user.domain",
                         "User": "user.name",
@@ -185,7 +187,9 @@ def ecs_windows() -> ProcessingPipeline:
                 ],
                 detection_item_conditions=[
                     MatchValueCondition(value=True, cond="all"),
+                    MatchStringCondition(pattern=r"(?i)^true$", cond="all"),
                 ],
+                detection_item_condition_linking=any,
             ),
             ProcessingItem(
                 identifier="network_direction_ingress",
@@ -195,7 +199,9 @@ def ecs_windows() -> ProcessingPipeline:
                 ],
                 detection_item_conditions=[
                     MatchValueCondition(value=False, cond="all"),
+                    MatchStringCondition(pattern=r"(?i)^false$", cond="all"),
                 ],
+                detection_item_condition_linking=any,
             ),
             ProcessingItem(
                 identifier="values_to_str",
@@ -212,10 +218,36 @@ def ecs_windows() -> ProcessingPipeline:
                     ])
                 ],
                 field_name_condition_negation=True,
-                detection_item_conditions=[
-                    IsNullCondition(cond="any"),
-                ],
-                detection_item_condition_negation=True,
+            ),
+        ],
+    )
+
+
+def ecs_windows_elastic_defend() -> ProcessingPipeline:
+    """Add-on pipeline for Elastic Defend indices that remaps the ECS fields produced by
+    ecs_windows for process executables and parent process names to their .caseless
+    subfields for case-insensitive matching.
+
+    Only Elastic Defend defines .caseless on all of these fields. Winlogbeat defines none
+    of them and the Windows integration lacks them on process.parent.executable and
+    process.parent.name, so use ecs_windows alone for those.
+
+    The remapping also applies to rules that already use these ECS field names directly."""
+    return ProcessingPipeline(
+        name="Elastic Defend .caseless field remapping for ECS Windows pipelines",
+        priority=21,
+        allowed_backends=("elasticsearch", "eql", "esql", "lucene", "opensearch"),
+        items=[
+            ProcessingItem(
+                identifier="ecs_windows_elastic_defend_caseless_mapping",
+                transformation=FieldMappingTransformation(
+                    {
+                        "process.executable": "process.executable.caseless",
+                        "process.parent.executable": "process.parent.executable.caseless",
+                        "process.parent.name": "process.parent.name.caseless",
+                    }
+                ),
+                rule_conditions=[LogsourceCondition(product="windows")],
             ),
         ],
     )
@@ -225,7 +257,7 @@ def ecs_windows_old() -> ProcessingPipeline:
     return ProcessingPipeline(
         name="Elastic Common Schema (ECS) Windows log mappings from Winlogbeat up to version 6",
         priority=20,
-        allowed_backends=("elasticsearch", "eql", "lucene", "opensearch"),
+        allowed_backends=("elasticsearch", "eql", "esql", "lucene", "opensearch"),
         items=generate_windows_logsource_items("winlog.channel", "{source}")
         + [
             ProcessingItem(  # Field mappings

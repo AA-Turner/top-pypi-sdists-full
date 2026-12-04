@@ -63,6 +63,8 @@ TOOL_FOLDERS: dict[str, tuple[str, ...]] = {
     "get_video_transcript": ("projects",),
     # the edit list quotes the cut words of that transcript
     "get_video_edit": ("projects",),
+    # the improvement numbers count corrections and review comments on those edits (VID1-10)
+    "get_video_progress": ("projects",),
     # the overlay template library: shipped plus the person's own (VID1-03);
     # read through the video edit service, so gating projects withholds it too
     "list_video_templates": ("system/video-templates", "projects"),
@@ -70,6 +72,8 @@ TOOL_FOLDERS: dict[str, tuple[str, ...]] = {
     "get_screen_activity": ("projects",),
     # the privacy findings (masked text) of a recording (VID1-16)
     "get_video_privacy_review": ("projects",),
+    # the quality gate's findings quote an overlay's text and the cited words (VID1-08)
+    "get_video_quality": ("projects",),
     # renders sit in projects/{slug}/output/videos; a failed check quotes a word
     "render_video_edit": ("projects",),
     "list_goals": ("goals",),
@@ -106,6 +110,11 @@ WRITE_ONLY_TOOLS: frozenset[str] = frozenset({
     "propose_video_overlays",
     # returns the effects the model sent and the refusal reasons (VID1-16)
     "propose_video_effects",
+    # returns the results the model sent and a revision number (VID1-04)
+    "propose_video_revision",
+    "propose_video_script",
+    # queues a quality check of the project; returns only the job id (VID1-08)
+    "check_video_quality",
     "journal_write",
     "create_task", "update_task", "update_task_status", "add_task_progress",
     "delete_task", "hand_over_task",

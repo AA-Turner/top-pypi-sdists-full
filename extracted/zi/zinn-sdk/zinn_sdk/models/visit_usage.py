@@ -34,6 +34,11 @@ class VisitUsage:
             prorated (bool): Whether `allowance` was scaled down because this period began before metering did. Surfaced so
                 a number that will not match the pricing page can be explained rather than looking like a shrunken plan.
             unlimited (bool): Whether the plan grants unlimited visits.
+            metered (bool): Whether anything meters these page views (P2-114). False when no plan in the organisation's
+                chain grants hosting, or the plan states no visit allowance: page views are still counted and shown, but
+                `allowance` is 0 only because there is no number, so `remaining` and `over_by` are 0 and `over_limit` is false.
+                A client shows "your plan does not limit page views", never an overage. Unlimited plans are metered (they state
+                `-1`).
             remaining (int): Page views left in the allowance. Never negative.
             over_by (int): Page views beyond the allowance. Never negative.
             over_limit (bool): Whether the allowance has been exceeded. The site keeps serving either way.
@@ -53,6 +58,7 @@ class VisitUsage:
     full_allowance: int
     prorated: bool
     unlimited: bool
+    metered: bool
     remaining: int
     over_by: int
     over_limit: bool
@@ -77,6 +83,8 @@ class VisitUsage:
         prorated = self.prorated
 
         unlimited = self.unlimited
+
+        metered = self.metered
 
         remaining = self.remaining
 
@@ -104,6 +112,7 @@ class VisitUsage:
                 "full_allowance": full_allowance,
                 "prorated": prorated,
                 "unlimited": unlimited,
+                "metered": metered,
                 "remaining": remaining,
                 "over_by": over_by,
                 "over_limit": over_limit,
@@ -133,6 +142,8 @@ class VisitUsage:
         prorated = d.pop("prorated")
 
         unlimited = d.pop("unlimited")
+
+        metered = d.pop("metered")
 
         remaining = d.pop("remaining")
 
@@ -165,6 +176,7 @@ class VisitUsage:
             full_allowance=full_allowance,
             prorated=prorated,
             unlimited=unlimited,
+            metered=metered,
             remaining=remaining,
             over_by=over_by,
             over_limit=over_limit,

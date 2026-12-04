@@ -23,7 +23,9 @@ from coord.board_doctor import (
     CAUSE_CONFLICT_FIX_HEAD_UNMOVED,
     CAUSE_LATCH_STALE_MERGEABLE,
     CAUSE_MERGE_PENDING_STUCK,
+    CAUSE_RESUME_CAP_STALE,
     CAUSE_SMOKE_NO_VERDICT,
+    CAUSE_SMOKE_TIMEOUT_GREEN,
     CAUSE_STRANDED_PREREQ,
     CAUSE_TEST_FAILED,
     CAUSE_TEST_FAILED_AT_CEILING,
@@ -49,8 +51,10 @@ from coord.board_doctor_policy import (
     ALLOWLIST,
     AUTO_DISPATCHERS,
     CAUSE_CI_TRIAGE_MECHANICAL,
+    CONVERGENCE_BYPASS_DISPATCHERS,
     INVESTIGATE_CAUSES,
     _ci_infra_rerun_counter_key,
+    _ci_red_convergence_bypass,
     _ci_red_infra_rerun_bypass,
     _ci_red_mechanic_bypass,
     _clear_stale_latch,
@@ -65,6 +69,7 @@ from coord.board_doctor_policy import (
     _requeue_after_prereqs_landed,
     _requeue_ceiling_blocked_mergeable,
     _requeue_never_dispatched,
+    _requeue_resume_cap_stale,
     _row_triage_bucket,
     dismiss_resolved_escalation,
     escalation_alert_dispatcher,
@@ -72,7 +77,7 @@ from coord.board_doctor_policy import (
     policy_tier_of,
     write_drive_escalation,
 )
-from coord.ci_store import CIFailureDetail
+from coord.ci_store import CheckRun, CIFailureDetail
 from coord.config import Config
 from coord.drive_queue import (
     Blocked,
@@ -161,12 +166,18 @@ class TestPolicyTierOf:
         # action re-derived fresh and performed directly. #4269 adds a
         # fifteenth: a `blocked` row the drive itself already diagnosed as
         # the #1526 review/merge-gate divergence reuses the SAME "merge"
-        # action `CAUSE_MERGE_PENDING_STUCK` already does.
+        # action `CAUSE_MERGE_PENDING_STUCK` already does. #4301 adds a
+        # sixteenth: a fix-round-ceiling row whose only red is a low-load
+        # smoke timeout on a PR-CI-green branch is requeued at position 0.
+        # #4310 adds a seventeenth: a `blocked` row stuck behind its own
+        # stale resume-ceiling note while its `after=` graph now reads
+        # entirely healthy gets the SAME requeue.
         assert ALLOWLIST == {
             CAUSE_CEILING_BLOCKED_MERGEABLE: "drive_queue_requeue",
             queue_diagnose.CAUSE_PR_MERGED: "mark_done",
             CAUSE_SMOKE_NO_VERDICT: "smoke_requeue",
             queue_diagnose.CAUSE_NEVER_DISPATCHED: "drive_queue_requeue",
+            CAUSE_SMOKE_TIMEOUT_GREEN: "drive_queue_requeue",
             CAUSE_LATCH_STALE_MERGEABLE: "clear_latch",
             CAUSE_MERGE_PENDING_STUCK: "merge",
             CAUSE_CONFLICT_FIX_HEAD_UNMOVED: "conflict_fix_redispatch",
@@ -178,6 +189,7 @@ class TestPolicyTierOf:
             CAUSE_STRANDED_PREREQ: "drive_queue_add",
             board_doctor_policy.CAUSE_NEXT_ACTION_UNPERFORMED: "restage",
             board_doctor_policy.CAUSE_MERGE_GATE_DISAGREEMENT: "merge",
+            CAUSE_RESUME_CAP_STALE: "drive_queue_requeue",
         }
 
     def test_every_other_cause_is_alert_tier_today(self) -> None:
@@ -228,6 +240,7 @@ class TestPolicyTierOf:
         assert policy_tier_of(queue_diagnose.CAUSE_PR_MERGED) == TIER_AUTO
         assert policy_tier_of(queue_diagnose.CAUSE_NEVER_DISPATCHED) == TIER_AUTO
         assert policy_tier_of(CAUSE_AFTER_PREREQS_LANDED) == TIER_AUTO
+        assert policy_tier_of(CAUSE_RESUME_CAP_STALE) == TIER_AUTO
 
     def test_investigate_eligible_causes_are_auto_tier_via_fixit_leg(self) -> None:
         # #3769: a cause with no safe mechanical fix still reaches
@@ -5010,6 +5023,115 @@ class TestRequeueAfterPrereqsLanded:
         assert _requeue_after_prereqs_landed(self._row()) is False
 
 
+class TestRequeueResumeCapStale:
+    """#4310: :func:`_requeue_resume_cap_stale` re-derives
+    :func:`resume_cap_stale_for_entry` live immediately before dispatching,
+    and — #4310 review — spends this cause's own one lifetime auto-requeue
+    leg (`coord.state.board_doctor_resume_cap_stale_spent`) only once the
+    requeue is CONFIRMED, never on a reported no-op."""
+
+    def _row(self) -> StuckRow:
+        return _row(
+            "acme/widgets#40", CAUSE_RESUME_CAP_STALE,
+            confidence=queue_diagnose.CONFIDENCE_NONE, fresh=True,
+        )
+
+    def _entries(self):
+        from coord.drive_queue import MAX_BLOCKED_RESUMES, QueueEntry
+
+        entry = QueueEntry(
+            repo="acme/widgets", issue=40, position=1, state="blocked",
+            after=("acme/widgets#39",), resumes=MAX_BLOCKED_RESUMES,
+            last_reason="an unrelated note overwrote this row's cause",
+        )
+        dep = QueueEntry(
+            repo="acme/widgets", issue=39, position=0, state="waiting",
+        )
+        return [entry, dep]
+
+    def test_dispatches_and_records_the_spend_on_confirmed_requeue(
+        self, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(state, "list_drive_queue", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "coord.drive_queue.entries_from_rows", lambda rows: self._entries(),
+        )
+        calls: list[tuple] = []
+
+        def fake_dispatch(action, repo_name, issue_number, *args, **kwargs):
+            calls.append((action, repo_name, issue_number))
+            return {"requeued": True, "detail": "requeued"}
+
+        monkeypatch.setattr(
+            board_doctor_policy, "dispatch_sweep_action", fake_dispatch,
+        )
+
+        assert _requeue_resume_cap_stale(self._row()) is True
+        assert calls == [("drive_queue_requeue", "acme/widgets", 40)]
+        assert state.board_doctor_resume_cap_stale_spent("acme/widgets", 40) is True
+
+    def test_already_spent_refuses_without_dispatching(self, monkeypatch) -> None:
+        state.record_board_doctor_resume_cap_stale_spent("acme/widgets", 40)
+        monkeypatch.setattr(state, "list_drive_queue", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "coord.drive_queue.entries_from_rows", lambda rows: self._entries(),
+        )
+
+        def boom(*args, **kwargs):
+            raise AssertionError(
+                "dispatch_sweep_action must not run once this issue already "
+                "spent its one lifetime resume-cap-stale auto-requeue leg"
+            )
+
+        monkeypatch.setattr(board_doctor_policy, "dispatch_sweep_action", boom)
+
+        assert _requeue_resume_cap_stale(self._row()) is False
+
+    def test_a_reported_noop_does_not_burn_the_lifetime_leg(self, monkeypatch) -> None:
+        monkeypatch.setattr(state, "list_drive_queue", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "coord.drive_queue.entries_from_rows", lambda rows: self._entries(),
+        )
+        monkeypatch.setattr(
+            board_doctor_policy,
+            "dispatch_sweep_action",
+            lambda *a, **k: {"requeued": False, "detail": "no longer queued"},
+        )
+
+        assert _requeue_resume_cap_stale(self._row()) is False
+        assert state.board_doctor_resume_cap_stale_spent("acme/widgets", 40) is False
+
+    def test_a_row_no_longer_matching_the_shape_is_a_noop(self, monkeypatch) -> None:
+        # The live entry has since self-resumed (`waiting`, not `blocked`)
+        # — the SAME re-derivation that lets an operator's hand `remove`+
+        # `add` win a race must also decline here.
+        from coord.drive_queue import MAX_BLOCKED_RESUMES, QueueEntry
+
+        resumed = QueueEntry(
+            repo="acme/widgets", issue=40, position=1, state="waiting",
+            resumes=MAX_BLOCKED_RESUMES,
+        )
+        monkeypatch.setattr(state, "list_drive_queue", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "coord.drive_queue.entries_from_rows", lambda rows: [resumed],
+        )
+
+        def boom(*args, **kwargs):
+            raise AssertionError("dispatch_sweep_action must not run")
+
+        monkeypatch.setattr(board_doctor_policy, "dispatch_sweep_action", boom)
+
+        assert _requeue_resume_cap_stale(self._row()) is False
+
+    def test_unparseable_key_does_not_raise(self) -> None:
+        row = _row(
+            "no-hash-separator", CAUSE_RESUME_CAP_STALE,
+            confidence=queue_diagnose.CONFIDENCE_NONE, fresh=True,
+        )
+
+        assert _requeue_resume_cap_stale(row) is False
+
+
 class TestSweepMarkDoneThenTickWritesMergedPartial:
     """#3901 (#3887 case 1's partial variant, never confirmed by a test):
     `sweep_mark_done` only ever flips a `done` work assignment to
@@ -5652,17 +5774,30 @@ class TestCiRedMechanicalCeilingBypass:
 
 
 class _FakeInfraCiStore:
-    """A minimal `coord.ci_store.CiStore`-shaped double exposing only
-    `rerun_failed_for_pr` — the one method
-    :func:`board_doctor_policy._ci_red_infra_rerun_bypass` calls."""
+    """A minimal `coord.ci_store.CiStore`-shaped double exposing
+    `rerun_failed_for_pr` and (#4292) `list_checks_for_pr` — the methods
+    :func:`board_doctor_policy._ci_red_infra_rerun_bypass` and
+    :func:`board_doctor_policy._failing_jobs_label` call.
 
-    def __init__(self, *, ok: bool = True) -> None:
+    *checks*, when given, is what `list_checks_for_pr` reports — letting a
+    test assert every still-failing required job gets named, not just the
+    one :class:`CIFailureDetail` happens to describe. Left ``None`` (the
+    default every pre-#4292 test still constructs), `list_checks_for_pr`
+    reports nothing, so `_failing_jobs_label` falls back to *detail*'s own
+    single name exactly as it did before this roster existed.
+    """
+
+    def __init__(self, *, ok: bool = True, checks: "list[CheckRun] | None" = None) -> None:
         self.ok = ok
         self.calls: list[tuple[str, int]] = []
+        self.checks = checks or []
 
     def rerun_failed_for_pr(self, repo: str, number: int) -> bool:
         self.calls.append((repo, number))
         return self.ok
+
+    def list_checks_for_pr(self, repo: str, number: int) -> "list[CheckRun]":
+        return self.checks
 
 
 class TestCiRedInfraRerunBypass:
@@ -5834,6 +5969,301 @@ class TestCiRedInfraRerunBypass:
         row = self._row()
         assert _investigate(row) is True
         assert store.calls == [("acme/widgets", 7)]
+
+    def test_requested_rerun_names_every_failing_required_job(
+        self, monkeypatch,
+    ) -> None:
+        """#4292: the audit/log line says a rerun was REQUESTED — what the
+        `gh run rerun --failed` exit code actually confirms — never
+        "reran", which would claim the CI run itself finished. Names every
+        currently-failing required check (`coord.ci_github.
+        failing_required_check_names`), not just the single one
+        `CIFailureDetail` happens to describe."""
+        from coord.audit import query_audit_log
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        checks = [
+            CheckRun(
+                name="tui + win — windows-latest", status="completed",
+                conclusion="failure", url="", run_id="1",
+                started_at=None, completed_at=None,
+            ),
+            CheckRun(
+                name="tui + mac — macos-latest", status="completed",
+                conclusion="failure", url="", run_id="2",
+                started_at=None, completed_at=None,
+            ),
+        ]
+        store = self._patch_resolution(
+            monkeypatch, detail=detail, ci_store=_FakeInfraCiStore(checks=checks),
+        )
+
+        row = self._row()
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is True
+        assert store.calls == [("acme/widgets", 7)]
+
+        log = query_audit_log(event_type="ci_infra_rerun", repo="acme/widgets", issue=40)
+        assert len(log["entries"]) == 1
+        summary = log["entries"][0]["summary"]
+        assert "requested rerun of" in summary
+        assert "reran" not in summary
+        assert "tui + win — windows-latest" in summary
+        assert "tui + mac — macos-latest" in summary
+
+    def test_cap_exceeded_escalation_names_every_failing_required_job(
+        self, monkeypatch,
+    ) -> None:
+        """#4292: past the cap, the escalation must list every job still
+        red — `build_ci_failure_detail` (which produced *detail*)
+        deliberately describes only ONE of several simultaneously-failing
+        checks (see its own docstring), so naming just that one would hide
+        every other still-red required job from the human being paged."""
+        from coord.merge_queue import MAX_CI_INFRA_RERUNS
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        checks = [
+            CheckRun(
+                name="tui + win — windows-latest", status="completed",
+                conclusion="failure", url="", run_id="1",
+                started_at=None, completed_at=None,
+            ),
+            CheckRun(
+                name="tui + mac — macos-latest", status="completed",
+                conclusion="failure", url="", run_id="2",
+                started_at=None, completed_at=None,
+            ),
+        ]
+        store = self._patch_resolution(
+            monkeypatch, detail=detail, ci_store=_FakeInfraCiStore(checks=checks),
+        )
+        row = self._row()
+        counter_key = _ci_infra_rerun_counter_key(row, "sha-infra-red")
+        for _ in range(MAX_CI_INFRA_RERUNS):
+            state.record_board_doctor_observation(
+                "drive-queue", counter_key, "ci_infra_rerun",
+            )
+
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is True
+        assert store.calls == []
+        escalation = state.get_drive_escalation("acme/widgets", 40)
+        assert escalation is not None
+        gate_readings = escalation["gate_readings"]
+        assert "tui + win — windows-latest" in gate_readings
+        assert "tui + mac — macos-latest" in gate_readings
+
+    def test_stale_head_sha_counter_pruned_once_branch_moves_on(
+        self, monkeypatch,
+    ) -> None:
+        """#4292: a per-head-SHA `ci_infra_rerun` counter for a SHA that is
+        no longer this row's live head is dropped the next time this path
+        resolves a fresh head SHA. `coord.board_doctor.sweep`'s own
+        absent-row cleanup (`board_doctor_tracked_rows`/
+        `clear_board_doctor_row`) never reaches it on its own — the ROW
+        itself (queue, row.key) is still present every sweep, just pointed
+        at a newer SHA, so without this the SHA-keyed counters pile up
+        forever across pushes."""
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        self._patch_resolution(monkeypatch, detail=detail, branch_sha="sha-old")
+        row = self._row()
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is True
+
+        old_counter_key = _ci_infra_rerun_counter_key(row, "sha-old")
+        assert state.board_doctor_row_state("drive-queue", old_counter_key) != {}
+
+        self._patch_resolution(monkeypatch, detail=detail, branch_sha="sha-new")
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is True
+
+        new_counter_key = _ci_infra_rerun_counter_key(row, "sha-new")
+        assert state.board_doctor_row_state("drive-queue", old_counter_key) == {}
+        assert state.board_doctor_row_state("drive-queue", new_counter_key) != {}
+
+
+class TestCiRedConvergenceBypass(TestCiRedInfraRerunBypass):
+    """#4291: the SAME infra-rerun-cap bypass, reached through
+    :data:`CONVERGENCE_BYPASS_DISPATCHERS` / :func:`_ci_red_convergence_bypass`
+    — the row-only wrapper `coord.board_doctor.sweep`'s own
+    ``convergence_bypass`` hook calls once the row's generic convergence
+    counter has ALREADY run out, so this cap's own escalation still fires
+    instead of being pre-empted by the generic converged-noop alert."""
+
+    def test_registered_for_both_ci_shaped_causes(self) -> None:
+        assert CONVERGENCE_BYPASS_DISPATCHERS[queue_diagnose.CAUSE_CI_RED] is (
+            _ci_red_convergence_bypass
+        )
+        assert CONVERGENCE_BYPASS_DISPATCHERS[queue_diagnose.CAUSE_INTEGRATION_RED] is (
+            _ci_red_convergence_bypass
+        )
+
+    def test_wrapper_reruns_under_cap_from_just_the_row(self, monkeypatch) -> None:
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        store = self._patch_resolution(monkeypatch, detail=detail)
+
+        row = self._row()
+        assert _ci_red_convergence_bypass(row) is True
+        assert store.calls == [("acme/widgets", 7)]
+        assert state.list_drive_escalations() == []
+
+    def test_wrapper_escalates_past_the_cap_from_just_the_row(self, monkeypatch) -> None:
+        from coord.merge_queue import MAX_CI_INFRA_RERUNS
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        store = self._patch_resolution(monkeypatch, detail=detail)
+        row = self._row()
+        counter_key = _ci_infra_rerun_counter_key(row, "sha-infra-red")
+        for _ in range(MAX_CI_INFRA_RERUNS):
+            state.record_board_doctor_observation(
+                "drive-queue", counter_key, "ci_infra_rerun",
+            )
+
+        # This is exactly #4291's complaint: past CONVERGENCE_LIMIT, the
+        # sweep's tier dispatch stops calling `_investigate` (and so stops
+        # reaching `_ci_red_infra_rerun_bypass`) at all — the wrapper this
+        # issue adds is what lets the cap's own escalation still fire from
+        # `sweep`'s `convergence_bypass` hook instead.
+        assert _ci_red_convergence_bypass(row) is True
+        assert store.calls == []
+        escalation = state.get_drive_escalation("acme/widgets", 40)
+        assert escalation is not None
+
+    def test_wrapper_returns_false_when_cap_escalation_not_confirmed(
+        self, monkeypatch,
+    ) -> None:
+        """#4291 review: `escalation_alert_dispatcher` failing (or
+        returning :data:`ALERT_SKIPPED`) past the rerun cap must NOT look
+        like "fully handled" to `sweep`'s ``convergence_bypass`` hook —
+        the wrapper's own contract (``require_confirmed_escalation=True``)
+        is exactly what tells `_ci_red_infra_rerun_bypass` to surface that
+        instead of papering over it with an unconditional ``True``."""
+        from coord.merge_queue import MAX_CI_INFRA_RERUNS
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        self._patch_resolution(monkeypatch, detail=detail)
+        monkeypatch.setattr(
+            board_doctor_policy, "escalation_alert_dispatcher", lambda row: False,
+        )
+        row = self._row()
+        counter_key = _ci_infra_rerun_counter_key(row, "sha-infra-red")
+        for _ in range(MAX_CI_INFRA_RERUNS):
+            state.record_board_doctor_observation(
+                "drive-queue", counter_key, "ci_infra_rerun",
+            )
+
+        assert _ci_red_convergence_bypass(row) is False
+        assert state.get_drive_escalation("acme/widgets", 40) is None
+
+    def test_sweep_still_alerts_when_cap_escalation_fails_past_convergence_limit(
+        self, monkeypatch,
+    ) -> None:
+        """Companion to ``test_sweep_reaches_the_rerun_cap_escalation_...``
+        above: when the cap's own escalation attempt does NOT confirm
+        delivery, the generic alert path must still run — never a silent
+        ``action="convergence-bypass"`` recorded for an alert that never
+        fired (#4291 review's exact regression)."""
+        from coord.board_doctor import sweep
+        from coord.merge_queue import MAX_CI_INFRA_RERUNS
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        self._patch_resolution(monkeypatch, detail=detail)
+        monkeypatch.setattr(
+            board_doctor_policy, "escalation_alert_dispatcher", lambda row: False,
+        )
+
+        row = self._row()
+        counter_key = _ci_infra_rerun_counter_key(row, "sha-infra-red")
+        for _ in range(MAX_CI_INFRA_RERUNS):
+            state.record_board_doctor_observation(
+                "drive-queue", counter_key, "ci_infra_rerun",
+            )
+
+        generic_alert_calls = []
+
+        def generic_alert(row: StuckRow) -> bool:
+            generic_alert_calls.append(row)
+            return True
+
+        for _ in range(3):
+            report = sweep(
+                [row],
+                auto_dispatchers=AUTO_DISPATCHERS,
+                alert_dispatcher=generic_alert,
+                convergence_bypass=CONVERGENCE_BYPASS_DISPATCHERS,
+                convergence_limit=3,
+            )
+
+        assert report.decisions[0].action != "convergence-bypass"
+        assert generic_alert_calls
+
+    def test_wrapper_declines_on_an_unparseable_key(self) -> None:
+        row = StuckRow(
+            queue="drive-queue", key="not-a-repo-issue-key", state="blocked",
+            cause=queue_diagnose.CAUSE_CI_RED,
+            confidence=queue_diagnose.CONFIDENCE_HIGH,
+            evidence=(), fresh=True,
+        )
+        assert _ci_red_convergence_bypass(row) is False
+
+    def test_sweep_reaches_the_rerun_cap_escalation_past_convergence_limit(
+        self, monkeypatch,
+    ) -> None:
+        """End-to-end through `coord.board_doctor.sweep` itself (#4291's
+        acceptance bar): a `CAUSE_CI_RED` row past `CONVERGENCE_LIMIT`
+        reaches the rerun-cap escalation, not the generic converged-noop
+        alert."""
+        from coord.board_doctor import sweep
+        from coord.merge_queue import MAX_CI_INFRA_RERUNS
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        self._patch_resolution(monkeypatch, detail=detail)
+
+        row = self._row()
+        counter_key = _ci_infra_rerun_counter_key(row, "sha-infra-red")
+        for _ in range(MAX_CI_INFRA_RERUNS):
+            state.record_board_doctor_observation(
+                "drive-queue", counter_key, "ci_infra_rerun",
+            )
+
+        def alert_must_not_run(*a, **k):
+            raise AssertionError(
+                "the generic alert path must not pre-empt the rerun-cap's "
+                "own escalation"
+            )
+
+        for _ in range(3):
+            report = sweep(
+                [row],
+                auto_dispatchers=AUTO_DISPATCHERS,
+                alert_dispatcher=alert_must_not_run,
+                convergence_bypass=CONVERGENCE_BYPASS_DISPATCHERS,
+                convergence_limit=3,
+            )
+
+        assert report.decisions[0].action == "convergence-bypass"
+        escalation = state.get_drive_escalation("acme/widgets", 40)
+        assert escalation is not None
 
 
 class TestNeedsDecompositionReplayEscapedThreeChildVerdict:

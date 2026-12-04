@@ -43,6 +43,7 @@ class SkyrlHooks:
         self.harbor: HarborJoin | None = None
         #: This process's timed blocks, sent as phases with the metrics row that reports them (`phases.py`).
         self.phases = PhaseClock()
+        self.phases.losses.bind(run)
         #: Each eval pass's per-trajectory rewards as per-sample metrics (`training/driver.py`).
         self.eval_points = EvalPoints(recorder.samples)
         #: Fails open for the per-sample metrics calls, saying what a failure costs them (`training/`).
@@ -54,7 +55,7 @@ class SkyrlHooks:
         trainer reads it for `disable_tqdm` (`fully_async_trainer.py:990`)."""
         self._client = inference_client
         if is_harbor_generator(generator):
-            join = HarborJoin(self.recorder, self.guard, live=self.live)
+            join = HarborJoin(self.recorder, self.guard, live=self.live, run=self.run)
             if self.guard.call("the Harbor trials", join.install, generator):
                 self.harbor = join
         elif self.live is not None:

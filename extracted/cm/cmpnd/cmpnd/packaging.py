@@ -1,9 +1,10 @@
-"""Source packaging for deploying DSPy modules.
+"""Source packaging for deploying live DSPy modules.
 
-Generates source ZIPs and Markdown documents from live DSPy modules,
-suitable for upload to a Cmpnd worker. The worker's parser reads these to
-reconstruct the program server-side, so this module is the artifact's
-specification — read it first when two workers stop agreeing about a program.
+A deploy from Python writes an authored bundle, the format ``cmpnd deploy <file>``
+writes: ``program.py`` holds the source ``inspect.getsource`` recovers from the live
+program, ``program.json`` its state as ``Module.save`` writes it, and ``entrypoint.py`` joins them with
+DSPy alone and binds ``program``. :func:`prepare_module` hands the members to
+``authored._prepare``, which runs the isolated import check and writes the manifest.
 
 Ported from the retired ``deploy/local_cmpnd.py`` — uses only stock DSPy 3.x+ APIs.
 """
@@ -15,22 +16,23 @@ import builtins
 import dis
 import functools
 import inspect
-import io
 import json
 import math
-import platform
 import re
 import sys
+import tempfile
 import textwrap
 import types
 import typing
-import zipfile
-from collections.abc import Mapping
+import urllib.parse
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typing_extensions
 
-from . import field_types, helpers
+from . import authored, field_types, helpers
 from ._runtime_tools import is_react_final_tool, is_runtime_tool
 
 if TYPE_CHECKING:
@@ -673,50 +675,19 @@ def _generate_signature_class(sig: dspy.Signature, module_class_name: str, impor
     return "\n".join(class_lines)
 
 
-#: The module-level list a generated program declares its MCP-backed tools in. The
-#: worker reads it to know which of a program's tools it must answer itself, and serve
-#: forwards each entry's `parameters` verbatim. Same shape of marker as
-#: `__cmpnd_metric__` in :func:`_generate_metric_source`, and for the same reason: a
-#: consumer should read a declaration rather than guess from a name.
-MCP_TOOLS_DECLARATION = "__cmpnd_mcp_tools__"
-
-
-def _resolve_an_mcp_tool(
-    name: str,
-    tool: typing.Any,
-    pinned: Mapping[tuple[str, str], typing.Any],
-) -> typing.Any | None:
-    """The pinned registry entry for `tool`, or None when `tool` is not an MCP tool.
+def _refuse_a_bare_mcp_tool(name: str, tool: typing.Any) -> None:
+    """Refuse a tool built with bare `dspy.Tool.from_mcp_tool`.
 
     A packaged tool is source, and an MCP tool has none: DSPy's conversion returns a
     closure over a live client session. The trap is that `inspect.getsource` on that
-    closure SUCCEEDS — it returns DSPy's own three-line body — so without this check a
-    deploy ships a program whose tool does nothing the user wrote, and says nothing.
+    closure SUCCEEDS, returning DSPy's own three-line body, so without this check a
+    deploy ships a program whose tool does nothing the user wrote.
 
-    Two shapes reach here and they part ways on one fact, because the users are in
-    different positions. Someone who used `cmpnd.mcp_tools` has a tool carrying the
-    server and the credential's name, so the deploy resolves it against the org's
-    tool-server registry and the bundle carries a declaration in place of a body.
-    Someone who called `dspy.Tool.from_mcp_tool` themselves has a tool carrying neither,
-    which no resolution can rescue — and they can fix it in one line, so the message
-    shows the line.
+    A tool `cmpnd.mcp_tools` built records its server, so the bundle states
+    `cmpnd.mcp_tools(url)` again. A bare `from_mcp_tool` tool records nothing a bundle
+    could state, and the user can fix that in one line, so the message shows the line.
     """
     from . import mcp_servers
-
-    reference = mcp_servers.mcp_tool_reference(tool)
-    if reference is not None:
-        entry = pinned.get((reference.server_url, reference.tool_name))
-        if entry is None:
-            raise ValueError(
-                f"tool {name!r} is backed by the MCP server {reference.server_url}, and nothing here has "
-                f"resolved {reference.tool_name!r} against your org's tool-server registry. Packaging an "
-                "MCP tool needs the registry's PINNED schema — the document the platform will validate "
-                "every call against — because that is what the tool's deployed signature is synthesized "
-                "from. cmpnd.Client.deploy_program() reads it and passes it in; generate_program_source() "
-                "dials nothing and cannot. Deploy the program with cmpnd.Client.deploy_program() rather than "
-                "packaging it here."
-            )
-        return entry
 
     if mcp_servers.is_bare_mcp_tool(tool):
         raise ValueError(
@@ -724,48 +695,56 @@ def _resolve_an_mcp_tool(
             "the server it came from and the credential it was reached with are not recoverable from it, "
             "so a deploy cannot register the server or resolve the tool. Build the tools with "
             "cmpnd.mcp_tools instead, which records both:\n"
-            '    tools = cmpnd.mcp_tools("https://your-server/mcp", auth=cmpnd.Bearer(key))\n'
+            '    tools = cmpnd.mcp_tools("https://your-server/mcp")\n'
             "    react = dspy.ReAct(MySignature, tools=tools)"
         )
 
-    return None
 
+class _McpServers:
+    """The `cmpnd.mcp_tools(url)` calls a generated `program.py` makes, one per server.
 
-def _generate_mcp_tool_stub(pinned: typing.Any, signature: typing.Any) -> str:
-    """Generate a callable declaration with the registered tool's pinned signature."""
-    body_lines = [f"def {signature.name}({signature.rendered}) -> dict:"]
-    body_lines.extend(_docstring_lines(pinned.description))
-    body_lines.append("    raise RuntimeError('this MCP tool requires a worker with registered tool support')")
-    body_lines.append(f"{signature.name} = __import__('cmpnd')._mcp_tool({signature.name})")
-    return "\n".join(body_lines)
-
-
-def _docstring_lines(description: str) -> list[str]:
-    """The stub's docstring: the server's description, then what is always true.
-
-    The description is a tenant's server's text, so it is escaped rather than trusted to
-    be docstring-safe — a `\"\"\"` or a trailing backslash in it would otherwise end the
-    string early and turn a bad description into a program that does not parse.
+    Each call binds a module-level dict from tool name to tool, and a tool reads as that
+    dict indexed by the tool's name. The call names no credential value: the registry
+    states which credential each server spends.
     """
-    text = textwrap.dedent(description or "").strip().replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
-    lines = ['    """']
-    for line in text.splitlines() or [""]:
-        lines.append(f"    {line}".rstrip())
-    lines.append("")
-    lines.append("    Served by an MCP tool server registered to this org. The worker answers this call")
-    lines.append("    through a scoped capability without exposing a credential to the program.")
-    lines.append("")
-    lines.append('    Returns an MCP tool result: {"content": [{"type": "text", "text": ...}, ...],')
-    lines.append('    "isError": bool}. Read the text parts.')
-    lines.append('    """')
-    # The description's first line joins the opening quotes, which is what a Python
-    # reader and every docstring convention expect; an empty description leaves them.
-    if lines[1].strip():
-        lines[0] = '    """' + lines[1].strip()
-        del lines[1]
-    else:
-        del lines[1]
-    return lines
+
+    def __init__(self) -> None:
+        self._names: dict[str, str] = {}
+        self._credentials: dict[str, str | None] = {}
+
+    def expression(self, reference: typing.Any, live_name: str) -> str:
+        """The expression that selects the tool `reference` names, as the program calls it."""
+        if live_name != reference.tool_name:
+            raise ValueError(
+                f"the MCP tool {reference.tool_name!r} is renamed to {live_name!r} in this program, and a "
+                "program deployed from Python can only use an MCP tool under its own name. Write a file that "
+                "builds the program and deploy it with `cmpnd deploy FILE PROGRAM_NAME`."
+            )
+        name = self._names.get(reference.server_url)
+        if name is None:
+            host = re.sub(r"\W", "_", urllib.parse.urlsplit(reference.server_url).netloc).strip("_") or "server"
+            name = f"_tools_at_{host}"
+            while name in self._names.values():
+                name += "_"
+            self._names[reference.server_url] = name
+            self._credentials[reference.server_url] = reference.credential_name
+        return f"{name}[{reference.tool_name!r}]"
+
+    def lines(self) -> list[str]:
+        """One line per server, in the order the program first names it."""
+        lines: list[str] = []
+        for url, name in self._names.items():
+            credential = self._credentials[url]
+            arguments = repr(url) if credential is None else f"{url!r}, credential_name={credential!r}"
+            lines.append(f"{name} = {{tool.name: tool for tool in cmpnd.mcp_tools({arguments})}}")
+        return lines
+
+    def names(self) -> list[str]:
+        """The module-level names the calls bind."""
+        return list(self._names.values())
+
+    def __bool__(self) -> bool:
+        return bool(self._names)
 
 
 def module_tools(module: dspy.Module) -> dict[str, typing.Any]:
@@ -779,8 +758,8 @@ def module_tools(module: dspy.Module) -> dict[str, typing.Any]:
     deploys and *answers*, badly, rather than failing.
 
     One implementation because two callers need the same answer: this module's source
-    generation, and `cmpnd.deployment`, which collects the MCP references to resolve
-    before it packages anything.
+    generation, and `cmpnd.deployment`, which collects the MCP references the import
+    check resolves.
     """
     tools = getattr(module, "tools", None)
     if not isinstance(tools, dict):
@@ -792,7 +771,7 @@ def declared_module_tools(module: dspy.Module) -> dict[str, typing.Any]:
     """Collect tools throughout a module and refuse ambiguous worker routing names."""
     import dspy
 
-    from .mcp_servers import is_bare_mcp_tool, mcp_tool_reference
+    from .mcp_servers import mcp_tool_reference
 
     collected: dict[str, typing.Any] = {}
     pending: list[typing.Any] = [module]
@@ -818,8 +797,7 @@ def declared_module_tools(module: dspy.Module) -> dict[str, typing.Any]:
                 raise ValueError(
                     f"tool name {name!r} uses the reserved cmpnd_ prefix; rename the tool before deploying"
                 )
-            if is_bare_mcp_tool(tool):
-                _resolve_an_mcp_tool(name, tool, {})
+            _refuse_a_bare_mcp_tool(name, tool)
             previous = collected.get(name)
             if previous is not None and previous is not tool:
                 old_ref = mcp_tool_reference(previous)
@@ -879,45 +857,169 @@ def _without_program_decorator(class_source: str, scope: Mapping[str, typing.Any
     return "\n".join(kept)
 
 
-def generate_program_source(
-    module: dspy.Module,
-    mcp_tools: Mapping[tuple[str, str], typing.Any] | None = None,
-    *,
-    _declarations: list[dict[str, typing.Any]] | None = None,
-) -> str:
-    """Return raw Python source for module.
+#: The members a deploy from Python writes. ``program.py`` is the source recovered from
+#: the live program, ``program.json`` its state as ``Module.save`` writes it, and
+#: ``entrypoint.py`` joins the two with DSPy alone and binds ``program``.
+PROGRAM_MEMBER = "program.py"
+STATE_MEMBER = "program.json"
+ENTRYPOINT_MEMBER = "entrypoint.py"
+METRIC_MEMBER = "metric.py"
+ENTRYPOINT_NAME = "program"
 
-    `mcp_tools` is the org registry's pinned entry for every MCP-backed tool the program
-    declares, keyed by `(server_url, tool_name)` — what `cmpnd.Client.deploy_program` resolved before
-    calling here. A program with no MCP tools passes none. A program with one and no
-    entry for it is refused rather than packaged, because this function dials nothing and
-    the pinned schema is the only honest source for the tool's deployed signature.
+
+@dataclass(frozen=True)
+class ProgramFiles:
+    """The files a deploy from Python writes for one live program."""
+
+    program: str
+    """``program.py``: the classes, signatures, types and tool functions the program uses."""
+
+    entrypoint: str
+    """``entrypoint.py``: configures the LM, builds the program and loads ``program.json``."""
+
+    state: str
+    """``program.json``: the program's state, the document ``Module.save`` writes."""
+
+    def members(self) -> dict[str, bytes]:
+        return {
+            PROGRAM_MEMBER: self.program.encode(),
+            ENTRYPOINT_MEMBER: self.entrypoint.encode(),
+            STATE_MEMBER: self.state.encode(),
+        }
+
+
+def _refuse_constructor_arguments(cls: type) -> None:
+    """Refuse a class whose constructor needs arguments, before anything is uploaded.
+
+    ``entrypoint.py`` builds the program by calling the class with no arguments, as the
+    platform does for a file whose entrypoint is a class. The arguments the live program
+    was built with are not recoverable from it.
     """
-    lines: list[str] = []
-    lines.append("import dspy")
+    try:
+        signature = inspect.signature(cls.__init__)
+    except (TypeError, ValueError):
+        return
+    try:
+        signature.bind(None)
+    except TypeError:
+        required = [
+            name
+            for name, parameter in list(signature.parameters.items())[1:]
+            if parameter.default is inspect.Parameter.empty
+            and parameter.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        ]
+        raise ValueError(
+            f"Cmpnd can't deploy {cls.__name__} from Python, because its constructor needs "
+            f"{', '.join(required)}. A program deployed from Python is rebuilt as {cls.__name__}(), "
+            f"with no arguments. Write a file that builds the program, such as "
+            f"`program = {cls.__name__}(...)`, and deploy it with `cmpnd deploy FILE PROGRAM_NAME`."
+        ) from None
 
+
+def predictor_mismatch(rebuilt: list[str], saved: list[str]) -> str | None:
+    """The refusal for a program rebuilt with other predictors than its state was saved from, or None.
+
+    ``rebuilt`` and ``saved`` are the parameter names ``named_parameters()`` gives, such as
+    ``middle.inner.answer``. DSPy's ``load_state`` raises ``KeyError`` for a predictor the
+    saved state lacks and drops one the rebuilt program lacks without a word, so both
+    directions are named here.
+    """
+    missing = next((name for name in rebuilt if name not in saved), None)
+    extra = next((name for name in saved if name not in rebuilt), None)
+    if missing is not None:
+        detail = f"The rebuilt program has the predictor {missing!r}, and the saved state has none."
+    elif extra is not None:
+        detail = f"The saved state has the predictor {extra!r}, and the rebuilt program has none."
+    else:
+        return None
+    return (
+        "Cmpnd can't load the program's saved state, because the program the file rebuilds has "
+        f"different predictors than the program the state was saved from. {detail} Write a file "
+        "that builds the program as you ran it, and deploy it with `cmpnd deploy FILE PROGRAM_NAME`."
+    )
+
+
+def _refuse_other_predictors(cls: type, module: dspy.Module) -> None:
+    """Refuse a class whose constructor builds other predictors than the live program has.
+
+    ``entrypoint.py`` builds the program as ``cls()`` and loads the live state into it, so
+    the two must name the same predictors. A live program built with other arguments, or
+    changed after it was built, may not.
+    """
+    rebuilt = [name for name, _ in cls().named_parameters()]
+    refusal = predictor_mismatch(rebuilt, [name for name, _ in module.named_parameters()])
+    if refusal is not None:
+        raise ValueError(refusal)
+
+
+def _program_state(module: dspy.Module) -> str:
+    """The program's state as ``program.json`` holds it: the document ``Module.save`` writes.
+
+    DSPy writes it, so the file is DSPy's own format, its ``metadata`` block included,
+    and ``Module.load`` reads it back. A deployment's download ships the same document.
+    """
+    with tempfile.TemporaryDirectory(prefix="cmpnd-program-state-") as directory:
+        path = Path(directory) / STATE_MEMBER
+        try:
+            module.save(str(path))  # pyright: ignore[reportAttributeAccessIssue]  # dspy defines save on BaseModule, untyped
+        except RuntimeError as exc:
+            raise ValueError(
+                f"Cmpnd can't save the state of {type(module).__name__} as JSON, so it can't deploy its "
+                "instructions and demos. Keep demo values to text, numbers, lists and dicts."
+            ) from exc
+        return path.read_text()
+
+
+def _lm_configuration(module: dspy.Module) -> str | None:
+    """The ``dspy.configure(lm=...)`` line for the program's LM, or None when it names none.
+
+    ``dump_state()`` keeps every constructor kwarg but ``api_key``, including cloud
+    credentials, the destination (``api_base``), and DSPy-internal markers such as
+    ``_dspy_lm_class`` that litellm rejects as unknown arguments. The deployed LM names
+    only what ``helpers.SAFE_LM_KWARGS`` allows, and the worker supplies the credential
+    and the destination. A ``model_type`` that is this DSPy's default stays out, so the
+    kernel line's DSPy applies its own default, as it does to a program written by hand.
+    """
     lm_state = _extract_lm_state(module)
-    if lm_state is not None:
-        model = lm_state.get("model", "")
-        # dump_state() keeps every constructor kwarg but api_key, including
-        # cloud credentials, the destination (api_base), and dspy-internal
-        # markers such as `_dspy_lm_class` that litellm rejects as unknown
-        # arguments. The deployed LM names only what helpers.SAFE_LM_KWARGS
-        # allows. The worker supplies the credential and the destination. A `model_type`
-        # that is this DSPy's default stays out, so the kernel line's DSPy applies its own
-        # default, as it does to a program written by hand.
-        kwargs = helpers.safe_lm_kwargs(lm_state)
-        if kwargs.get("model_type") == _default_model_type():
-            del kwargs["model_type"]
-        kwargs_parts = [f"{key}={value!r}" for key, value in kwargs.items()]
-        kwargs_str = ", ".join(kwargs_parts)
-        if kwargs_str:
-            lines.append(f'lm = dspy.LM("{model}", {kwargs_str})')
-        else:
-            lines.append(f'lm = dspy.LM("{model}")')
-        lines.append("dspy.configure(lm=lm)")
+    if lm_state is None:
+        return None
+    model = lm_state.get("model", "")
+    kwargs = helpers.safe_lm_kwargs(lm_state)
+    if kwargs.get("model_type") == _default_model_type():
+        del kwargs["model_type"]
+    arguments = ", ".join([json.dumps(model), *(f"{key}={value!r}" for key, value in kwargs.items())])
+    return f"dspy.configure(lm=dspy.LM({arguments}))"
 
-    from . import named_programs
+
+def _render_imports(entries: Iterable[ImportEntry]) -> list[str]:
+    seen: set[ImportEntry] = set()
+    rendered: list[str] = []
+    for entry in sorted(entries):
+        if entry in seen:
+            continue
+        seen.add(entry)
+        if entry.name is None:
+            stmt = f"import {entry.module}"
+        else:
+            stmt = f"from {entry.module} import {entry.name}"
+        if entry.alias is not None:
+            stmt += f" as {entry.alias}"
+        rendered.append(stmt)
+    return rendered
+
+
+def generate_program_files(module: dspy.Module) -> ProgramFiles:
+    """The files a deploy from Python writes for ``module``.
+
+    ``program.py`` holds the source ``inspect.getsource`` recovers: the program's class,
+    its signature and the types it names, and the functions its tools and methods call.
+    ``program.json`` holds the live program's state. ``entrypoint.py`` imports from
+    ``program.py``, configures the program's LM, builds the program with no arguments
+    and loads ``program.json``, using DSPy alone. A program whose tools came from
+    ``cmpnd.mcp_tools`` states that call again in ``program.py``, with the server's URL
+    and no credential.
+    """
+    from . import mcp_servers, named_programs
 
     if isinstance(module, named_programs.Program):
         raise ValueError(
@@ -926,11 +1028,16 @@ def generate_program_source(
         )
     cls = type(module)
     is_user_module = cls.__module__ == "__main__" or not cls.__module__.startswith("dspy")
+    if is_user_module:
+        _refuse_constructor_arguments(cls)
+        _refuse_other_predictors(cls, module)
+
+    lines: list[str] = []
+    # The names entrypoint.py imports from program.py, in the order it first needs them.
+    entry_names: list[str] = []
 
     sig = _get_module_signature(module)
-    # Imports needed by the signature's field annotations (typing.*). Merged
-    # into dep_imports before emission so Literal/Optional/… resolve in the
-    # rebuilt program.
+    # Imports needed by the signature's field annotations (typing.*).
     sig_imports: set[ImportEntry] = set()
     type_replacements: dict[str, str] = {}
     if sig is not None:
@@ -978,24 +1085,45 @@ def generate_program_source(
             sig_is_user_defined = False
 
     if is_user_module:
+        scope = vars(sys.modules[cls.__module__]) if cls.__module__ in sys.modules else {}
+        # A class @cmpnd.program decorated was renamed then, so its source was read
+        # first. It still carries the decorator line, which the worker cannot run.
+        declared = named_programs.declared_source(cls)
         try:
-            scope = vars(sys.modules[cls.__module__]) if cls.__module__ in sys.modules else {}
-            # A class @cmpnd.program decorated was renamed then, so its source was read
-            # first. It still carries the decorator line, which the worker cannot run.
-            declared = named_programs.declared_source(cls)
             source = textwrap.dedent(declared if declared is not None else inspect.getsource(cls)).rstrip()
-            lines.append(_without_program_decorator(source, scope, decorated=declared is not None))
-        except (OSError, TypeError):
-            pass
+        except (OSError, TypeError) as exc:
+            raise ValueError(
+                f"Cmpnd can't read the source of {cls.__name__}, so it can't deploy it from Python. "
+                "Define the class in a file or a notebook cell, or write a file that builds the program "
+                "and deploy it with `cmpnd deploy FILE PROGRAM_NAME`."
+            ) from exc
+        lines.append(_without_program_decorator(source, scope, decorated=declared is not None))
 
-    # Collect functions that need to be included in the generated source,
-    # following local_dependencies transitively. Used for both ReAct tool
-    # functions and functions referenced from user-defined Module methods.
+    # Collect functions and classes that need to be included in the generated source,
+    # following local_dependencies transitively. Used for both ReAct tool functions and
+    # what a user-defined Module's methods reference, such as a nested Module class.
     dep_imports: list[ImportEntry] = []
-    emitted_sources: set[str] = set()
+    emitted_sources: set[str] = {cls.__name__} if is_user_module else set()
+
+    def _extract_method_dependencies(owner: type) -> None:
+        for method_name in ("__init__", "forward"):
+            method = vars(owner).get(method_name)
+            if method is None:
+                continue
+            result = get_callable_source(method)
+            if result is None:
+                continue
+            dep_imports.extend(result.imports)
+            method_globals = getattr(method, "__globals__", {})
+            for dep_name in result.local_dependencies:
+                dep_fn = method_globals.get(dep_name)
+                if callable(dep_fn):
+                    _extract_callable_tree(dep_fn)
 
     def _extract_callable_tree(func: typing.Callable[..., typing.Any]) -> None:
         """Extract func and all its local dependencies into lines/dep_imports."""
+        import dspy
+
         pending = [func]
         while pending:
             current = pending.pop()
@@ -1015,76 +1143,47 @@ def generate_program_source(
             if result.comments:
                 lines.append("\n".join(result.comments))
             lines.append(result.source.rstrip())
+            if inspect.isclass(current):
+                # A class the program builds, such as a nested module or a signature:
+                # what its own methods call, and the imports its annotations name.
+                if issubclass(current, dspy.Signature):
+                    _collect_annotation_imports(current, sig_imports)  # pyright: ignore[reportArgumentType]  # a Signature class is what the annotation reader takes
+                _extract_method_dependencies(current)
 
     # For user-defined Module subclasses, scan methods for functions
     # they reference (e.g. tools passed in __init__, helpers called
     # in forward). These need their definitions included in the source.
     if is_user_module:
-        for method_name in ("__init__", "forward"):
-            method = getattr(cls, method_name, None)
-            if method is None:
-                continue
-            result = get_callable_source(method)
-            if result is None:
-                continue
-            dep_imports.extend(result.imports)
-            method_globals = getattr(method, "__globals__", {})
-            for dep_name in result.local_dependencies:
-                dep_fn = method_globals.get(dep_name)
-                if callable(dep_fn):
-                    _extract_callable_tree(dep_fn)
+        _extract_method_dependencies(cls)
 
     # Extract the tools a tool-using module carries, of both kinds.
-    tool_names: list[str] = []
-    mcp_declarations: list[dict[str, typing.Any]] = []
-    pinned_mcp_tools = mcp_tools or {}
+    tool_expressions: list[str] = []
+    servers = _McpServers()
     tools_dict = declared_module_tools(module)
     if tools_dict:
         from dspy import Tool
 
-        from . import mcp_servers
-
-        mcp_bindings: list[tuple[Any, str]] = []
-
-        def mcp_tool_expression(route: str, alias: str, *, wrap: bool = False) -> str:
-            if wrap or alias != route:
-                return f"dspy.Tool({route}, name={alias!r})"
-            return route
-
         for name, tool in tools_dict.items():
             if is_react_final_tool(name, tool):
                 continue
-            pinned = _resolve_an_mcp_tool(name, tool, pinned_mcp_tools)
-            if pinned is not None:
-                # An MCP-backed tool carries a declaration and a synthesized signature
-                # instead of a body — see [_generate_mcp_tool_stub]. The `def`'s name is
-                # the MCP tool's own, because the declaration names the tool and the
-                # worker maps that name to the token it holds.
-                reference = mcp_servers.mcp_tool_reference(tool)
-                route = next((route for declared, route in mcp_bindings if declared == reference), None)
-                if route is None:
-                    signature = mcp_servers.synthesized_signature(pinned)
-                    route = signature.name
-                    lines.append(_generate_mcp_tool_stub(pinned, signature))
-                    mcp_bindings.append((reference, route))
-                    mcp_declarations.append(
-                        {
-                            "tool": route,
-                            "server": pinned.server_url,
-                            "schema_hash": pinned.schema_hash,
-                            "parameters": signature.parameter_names,
-                        }
-                    )
-                tool_names.append(mcp_tool_expression(route, name))
+            reference = mcp_servers.mcp_tool_reference(tool)
+            if reference is not None:
+                tool_expressions.append(servers.expression(reference, name))
                 continue
             func = getattr(tool, "func", None)
             if func is not None:
                 _extract_callable_tree(func)
-                tool_names.append(name)
+                func_name = getattr(func, "__name__", name)
+                if not is_user_module:
+                    entry_names.append(func_name)
+                if func_name == name:
+                    tool_expressions.append(name)
+                else:
+                    tool_expressions.append(f"dspy.Tool({func_name}, name={name!r}, desc={tool.desc!r})")
 
         # A composed constructor refers to its Python bindings, which need not share
-        # the registered routing name. Rebuild those bindings from pinned declarations
-        # without carrying the live MCP session or credential into generated source.
+        # the tool's name. Rebuild those bindings, selecting each MCP tool from its
+        # server's `cmpnd.mcp_tools(url)` call.
         if is_user_module:
             bindings: dict[str, str] = {}
 
@@ -1111,13 +1210,7 @@ def generate_program_source(
                 ancestors = ancestors | {id(value)}
                 reference = mcp_servers.mcp_tool_reference(value)
                 if reference is not None:
-                    for declared, route in mcp_bindings:
-                        if reference == declared:
-                            alias = str(getattr(value, "name", route))
-                            return mcp_tool_expression(route, alias, wrap=True)
-                    raise ValueError(
-                        "MCP tool binding is not declared by this program; deploy the authored source file"
-                    )
+                    return servers.expression(reference, str(getattr(value, "name", reference.tool_name)))
                 if isinstance(value, list):
                     return "[" + ", ".join(binding_source(item, ancestors) for item in value) + "]"
                 if isinstance(value, tuple):
@@ -1156,120 +1249,69 @@ def generate_program_source(
                         )
                     bindings[name] = rendered
             if bindings:
-                # Evaluate every declaration before rebinding any name: an author's
-                # alias can itself be another registered tool's routing name.
-                names = ", ".join(bindings)
-                values = ", ".join(bindings.values())
-                lines.append(f"({names},) = ({values},)")
+                lines.extend(f"{name} = {value}" for name, value in bindings.items())
 
     # Reconstruct the synthetic ProgramSignature class up-front (when that
     # path applies) so its annotation imports land in sig_imports *before*
-    # we emit the import block below. The class text itself is appended
-    # later, in instantiation order.
+    # we emit the import block below.
     program_signature_src: str | None = None
     if sig is not None and not sig_is_user_defined and not is_user_module and _has_rich_metadata(sig):
         program_signature_src = _generate_signature_class(sig, cls.__name__, sig_imports)
-
-    # Fold the signature-annotation imports (typing.*) into the dependency
-    # imports so they flow through the same dedup/sort/emit path.
-    dep_imports.extend(sig_imports)
-
-    # Emit import statements for dependencies (after 'import dspy').
-    # Filter out dspy itself since we always emit 'import dspy' first.
-    dep_imports = [e for e in dep_imports if e.module.split(".")[0] != "dspy"]
-    if dep_imports:
-        seen: set[ImportEntry] = set()
-        import_lines: list[str] = []
-        for entry in sorted(dep_imports):
-            if entry in seen:
-                continue
-            seen.add(entry)
-            if entry.name is None:
-                stmt = f"import {entry.module}"
-                if entry.alias is not None:
-                    stmt += f" as {entry.alias}"
-            else:
-                stmt = f"from {entry.module} import {entry.name}"
-                if entry.alias is not None:
-                    stmt += f" as {entry.alias}"
-            import_lines.append(stmt)
-        lines.insert(1, "\n".join(import_lines))
+        lines.append(program_signature_src)
 
     # Build extra kwargs for the instantiation line (e.g. tools=[...])
     extra_kwargs = ""
-    if tool_names:
-        extra_kwargs = f", tools=[{', '.join(tool_names)}]"
+    if tool_expressions:
+        extra_kwargs = f", tools=[{', '.join(tool_expressions)}]"
         max_iters = getattr(module, "max_iters", None)
         if not is_user_module and isinstance(max_iters, int):
             extra_kwargs += f", max_iters={max_iters!r}"
 
-    module_assigned = False
-    if sig is not None:
-        mod_class = cls.__name__
+    if is_user_module:
+        construction = f"{cls.__name__}()"
+        entry_names.insert(0, cls.__name__)
+    elif sig is not None:
         if sig_is_user_defined:
-            sig_name = sig.__name__
-            lines.append(f"module = dspy.{mod_class}({sig_name}{extra_kwargs})")
-            module_assigned = True
+            sig_expression = sig.__name__
+            entry_names.insert(0, sig.__name__)
         elif program_signature_src is not None:
-            lines.append(program_signature_src)
-            lines.append(f"module = dspy.{mod_class}(ProgramSignature{extra_kwargs})")
-            module_assigned = True
-        elif not is_user_module:
-            sig_str = _signature_to_string(sig)
-            lines.append(f'module = dspy.{mod_class}("{sig_str}"{extra_kwargs})')
-            module_assigned = True
+            sig_expression = "ProgramSignature"
+            entry_names.insert(0, "ProgramSignature")
+        else:
+            sig_expression = repr(_signature_to_string(sig))
+        construction = f"dspy.{cls.__name__}({sig_expression}{extra_kwargs})"
+    else:
+        raise ValueError(
+            f"Cmpnd can't rebuild a {cls.__name__} from Python, because it has no signature to build it from. "
+            "Write a file that builds the program and deploy it with `cmpnd deploy FILE PROGRAM_NAME`."
+        )
 
-    # Carry the program's optimized *state* (per-predictor instructions and
-    # few-shot demos), not just its structural shape. The structural
-    # reconstruction above rebuilds the module's field contract; load_state
-    # overlays the runtime state dspy's optimizers produced. Without
-    # this, source introspection silently drops demos and can serve a
-    # pre-optimization program. The deploy parser execs this source and then
-    # `module.save()`s the result, so the state lands in the served artifact.
-    if module_assigned:
-        state = module.dump_state()
-        if not _is_literal_constant(state):
-            raise ValueError(
-                "Program state from module.dump_state() is not serializable into "
-                f"generated source (got {type(state).__name__}); packaging cannot "
-                "faithfully carry this program's demos/instructions."
-            )
-        lines.append(f"module.load_state({state!r})")
-    elif is_user_module:
-        # Composed / user-defined Module subclass: the deploy parser decomposes it
-        # into its direct predictor children (`<ClassName>.<attr>`), rebuilding
-        # each structurally from `__init__` and serving them individually — so the
-        # single top-level `module.load_state(...)` above never fires, and each
-        # child predictor would deploy *without* its optimized demos/instructions
-        # (the same source-introspection gap fixed for the single-module
-        # path). Emit each direct child's own `dump_state()` keyed by the same
-        # `<ClassName>.<attr>` name the parser uses, so the parser can overlay it
-        # onto the matching extracted program.
-        import dspy
+    dep_imports.extend(sig_imports)
+    if servers:
+        dep_imports.append(ImportEntry("cmpnd"))
+    # Every generated program.py starts with `import dspy`, so a recovered `import dspy`
+    # would repeat it.
+    imports = _render_imports(e for e in dep_imports if e.module.split(".")[0] != "dspy")
+    header = "\n".join(["import dspy", *imports])
+    program_source = "\n\n".join([header, *servers.lines(), *lines]) + "\n"
 
-        class_name = cls.__name__
-        for attr_name, child in module.__dict__.items():
-            if not isinstance(child, dspy.Module):
-                continue
-            child_state = child.dump_state()
-            if not _is_literal_constant(child_state):
-                raise ValueError(
-                    f"Program state from {class_name}.{attr_name}.dump_state() is not "
-                    f"serializable into generated source (got {type(child_state).__name__}); "
-                    "packaging cannot faithfully carry this program's demos/instructions."
-                )
-            lines.append(f"{class_name}.{attr_name}.load_state({child_state!r})")
+    if not is_user_module:
+        entry_names.extend(servers.names())
+    names = list(dict.fromkeys(entry_names))
+    entry_lines = [
+        "from pathlib import Path\n\nimport dspy",
+        f"from {PROGRAM_MEMBER.removesuffix('.py')} import {', '.join(names)}" if names else "",
+    ]
+    lm_line = _lm_configuration(module)
+    if lm_line is not None:
+        entry_lines.append(lm_line)
+    entry_lines.append(
+        f"{ENTRYPOINT_NAME} = {construction}\n"
+        f"{ENTRYPOINT_NAME}.load(Path(__file__).with_name({json.dumps(STATE_MEMBER)}))"
+    )
+    entrypoint = "\n\n".join(line for line in entry_lines if line) + "\n"
 
-    # Last, so the declaration reads as a statement about the finished program rather
-    # than as configuration the rest of the file depends on — and absent entirely when
-    # the program has no MCP tools, so a reader of a source-only program never has to
-    # decide whether an empty list means "none" or "not resolved".
-    if mcp_declarations:
-        lines.append(f"{MCP_TOOLS_DECLARATION} = {mcp_declarations!r}")
-        if _declarations is not None:
-            _declarations.extend(mcp_declarations)
-
-    return "\n\n".join(lines)
+    return ProgramFiles(program=program_source, entrypoint=entrypoint, state=_program_state(module))
 
 
 def _generate_metric_source(metric: typing.Callable[..., Any]) -> str | None:
@@ -1411,77 +1453,59 @@ def _generate_standalone_source(entrypoint: typing.Callable[..., Any], *, marker
     return "\n".join(parts)
 
 
-def generate_source_markdown(
-    module: dspy.Module,
-    metric: typing.Callable[..., Any] | None = None,
-    mcp_tools: Mapping[tuple[str, str], typing.Any] | None = None,
-) -> str:
-    """Build a Markdown document with a fenced Python code block."""
-    parts = [generate_program_source(module, mcp_tools=mcp_tools)]
-    if metric is not None:
-        metric_source = _generate_metric_source(metric)
-        if metric_source is not None:
-            parts.append(metric_source)
-    return "```python\n" + "\n\n".join(parts) + "\n```\n"
-
-
-def manifest_dependency_versions() -> dict[str, str]:
-    """The versions a packaged module's manifest states it was written against.
-
-    A deploy sends the same mapping, so the platform reads the DSPy the bundle states.
-    ``labels.installed_dspy_version`` says which DSPy that is.
-    """
-    from . import labels
-
-    versions = {"python": platform.python_version()}
-    dspy_version = labels.installed_dspy_version()
-    if dspy_version:
-        versions["dspy"] = dspy_version
-    return versions
-
-
 def generate_source_zip(
     module: dspy.Module,
     metric: typing.Callable[..., Any] | None = None,
-    mcp_tools: Mapping[tuple[str, str], typing.Any] | None = None,
+    *,
+    api_key: str | None = None,
+    endpoint: str | None = None,
 ) -> bytes:
-    """Build a ZIP archive with program source, optional metric, and manifest.
+    """Build the bundle a deploy from Python uploads, checked as :func:`prepare_module` checks it."""
+    return prepare_module(module, metric, api_key=api_key, endpoint=endpoint).bundle
 
-    The ZIP is the body the deploy API's source upload takes.
+
+def prepare_module(
+    module: dspy.Module,
+    metric: typing.Callable[..., Any] | None = None,
+    *,
+    api_key: str | None = None,
+    endpoint: str | None = None,
+) -> authored.PreparedSource:
+    """Write ``module``'s files as an authored bundle, and check it as ``cmpnd deploy <file>`` does.
+
+    The bundle goes through the same isolated import as an authored file, so the facts
+    the deploy sends are the ones the child reads off the program ``entrypoint.py``
+    builds. ``api_key`` and ``endpoint`` configure that child, which reads the tool-server
+    registry for a program with MCP tools. A ``metric`` whose source is recoverable rides
+    along as ``metric.py``.
+
+    The manifest states the live LM's capability declarations, because a declaration
+    made with ``cmpnd.configure_lm`` lives on the LM object and ``entrypoint.py`` builds a
+    new one. It states ``"state": "program.json"``, the member that is the version's
+    state: serve answers the state it records for the version under that name, in
+    ``/source`` and the download alike. An authored file deploy states no ``state``, so
+    a ``program.json`` there is the user's own file.
     """
+    from . import lm_configuration
 
-    tool_declarations: list[dict[str, typing.Any]] = []
-    program_source = generate_program_source(
-        module,
-        mcp_tools=mcp_tools,
-        _declarations=tool_declarations,
-    )
-
-    metric_filename = None
-    metric_source = None
+    members = generate_program_files(module).members()
+    # The manifest states which member is the version's state, so serve answers the state
+    # it records for the version under that name and entrypoint.py loads it.
+    manifest: dict[str, typing.Any] = {"state": STATE_MEMBER}
     if metric is not None:
         metric_source = _generate_metric_source(metric)
         if metric_source is not None:
-            metric_filename = "metric_source.py"
-
-    from . import lm_configuration
-
+            members[METRIC_MEMBER] = metric_source.encode()
+            manifest["metric"] = METRIC_MEMBER
+            manifest["metric_entrypoint"] = getattr(metric, "__name__", "metric")
     lm = _extract_lm_object(module)
     declarations = lm_configuration.resolve({"default-lm": lm} if lm is not None else {}, require_all=False)
-    manifest: dict[str, typing.Any] = {
-        "source_format": "notebook",
-        "lm_capabilities": declarations,
-        "dependency_versions": manifest_dependency_versions(),
-        "program": "program_source.py",
-        "metric": metric_filename,
-    }
-    if tool_declarations:
-        manifest["tools"] = tool_declarations
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest, indent=2))
-        zf.writestr("program_source.py", program_source)
-        if metric_source is not None:
-            zf.writestr("metric_source.py", metric_source)
-    return buf.getvalue()
+    return authored._prepare(
+        members,
+        ENTRYPOINT_MEMBER,
+        ENTRYPOINT_NAME,
+        api_key=api_key,
+        endpoint=endpoint,
+        manifest_extra=manifest,
+        lm_capabilities=declarations,
+    )

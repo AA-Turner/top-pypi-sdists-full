@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pageindex
-Version: 0.8.3
+Version: 0.8.4
 Summary: Python SDK for PageIndex — reasoning-based, vectorless document retrieval, cloud and local
 License: MIT
 License-File: LICENSE
@@ -36,7 +36,7 @@ Requires-Dist: pyyaml (>=6.0)
 Requires-Dist: regex (>=2024.0.0)
 Requires-Dist: requests (>=2.28.0)
 Requires-Dist: sortedcontainers (>=2.4.0)
-Requires-Dist: urllib3 (>=1.26)
+Requires-Dist: urllib3 (>=1.26.15)
 Project-URL: Documentation, https://docs.pageindex.ai
 Project-URL: Homepage, https://pageindex.ai
 Project-URL: Issues, https://github.com/VectifyAI/PageIndex/issues

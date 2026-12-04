@@ -10,6 +10,7 @@ from collections.abc import (
 from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import (
+    MagicMock,
     create_autospec,
     patch,
 )
@@ -25,6 +26,7 @@ from pytest_gremlins.parallel.exit_codes import COLLECTION_KILLING_TEST
 from pytest_gremlins.parallel.pool import WorkerResult
 from pytest_gremlins.plugin import (
     GremlinSession,
+    _collect_batch_results,
     _collect_pooled_results,
     _confirm_and_cache_pooled_results,
 )
@@ -92,6 +94,7 @@ def _collect(
         {result.gremlin_id: _gremlin(result.gremlin_id) for result in results},
         {result.gremlin_id: _tests_for(result.gremlin_id) for result in results},
         gremlin_session,
+        not_run_ids=set(),
     )
 
 
@@ -134,6 +137,7 @@ def _collect_stuck(
         {'g1': _gremlin('g1'), 'g2': _gremlin('g2')},
         {'g1': [], 'g2': []},
         gremlin_session,
+        not_run_ids=set(),
     )
 
 
@@ -173,7 +177,7 @@ class DescribeCollectPooledResults:
         aggregator = ResultAggregator(total_gremlins=1)
 
         cached = _collect_pooled_results(
-            {failed: 'g1'}, aggregator, {'g1': _gremlin('g1')}, {'g1': []}, gremlin_session
+            {failed: 'g1'}, aggregator, {'g1': _gremlin('g1')}, {'g1': []}, gremlin_session, not_run_ids=set()
         )
 
         assert cached == set()
@@ -182,6 +186,39 @@ class DescribeCollectPooledResults:
         assert [(r.gremlin_id, r.status, r.error_output) for r in aggregator.get_results()] == [
             ('g1', GremlinResultStatus.ERROR, 'worker crashed')
         ]
+
+    @pytest.mark.usefixtures('cache_calls')
+    def it_marks_a_gremlin_whose_future_raised_as_not_run(self, gremlin_session: GremlinSession) -> None:
+        crashed: Future[WorkerResult] = Future()
+        crashed.set_exception(RuntimeError('worker crashed'))
+        finished = _finished(WorkerResult('g2', GremlinResultStatus.SURVIVED))
+        not_run_ids: set[str] = set()
+
+        _collect_pooled_results(
+            {crashed: 'g1', finished: 'g2'},
+            ResultAggregator(total_gremlins=2),
+            {'g1': _gremlin('g1'), 'g2': _gremlin('g2')},
+            {'g1': [], 'g2': []},
+            gremlin_session,
+            not_run_ids=not_run_ids,
+        )
+
+        assert not_run_ids == {'g1'}
+
+    @pytest.mark.usefixtures('cache_calls')
+    def it_does_not_mark_an_error_verdict_from_the_test_run_as_not_run(self, gremlin_session: GremlinSession) -> None:
+        not_run_ids: set[str] = set()
+
+        _collect_pooled_results(
+            {_finished(WorkerResult('g1', GremlinResultStatus.ERROR, error_output='boom')): 'g1'},
+            ResultAggregator(total_gremlins=1),
+            {'g1': _gremlin('g1')},
+            {'g1': []},
+            gremlin_session,
+            not_run_ids=not_run_ids,
+        )
+
+        assert not_run_ids == set()
 
     @pytest.mark.usefixtures('cache_calls')
     def it_does_not_flush_the_cache_when_caching_is_off(
@@ -264,7 +301,12 @@ class DescribeCollectPooledResults:
             pytest.raises(KeyboardInterrupt),
         ):
             _collect_pooled_results(
-                {stuck: 'g1'}, ResultAggregator(total_gremlins=1), {'g1': _gremlin('g1')}, {'g1': []}, gremlin_session
+                {stuck: 'g1'},
+                ResultAggregator(total_gremlins=1),
+                {'g1': _gremlin('g1')},
+                {'g1': []},
+                gremlin_session,
+                not_run_ids=set(),
             )
 
         assert seen_kwargs[0]['timeout'] == pytest.approx(7.5)
@@ -299,6 +341,7 @@ class DescribeCollectPooledResults:
                 {'g1': []},
                 gremlin_session,
                 service=service,
+                not_run_ids=set(),
             )
 
         assert events == ['service', 'wait']
@@ -314,7 +357,13 @@ class DescribeCollectPooledResults:
             return ['g1']
 
         _collect_pooled_results(
-            {hung: 'g1'}, aggregator, {'g1': _gremlin('g1')}, {'g1': []}, gremlin_session, service=settle_as_timeout
+            {hung: 'g1'},
+            aggregator,
+            {'g1': _gremlin('g1')},
+            {'g1': []},
+            gremlin_session,
+            service=settle_as_timeout,
+            not_run_ids=set(),
         )
 
         assert [(r.gremlin_id, r.status) for r in aggregator.get_results()] == [('g1', GremlinResultStatus.TIMEOUT)]
@@ -346,6 +395,7 @@ class DescribeCollectPooledResults:
                 {'g1': []},
                 gremlin_session,
                 service=list,
+                not_run_ids=set(),
             )
 
         assert seen_kwargs[0]['timeout'] == pytest.approx(plugin.WATCHDOG_TICK_SECONDS / 4)
@@ -371,3 +421,182 @@ class DescribeConfirmAndCachePooledResults:
             ('g1', GremlinResultStatus.SURVIVED),
             ('g2', GremlinResultStatus.ZAPPED),
         ]
+
+
+def _collect_batches(
+    batches: Iterator[list[WorkerResult]] | list[list[WorkerResult]], gremlin_session: GremlinSession
+) -> tuple[list[GremlinResult], set[str]]:
+    ids = ['g1', 'g2', 'g3']
+    return _collect_batch_results(
+        batches,
+        {gremlin_id: _gremlin(gremlin_id) for gremlin_id in ids},
+        {gremlin_id: _tests_for(gremlin_id) for gremlin_id in ids},
+        gremlin_session,
+    )
+
+
+@pytest.mark.small
+class DescribeCollectBatchResults:
+    def it_caches_final_verdicts_from_every_batch(
+        self, gremlin_session: GremlinSession, cache: IncrementalCache, cache_calls: list[str]
+    ) -> None:
+        unconfirmed, cached = _collect_batches(
+            [
+                [WorkerResult('g1', GremlinResultStatus.SURVIVED)],
+                [WorkerResult('g2', GremlinResultStatus.ZAPPED, killing_test='tests/test_a.py::test_a')],
+            ],
+            gremlin_session,
+        )
+
+        assert cached == {'g1', 'g2'}
+        assert sorted(cache_calls) == ['g1', 'g2']
+        assert [(r.gremlin.gremlin_id, r.status) for r in unconfirmed] == [
+            ('g1', GremlinResultStatus.SURVIVED),
+            ('g2', GremlinResultStatus.ZAPPED),
+        ]
+        cache.flush.assert_called_once_with()  # type: ignore[attr-defined]
+
+    def it_returns_a_timeout_unconfirmed_and_uncached(
+        self, gremlin_session: GremlinSession, cache_calls: list[str]
+    ) -> None:
+        unconfirmed, cached = _collect_batches([[WorkerResult('g1', GremlinResultStatus.TIMEOUT)]], gremlin_session)
+
+        assert cached == set()
+        assert cache_calls == []
+        assert [(r.gremlin.gremlin_id, r.status) for r in unconfirmed] == [('g1', GremlinResultStatus.TIMEOUT)]
+
+    def it_does_not_cache_a_collection_kill_before_it_is_confirmed(
+        self, gremlin_session: GremlinSession, cache_calls: list[str]
+    ) -> None:
+        unconfirmed, cached = _collect_batches(
+            [[WorkerResult('g1', GremlinResultStatus.ZAPPED, killing_test=COLLECTION_KILLING_TEST)]], gremlin_session
+        )
+
+        assert cached == set()
+        assert cache_calls == []
+        assert [r.gremlin.gremlin_id for r in unconfirmed] == ['g1']
+
+    def it_skips_a_worker_result_for_an_unknown_gremlin(
+        self, gremlin_session: GremlinSession, cache_calls: list[str]
+    ) -> None:
+        unconfirmed, cached = _collect_batches(
+            [[WorkerResult('unknown', GremlinResultStatus.SURVIVED), WorkerResult('g1', GremlinResultStatus.SURVIVED)]],
+            gremlin_session,
+        )
+
+        assert cached == {'g1'}
+        assert cache_calls == ['g1']
+        assert [r.gremlin.gremlin_id for r in unconfirmed] == ['g1']
+
+    def it_ignores_an_idle_tick_batch_that_holds_no_results(
+        self, gremlin_session: GremlinSession, cache_calls: list[str]
+    ) -> None:
+        unconfirmed, cached = _collect_batches(
+            [[], [WorkerResult('g1', GremlinResultStatus.SURVIVED)], []], gremlin_session
+        )
+
+        assert cached == {'g1'}
+        assert cache_calls == ['g1']
+        assert [r.gremlin.gremlin_id for r in unconfirmed] == ['g1']
+
+    def it_flushes_the_cache_when_a_later_batch_is_interrupted(
+        self, gremlin_session: GremlinSession, cache: IncrementalCache, cache_calls: list[str]
+    ) -> None:
+        def interrupted_after_one_batch() -> Iterator[list[WorkerResult]]:
+            yield [WorkerResult('g1', GremlinResultStatus.SURVIVED)]
+            raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            _collect_batches(interrupted_after_one_batch(), gremlin_session)
+
+        assert cache_calls == ['g1']
+        cache.flush.assert_called_once_with()  # type: ignore[attr-defined]
+
+    def it_closes_the_batch_source_when_an_interrupt_lands_between_yields(
+        self, gremlin_session: GremlinSession
+    ) -> None:
+        closed: list[bool] = []
+
+        def suspended_between_batches() -> Iterator[list[WorkerResult]]:
+            try:
+                yield [WorkerResult('g1', GremlinResultStatus.SURVIVED)]
+                yield [WorkerResult('g2', GremlinResultStatus.SURVIVED)]
+            finally:
+                closed.append(True)
+
+        with (
+            patch.object(plugin, '_cache_final_worker_result', side_effect=KeyboardInterrupt),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            _collect_batches(suspended_between_batches(), gremlin_session)
+
+        assert closed == [True]
+
+    @pytest.mark.usefixtures('cache_calls')
+    def it_flushes_the_cache_when_closing_the_batches_raises(
+        self, gremlin_session: GremlinSession, cache: IncrementalCache
+    ) -> None:
+        class BatchesWhoseCloseIsInterrupted:
+            def __iter__(self) -> Iterator[list[WorkerResult]]:
+                yield [WorkerResult('g1', GremlinResultStatus.SURVIVED)]
+                raise KeyboardInterrupt
+
+            def close(self) -> None:
+                raise KeyboardInterrupt  # a second Ctrl-C lands while the workers are being killed
+
+        with pytest.raises(KeyboardInterrupt):
+            _collect_batches(BatchesWhoseCloseIsInterrupted(), gremlin_session)  # type: ignore[arg-type]
+
+        cache.flush.assert_called_once_with()  # type: ignore[attr-defined]
+
+    def it_flushes_on_the_interval_after_a_batch_while_the_run_continues(
+        self, gremlin_session: GremlinSession, cache: IncrementalCache, cache_calls: list[str]
+    ) -> None:
+        flushes_before_second_batch: list[int] = []
+
+        def two_batches() -> Iterator[list[WorkerResult]]:
+            yield [WorkerResult('g1', GremlinResultStatus.SURVIVED)]
+            flushes_before_second_batch.append(cache.flush.call_count)  # type: ignore[attr-defined]
+            yield [WorkerResult('g2', GremlinResultStatus.SURVIVED)]
+
+        flusher = PeriodicFlusher(cache.flush, every_results=100, every_seconds=0.0)
+        with patch.object(plugin, '_cache_flusher_for', return_value=flusher):
+            _collect_batches(two_batches(), gremlin_session)
+
+        assert cache_calls == ['g1', 'g2']
+        assert flushes_before_second_batch == [1]
+
+    @pytest.mark.usefixtures('cache_calls')
+    def it_does_not_flush_the_cache_when_caching_is_off(
+        self, gremlin_session: GremlinSession, cache: IncrementalCache
+    ) -> None:
+        gremlin_session.cache_enabled = False
+
+        _collect_batches([[WorkerResult('g1', GremlinResultStatus.SURVIVED)]], gremlin_session)
+
+        cache.flush.assert_not_called()  # type: ignore[attr-defined]
+
+
+@pytest.mark.small
+class DescribeCloseIfClosable:
+    def it_closes_a_source_that_has_a_close_method(self) -> None:
+        source = MagicMock(spec=['close'])
+
+        plugin._close_if_closable(source)
+
+        source.close.assert_called_once_with()
+
+    def it_leaves_a_list_alone(self) -> None:
+        batches: list[list[WorkerResult]] = [[WorkerResult('g1', GremlinResultStatus.SURVIVED)]]
+
+        plugin._close_if_closable(batches)
+
+        assert batches == [[WorkerResult('g1', GremlinResultStatus.SURVIVED)]]
+
+    def it_ignores_a_close_attribute_that_is_not_callable(self) -> None:
+        source = MagicMock(spec=[])
+        source.close = 'not callable'
+
+        plugin._close_if_closable(source)
+
+        assert source.close == 'not callable'

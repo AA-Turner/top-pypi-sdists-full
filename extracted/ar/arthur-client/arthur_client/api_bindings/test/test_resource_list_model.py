@@ -111,6 +111,7 @@ class TestResourceListModel(unittest.TestCase):
                             capabilities = arthur_client.api_bindings.models.data_plane_capabilities.DataPlaneCapabilities(
                                 gen_ai_enabled = True, 
                                 discovery_source_test = True, 
+                                onboarding_analysis = True, 
                                 agent_task_sync = True, ), ), 
                         agent_id = '', 
                         project_name = '', 
@@ -200,6 +201,7 @@ class TestResourceListModel(unittest.TestCase):
                             capabilities = arthur_client.api_bindings.models.data_plane_capabilities.DataPlaneCapabilities(
                                 gen_ai_enabled = True, 
                                 discovery_source_test = True, 
+                                onboarding_analysis = True, 
                                 agent_task_sync = True, ), ), 
                         agent_id = '', 
                         project_name = '', 

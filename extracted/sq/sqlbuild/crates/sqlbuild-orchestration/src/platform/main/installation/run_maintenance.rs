@@ -3,8 +3,9 @@
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
-use uuid::Uuid;
 
+use crate::health::main::control_outage::control_outage;
+use crate::health::models::ServerHealth;
 use crate::platform::_helpers::maintenance::retention::{
     reclaim_sqlite_space, retain, wal_checkpoint,
 };
@@ -16,7 +17,7 @@ use crate::webhooks::models::{Webhook, WebhookSource};
 
 /// Only this server's security-audit sinks acknowledge; `report` hears each new retained count.
 pub async fn run_maintenance(
-    (store, replica_id): (&ControlStore, Uuid),
+    (store, server): (&ControlStore, &ServerHealth),
     (retention, sinks): (RetentionPolicies, &[Webhook]),
     (report, mut shutdown): (impl Fn(i64), watch::Receiver<bool>),
 ) -> Result<(), ControlError> {
@@ -28,9 +29,9 @@ pub async fn run_maintenance(
     let mut reported = 0;
     let mut retained_at: Option<Instant> = None;
     while !*shutdown.borrow() {
-        match scan_health(store, replica_id, &shutdown).await {
+        match scan_health(store, server, &shutdown).await {
             Ok(()) => {}
-            Err(error) if error.transient() => {}
+            Err(error) if control_outage(&error) => {}
             Err(error) => return Err(error),
         }
         if retained_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
@@ -41,19 +42,19 @@ pub async fn run_maintenance(
                     }
                     reported = retained;
                 }
-                Err(error) if error.transient() => {}
+                Err(error) if control_outage(&error) => {}
                 Err(error) => return Err(error),
             }
             match reclaim_sqlite_space(store).await {
                 Ok(_) => {}
-                Err(error) if error.transient() => {}
+                Err(error) if control_outage(&error) => {}
                 Err(error) => return Err(error),
             }
             retained_at = Some(Instant::now());
         }
         match wal_checkpoint(store).await {
             Ok(()) => {}
-            Err(error) if error.transient() => {}
+            Err(error) if control_outage(&error) => {}
             Err(error) => return Err(error),
         }
         tokio::select! {

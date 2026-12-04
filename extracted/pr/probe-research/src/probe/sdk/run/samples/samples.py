@@ -4,37 +4,48 @@ attempts, compute phases), journaled to the outbox and sent as `/samples/batch`;
 
 from __future__ import annotations
 
-import math
 import os
-import re
 import threading
+from functools import partial
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...routes import WriteOp, path_for
+from ..losses import LossKind
 from .attempts import AttemptBeats
 from .barrier import wait_for_last_seals
-from .bundles import Bundle, Bundles, SealedBundle, get_artifact_kind
-from .phases import SPANS_MAX, Phase, build_phase_spans
+from .bundles import Bundles, SealedBundle
+from .file_uploads import FileUploads
+from .phases import Phase, send_phase_spans
 from .points import PointWriter
-from .prepare import PartPreparer, PendingBlob, PreparedPart, upload_spill
-from ....generated.samples import MAX_ACTIVITY_CHARS, AttemptKind, AttemptOutcome, AttemptProgress, PartRole
+from .prepare import PartPreparer, PendingBlob, PreparedPart
+from ....generated.samples import AttemptKind, AttemptOutcome, AttemptProgress, PartRole
 from ....generated.samples.capture import MAX_REFUSAL_CHARS, CaptureField
 from ....generated.samples.result import to_verdict
-from .wire import (
+from .wire import (  # PASS_MARK_ENV, read_env_pass_mark: `samples.read_env_pass_mark` stays importable
+    ITEM_MAX_BYTES,
     MAX_LOG_TAIL_BYTES,
+    PASS_MARK_ENV,
     PLAN_CAPTURE_FIELD,
     PLAN_FIELD,
     PLAN_FIELDS,
     BatchList,
+    ItemTooLarge,
+    cut_activity,
+    count_lost_writes, count_dropped_writes,
     cut_tail,
+    find_final_seal,
+    fit_part,
+    fit_seal,
     get_known_turn_capture,
     is_judged_by_mark,
     measure_bytes,
-    strip_turn_capture,
+    read_env_pass_mark,
+    scrub_text,
+    split_unsupported,
+    to_storable_text,
     to_wire_item,
     to_wire_plan,
     warn_turn_capture,
@@ -51,7 +62,8 @@ OP_MAX_ITEMS = 1_000
 OP_MAX_BYTES = 4 * 1024 * 1024
 #: Parts held for one step's bundles before the step's bundles close early (memory bound).
 WAITING_MAX = 5_000
-_SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
+#: Seconds a part may wait on its step's bundles before they close early (S1): a kill loses at most this much.
+HOLD_MAX_SECONDS = 30.0
 #: A start's own facts (`AttemptStart`); the rest of a start's fields ride the part (host, engine, sandbox_id, ...).
 START_FIELDS = ("started_at", "group_key", "scheduled_step", "weight_version", "try_number", "retry_of", "command_id")
 #: How a canceled attempt's framework may say it ended; the claimed cancel makes each of these `canceled`.
@@ -59,9 +71,6 @@ _CANCEL_ENDINGS = frozenset({AttemptOutcome.ERROR, AttemptOutcome.ABORTED, Attem
                              AttemptOutcome.CANCELED})
 #: `PROBE_LIVE_PROXY` values that turn the rollout proxy off: `live_url` then hands out the upstream URL.
 _PROXY_OFF = frozenset({"0", "false", "off", "no"})
-#: A run's pass mark from the job's environment (D22): the reward a rollout with no check of its own passes at, sent
-#: as the plan's `default_reward_max`, which only fills a run with no mark yet. A `reward_max` in code wins.
-PASS_MARK_ENV = "PROBE_PASS_MARK"
 
 
 def _get_now() -> str:
@@ -78,9 +87,10 @@ class RunSamples:
         self.failures = 0
         self._warned: set[str] = set()
         self._lock = threading.RLock()
-        folder = Path(_get_spool_folder(run)) / "sample-bundles" / str(run.id) / _SAFE_NAME.sub("_", producer)
-        self._bundles = Bundles(folder, upload=self._upload_bundle)
-        self._preparer = PartPreparer(self._bundles, scrub=_scrub_text, upload_text=self._upload_text,
+        self._files = FileUploads(run, producer, self._record_failure)
+        self._bundles = Bundles(self._files.folder, upload=self._files.upload_bundle)
+        self._preparer = PartPreparer(self._bundles, scrub=scrub_text, upload_text=self._files.upload_text,
+                                      losses=run.losses, spill_folder=self._files.folder,
                                       is_turn_capture_supported=self._is_turn_capture_supported,
                                       warn_stripped=self._warn_turn_capture)  # fmt: skip
         self._beats = AttemptBeats(send_held=self._send_held_beat)
@@ -92,6 +102,8 @@ class RunSamples:
         self._is_proxy_broken = False
         self._final_keys: dict[int, set[str]] = {}
         self._waiting: dict[int | None, list[dict]] = {}
+        #: One timer per step with parts waiting: it closes the step's bundles once the first has waited too long.
+        self._hold_timers: dict[int | None, threading.Timer] = {}
         #: Bundles a step closed before its seal (too many parts held): the seal declares them too.
         self._early_bundles: dict[int | None, list[SealedBundle]] = {}
         #: What each step's seals declared so far: a re-seal repeats it plus what came since.
@@ -136,6 +148,16 @@ class RunSamples:
         category: its first line, ≤200 chars, is kept), a generator part `sampling` (a dict of engine sampling params
         or a `SamplingSettings`: temperature, top_p, top_k and the token cap are kept)."""
         return self._guard("log", self._log_parts, samples, role, step) or 0
+
+    def log_acknowledged(self, samples: Iterable[Any], *, role: str, step: int | None = None) -> bool:
+        """`log`, sent now: True only on the server's answer for every part (one not sent now is journaled)."""
+        parts, acks, failures = list(samples), [], self.failures
+        taken = self._guard("log_acknowledged", self._log_parts, parts, role, step, acks)
+        return taken == len(parts) and all(acks) and self.failures == failures
+
+    def release_held(self, step: int | None) -> None:
+        """Journal now ``step``'s held parts, closing its bundles early (a Harbor trial ends long before its step)."""
+        self._guard("release_held", self._release_waiting, step)
 
     def log_hardware(self, sample_key: str, readings) -> None:
         """GPU observations for exactly this sample key and write epoch, through the durable hardware rail."""
@@ -213,7 +235,7 @@ class RunSamples:
         ``is_output_visible`` ride every later beat; a new phase without a limit drops the old one."""
 
         def send() -> None:
-            changes = {"phase": phase, "turns": turns, "tokens": tokens, "activity": _cut_activity(activity),
+            changes = {"phase": phase, "turns": turns, "tokens": tokens, "activity": cut_activity(activity),
                        "last_progress_at": last_progress_at, "phase_limit_s": phase_limit_s,
                        "is_output_visible": is_output_visible}
             # Checked before the snapshot takes it: a bad value kept there would fail every later beat.
@@ -394,8 +416,8 @@ class RunSamples:
 
     def seal(self, step: int, *, sent: int | None = None, dropped: Mapping[str, int] | None = None) -> None:
         """This producer is done with ``step``: the final samples it sent (counted here unless
-        given), drops it only counted (by reason), and the step's bundles, closed and uploaded."""
-        self._guard("seal", self._send_seal, step, sent, dropped)
+        given), drops it only counted (by reason), and the step's bundles, closed and uploaded. Never at or below a resume point (C-4)."""
+        self._run.is_resumed_step(step) or self._guard("seal", self._send_seal, step, sent, dropped)
 
     def commit(self, step: int, *, consumed_at: datetime | str | None = None) -> None:
         """The optimizer step ``step`` succeeded: its consumed samples read `trained`."""
@@ -472,12 +494,13 @@ class RunSamples:
     def record_phases(self, step: int, phases: Iterable[Phase | Mapping[str, Any]]) -> None:
         """What each rank did during ``step`` (rollout, train, weight sync, eval), as `phase` spans
         in ONE spans POST."""
-        self._guard("record_phases", self._send_phases, step, list(phases))
+        self._guard("record_phases", send_phase_spans, self._run, step, list(phases))
 
     def wait_for_producers(self, *, timeout: float | None = None) -> bool:
         """The owner's close barrier: wait (default `PROBE_SAMPLES_CLOSE_WAIT`, 120 s) until capture
         shows every declared producer's last seal received. True when it did."""
-        result = self._guard("wait_for_producers", self._wait_for_seals, timeout)
+        result = self._guard("wait_for_producers", partial(wait_for_last_seals, timeout=timeout),
+                             lambda: self._run._client.get_sample_capture(self._run.id))
         return bool(result)
 
     def close(self) -> None:
@@ -502,16 +525,9 @@ class RunSamples:
         warn_turn_capture(names, was_sent=False)
 
     def _take_unsupported(self, given: Any) -> dict[str, str]:
-        """`plan(unsupported=)`'s valid entries (a `CaptureField` and a reason); the rest left out with one warning,
-        never the whole plan."""
-        kept: dict[str, str] = {}
-        left_out: list[str] = []
-        for name, why in dict(given).items():
-            reason = " ".join(str(why or "").split())[:MAX_REFUSAL_CHARS]
-            if str(name) in {field.value for field in CaptureField} and reason:
-                kept[str(name)] = reason
-            else:
-                left_out.append(str(name))
+        """`plan(unsupported=)`'s valid entries (`split_unsupported`); the rest left out with one warning, never the
+        whole plan."""
+        kept, left_out = split_unsupported(given)
         if left_out and "plan unsupported" not in self._warned:
             self._warned.add("plan unsupported")
             _diagnostics.warn(
@@ -617,7 +633,7 @@ class RunSamples:
             if root._live is None:
                 from .live import LiveSamples
 
-                root._live = LiveSamples(self._run, _scrub_text)
+                root._live = LiveSamples(self._run, scrub_text)
             return root._live
 
     def _register(self, what: str, kind: str, handler: CommandHandler | None) -> None:
@@ -697,7 +713,7 @@ class RunSamples:
         if error_message is not None:
             part["error_message"] = error_message
         if log_text:
-            part.setdefault("log_tail", cut_tail(log_text, MAX_LOG_TAIL_BYTES)[0])
+            part.setdefault("log_tail", cut_tail(to_storable_text(log_text), MAX_LOG_TAIL_BYTES)[0])
         part["end"] = end
         part = self._beats.fill_task(part, PartRole.ATTEMPT)
         self._beats.forget(key)
@@ -726,28 +742,27 @@ class RunSamples:
                       else "an ask it cannot do is refused with the generic reason" if what == "refuse"
                       else "its samples call the model server directly" if what == "live_url"
                       else "`probe episodes live` misses those samples" if what.startswith("attempt_")
-                      else "the run's capture will answer 'no'")  # fmt: skip
+                      else "that item was left out (a final sample still counts in its step's seal)")
             _diagnostics.warn(
                 f"probe: run.samples.{what} could not record ({type(exc).__name__}: {exc}); "
                 f"training continues, and {effect}. Later failures of this call are counted, not shown."
             )
 
-    def _log_parts(self, samples: Iterable[Any], role: str, step: int | None) -> int:
-        tasks: list[dict] = []
+    def _log_parts(self, samples: Iterable[Any], role: str, step: int | None, acks: list | None = None) -> int:
+        tasks: list[PreparedPart] = []
         ready: list[dict] = []
         blobs: list[PendingBlob] = []
         taken = 0
         with self._lock:
-            for sample in samples:
-                prepared = self._prepare_one(sample, role, step)
-                if prepared is None:
+            for sample in samples:  # C-4: a relaunch's re-sent step is dropped (counted) before it is prepared
+                if self._run.is_resumed_sample(sample, step) or (prepared := self._prepare_one(sample, role, step)) is None:
                     continue
                 taken += 1
                 blobs.extend(prepared.blobs)
                 if prepared.task is not None:
-                    tasks.append(prepared.task)
+                    tasks.append(prepared)
                 if prepared.is_waiting_for_bundles:
-                    self._waiting.setdefault(prepared.part.get("seal_step"), []).append(prepared.part)
+                    self._hold_part(prepared.part)
                 else:
                     ready.append(prepared.part)
             crowded = [step for step, parts in self._waiting.items() if len(parts) >= WAITING_MAX]
@@ -755,16 +770,36 @@ class RunSamples:
         # or a Harbor hook's live write. A text that could not be stored leaves its part's row without it.
         for exc in self._preparer.store_blobs(blobs):
             self._record_failure("log", exc)
-        self._send({BatchList.TASKS: tasks, BatchList.SAMPLES: ready})
+        is_sent = self._send_parts(tasks, ready, should_ack=acks is not None)
+        if acks is not None:  # sent now and answered; a held part reads False
+            acks.append(is_sent and len(ready) == taken)
         for crowded_step in crowded:
             self._release_waiting(crowded_step)
         return taken
+
+    def _send_parts(self, tasks: list[PreparedPart], ready: list[dict], *, should_ack: bool = False) -> bool:
+        """Journal the new tasks, then the parts. A task reads sent only once its item passed and its op was taken
+        (C-6); else the next part of that task carries it again. One its check refused is never tried again."""
+        checked, passed, refused, is_taken = [], [], [], False
+        try:
+            for prepared in tasks:
+                items = self._check_items({BatchList.TASKS: [prepared.task]})
+                (passed if items else refused).append(prepared.task_identity)
+                checked += items
+            is_taken = self._write_items(checked + self._check_items({BatchList.SAMPLES: ready}),
+                                         should_ack=should_ack)
+            if not is_taken and ready and not should_ack:  # acked: False is journaled for later, not lost
+                self._record_failure("log", RuntimeError("the outbox could not take the write"))
+        finally:
+            self._preparer.settle_tasks([task.task_identity for task in tasks], refused + (passed if is_taken else []))
+        return is_taken
 
     def _prepare_one(self, sample: Any, role: str, step: int | None) -> PreparedPart | None:
         try:
             prepared = self._preparer.prepare(self._beats.fill_task(sample, role), role=role, seal_step=step)
         except Exception as exc:  # noqa: BLE001 -- one bad sample never costs the rest
             self._record_failure("log", exc)
+            self._count_part_dropped(sample, role, step, "the part could not be prepared")
             return None
         self._check_verdict(prepared.part)
         return prepared
@@ -773,6 +808,7 @@ class RunSamples:
         """One seal per (step, producer) on the server: sealing a step again (an eval pass at a
         train step) declares the totals so far, never only what came since."""
         with self._lock:
+            self._stop_hold_timer(step)
             sealed = self._early_bundles.pop(step, []) + self._bundles.close_step(step)
             parts = self._drop_unsealed_refs(self._waiting.pop(step, []))
         checked = self._check_items({BatchList.SAMPLES: parts})
@@ -785,14 +821,37 @@ class RunSamples:
                 if count:
                     totals["dropped"][str(reason)] = totals["dropped"].get(str(reason), 0) + int(count)
             totals["bundles"].extend(bundle.to_wire() for bundle in sealed)
-            seal = {"step": step, "sent": totals["sent"], "dropped": dict(totals["dropped"]),
-                    "bundles": list(totals["bundles"])}
+            seal, left_off = fit_seal({"step": step, "sent": totals["sent"], "dropped": dict(totals["dropped"]),
+                                       "bundles": list(totals["bundles"])})  # fmt: skip
+            self._run.losses.add(LossKind.SAMPLE_FILES, left_off - totals.get("left_off", 0),
+                                 "left off their step's seal (over the 900 KiB item cap): capture does not check them")
+            totals["left_off"] = left_off  # bundles only grow: count each left off once
         self._write_items(checked + self._check_items({BatchList.SEALS: [seal]}))
 
+    def _hold_part(self, part: dict) -> None:
+        """Hold a part until its step's bundles close; the step's first held part starts the hold timer. Under
+        `self._lock`."""
+        step = part.get("seal_step")
+        self._waiting.setdefault(step, []).append(part)
+        held = self._hold_timers.get(step)
+        if held is None or not held.is_alive():  # not alive: a forked child inherits the timer, never its thread
+            timer = threading.Timer(HOLD_MAX_SECONDS, self._guard, ("log", self._release_waiting, step))
+            timer.daemon = True
+            timer.name = "probe-samples-hold"
+            self._hold_timers[step] = timer
+            timer.start()
+
+    def _stop_hold_timer(self, step: int | None) -> None:
+        """Under `self._lock`. A timer already firing finds the step released and journals nothing."""
+        timer = self._hold_timers.pop(step, None)
+        if timer is not None:
+            timer.cancel()
+
     def _release_waiting(self, step: int | None) -> None:
-        """Close a step's bundles early (too many parts held, or the run closing) and journal the
+        """Close a step's bundles early (too many parts held, held too long, or the run closing) and journal the
         parts that waited on them; the step's seal later declares what is still open then."""
         with self._lock:
+            self._stop_hold_timer(step)
             closed = self._bundles.close_step(step)
             self._early_bundles.setdefault(step, []).extend(closed)
             parts = self._drop_unsealed_refs(self._waiting.pop(step, []))
@@ -814,60 +873,67 @@ class RunSamples:
             if self._root is self:
                 self._guard("plan", self._send_pass_mark, self._has_unjudged)
 
-    @staticmethod
-    def _drop_unsealed_refs(parts: list[dict]) -> list[dict]:
-        """A bundle that could not be read back has no sha256: its refs are dropped, not sent."""
+    def _drop_unsealed_refs(self, parts: list[dict]) -> list[dict]:
+        """A bundle that could not be read back has no sha256: its refs are dropped, not sent, and counted (C-10)."""
         for part in parts:
             for name in ("log", "tokens", "trainer_tokens"):
                 ref = part.get(name)
                 if isinstance(ref, dict) and not ref.get("sha256"):
                     part.pop(name)
+                    self._run.losses.add(LossKind.SAMPLE_FIELDS, detail=f"{name} left out: its bundle was unreadable")
         return parts
 
-    def _send(self, lists: Mapping[str, list]) -> None:
-        self._write_items(self._check_items(lists))
+    def _send(self, lists: Mapping[str, list], *, should_ack: bool = False) -> bool:
+        return self._write_items(self._check_items(lists), should_ack=should_ack)
 
-    def _check_items(self, lists: Mapping[str, list]) -> list[tuple[str, dict]]:
-        """Each item checked against its contract model, in order; one that fails is dropped alone
-        and counted. A final part is counted toward its seal here, when it is sent."""
-        checked: list[tuple[str, dict]] = []
+    def _check_items(self, lists: Mapping[str, list]) -> list[tuple[str, dict, int]]:
+        """Each item checked against its contract model, in order, with its size; one that fails is dropped alone and
+        counted (a final part in its seal too, C-2). A final part is counted toward its seal here, when it is sent."""
+        checked: list[tuple[str, dict, int]] = []
         for name, values in lists.items():
             for item in values or ():
                 try:
                     wire, model = self._to_wire_item(BatchList(name), item)
+                    size = measure_bytes(wire)
+                    if size > ITEM_MAX_BYTES:  # a part was fitted in `_to_wire_item`: never 413 the whole op
+                        raise ItemTooLarge(f"a {name} item over {ITEM_MAX_BYTES:,} bytes")
                 except Exception as exc:  # noqa: BLE001 -- one bad item never costs the rest
                     self._record_failure(f"log {name}" if name != BatchList.SAMPLES else "log", exc)
+                    why = "was over the 900 KiB item cap" if isinstance(exc, ItemTooLarge) else "did not fit the contract"
+                    if name == BatchList.SAMPLES:
+                        self._count_part_dropped(item, None, None, f"the part {why}")
+                    else:
+                        self._run.losses.add(LossKind.WRITES, detail=f"a {name} item {why}")
                     continue
                 if name == BatchList.SAMPLES:
                     self._count_part_sent(model)
                 elif name == BatchList.TASKS and getattr(model, "reward_max", None) is not None:
                     self._root._has_task_mark = True
-                checked.append((str(name), wire))
+                checked.append((str(name), wire, size))
         return checked
 
     def _to_wire_item(self, name: BatchList, item: dict) -> tuple[dict, Any]:
-        """`to_wire_item`; a part the turn capture fields alone make invalid goes without them (A3: the new fields
-        never cost the sample, its reward included), warned once naming them. Raises what the check raised."""
-        try:
+        """`to_wire_item`; a part goes without what fails or is too big (`fit_part`, D20), counted, warned once."""
+        if name != BatchList.SAMPLES:
             return to_wire_item(name, item)
-        except Exception as first:
-            if name != BatchList.SAMPLES:
-                raise
-            trial = dict(item)
-            names = strip_turn_capture(trial)
-            if not names:
-                raise
-            try:
-                wire_model = to_wire_item(name, trial)
-            except Exception:  # noqa: BLE001 -- still invalid without them: the first error is the one to tell
-                raise first from None
-        if "turn capture invalid" not in self._warned:
-            self._warned.add("turn capture invalid")
-            _diagnostics.warn(
-                f"probe: a sample's {', '.join(names)} did not fit the sample contract, so the sample was sent "
-                "without them (its reward and the rest kept). Later ones are not shown."
-            )
-        return wire_model
+        wire, model, stripped, left_out = fit_part(item)
+        for field, why in left_out.items():
+            self._run.losses.add(LossKind.SAMPLE_FIELDS, detail=f"{field.split('.')[0]} left out: {why}")
+        names = [*stripped, *left_out]
+        if names and "fields left out" not in self._warned:
+            self._warned.add("fields left out")
+            _diagnostics.warn(f"probe: a sample's {', '.join(names)} did not fit the sample contract or its size cap, "
+                              "so the sample was sent without them (its reward and the rest kept). Later ones are not "
+                              "shown.")  # fmt: skip
+        return wire, model
+
+    def _count_part_dropped(self, part: Any, role: str | None, step: int | None, why: str) -> None:
+        """A part left out before its write, counted; a final one in its seal's `sent` too: capture reads it (C-2)."""
+        self._run.losses.add(LossKind.SAMPLES, detail=why)
+        found = find_final_seal(part, role, step)
+        if found is not None:
+            with self._lock:
+                self._final_keys.setdefault(found[0], set()).add(found[1])
 
     def _count_part_sent(self, part) -> None:
         """A final part counts toward its seal step; a finished attempt's held beat is dropped."""
@@ -879,32 +945,35 @@ class RunSamples:
         if part.role is PartRole.GENERATOR:
             self._beats.forget(part.key)
 
-    def _write_items(self, items: list[tuple[str, dict]]) -> None:
-        """Journal ``items`` as ops of at most `OP_MAX_ITEMS` items and `OP_MAX_BYTES`, then send a mark still owed
-        (or warn there is none): after them, so a full outbox loses the mark (sent again later), never the rollouts."""
+    def _write_items(self, items: list[tuple[str, dict, int]], *, should_ack: bool = False) -> bool:
+        """Journal ``items`` (each with its size) as ops of at most `OP_MAX_ITEMS` items and `OP_MAX_BYTES`, then send
+        a mark still owed (or warn there is none): after them, so a full outbox loses the mark (sent again later), never
+        the rollouts. True when every op was taken (H6; ``should_ack``: sent now and answered)."""
         if not items:
-            return
-        is_unjudged = any(name == BatchList.SAMPLES and is_judged_by_mark(item) for name, item in items)
+            return True
+        is_unjudged = any(name == BatchList.SAMPLES and is_judged_by_mark(item) for name, item, _size in items)
         body: dict[str, list] = {}
-        is_owed, count, size = False, 0, 0  # an op delivered unjudged rewards: owed at close should a later op raise
+        is_owed, is_taken, count, size = False, True, 0, 0  # owed: an op delivered unjudged rewards, should one raise
         try:
-            for name, item in items:
-                weight = measure_bytes(item)
+            for name, item, weight in items:
                 if count and (count + 1 > OP_MAX_ITEMS or size + weight > OP_MAX_BYTES):
-                    is_owed |= self._write_op(body) and any(map(is_judged_by_mark, body.get(BatchList.SAMPLES, ())))
+                    is_op_taken = self._write_op(body, should_ack=should_ack)
+                    is_taken &= is_op_taken
+                    is_owed |= is_op_taken and any(map(is_judged_by_mark, body.get(BatchList.SAMPLES, ())))
                     body, count, size = {}, 0, 0
                 body.setdefault(name, []).append(item)
                 count += 1
                 size += weight
-            self._write_op(body)
+            is_taken &= self._write_op(body, should_ack=should_ack)
             is_owed = is_unjudged  # as main once the batch returned: every reward in it
         finally:  # at the batch's end, never mid-batch: a close never sends ahead of the batch's later ops
             if is_owed:
                 self._root._has_unjudged = True  # only ever set to True: a concurrent batch never writes a stale False
         if is_unjudged or self._root._is_code_mark_due:  # this batch's own: a judged batch never sends the env's mark
             self._guard("plan", self._send_pass_mark, is_unjudged)
+        return is_taken
 
-    def _write_op(self, lists: dict[str, list], *, plan: dict | None = None) -> bool:
+    def _write_op(self, lists: dict[str, list], *, plan: dict | None = None, should_ack: bool = False) -> bool:
         """Journal (or send) one op; False when the client lost it (its `lost_writes` moved: a drop, a refused append).
         Another thread's loss may read as this one's (only a resend); a later 4xx dead letter reads as taken."""
         run = self._run
@@ -914,87 +983,17 @@ class RunSamples:
         if plan is not None:
             body[PLAN_FIELD] = plan
         run._progress.bump()
-        lost = _count_lost_writes(run._client)
+        if should_ack:  # sent now: True only on the server's answer (a failed send is journaled, a 4xx raises)
+            return run._client.write("POST", path_for(WriteOp.SAMPLES, run.id), body, strict=False, sync=True,
+                                     raise_permanent=True) is not None
+        lost, dropped = count_lost_writes(run._client), count_dropped_writes(run._client)
         run._client.write("POST", path_for(WriteOp.SAMPLES, run.id), body, strict=False)
-        return _count_lost_writes(run._client) == lost
-
-    def _send_phases(self, step: int, phases: list) -> None:
-        from ..metrics.spans import _span_id_for
-
-        run = self._run
-        spans = build_phase_spans(
-            step, phases, epoch=run.write_epoch or 1, make_id=lambda key: _span_id_for(run.id, "phase", key)
-        )
-        for start in range(0, len(spans), SPANS_MAX):
-            body = run._stamp_writer({"spans": spans[start:start + SPANS_MAX]})
-            run._client.write("POST", path_for(WriteOp.SPANS, run.id), body, strict=False, blocking=False)
-
-    def _wait_for_seals(self, timeout: float | None) -> bool:
-        client = self._run._client
-        return wait_for_last_seals(lambda: client.get_sample_capture(self._run.id), timeout=timeout)
-
-    def _upload_bundle(self, bundle: Bundle) -> None:
-        kind = get_artifact_kind(bundle.kind)
-        name = f"{kind}-{_SAFE_NAME.sub('_', self.producer)}-step{bundle.step}-p{bundle.part}.gz"
-        meta = {"sample_bundle": {"producer": self.producer, "step": bundle.step, "members": bundle.members}}
-        self._guard(
-            "upload_bundle",
-            lambda: self._run.log_artifact(
-                name,
-                path=str(bundle.path),
-                kind=kind,
-                content_type="application/gzip",
-                step_index=bundle.step,
-                meta=meta,
-                strict=False,
-            ),
-        )
-
-    def _upload_text(self, path: Path, sha256: str, size: int) -> None:
-        upload_spill(self._run, (path, sha256, size))
-
-
-def read_env_pass_mark() -> tuple[float | None, bool]:
-    """`PROBE_PASS_MARK` as (its finite number or None, whether it is set but is not one). Unset or blank: no mark,
-    nothing wrong (the run states no mark)."""
-    text = os.environ.get(PASS_MARK_ENV, "").strip()
-    if not text:
-        return None, False
-    try:
-        mark = float(text)
-    except ValueError:
-        return None, True
-    return (mark, False) if math.isfinite(mark) else (None, True)
-
-
-def _count_lost_writes(client: Any) -> int:
-    """The writes this client lost so far (`lost_writes`); 0 for a client that does not count them."""
-    count = getattr(client, "lost_writes", 0)
-    return count if isinstance(count, int) else 0
+        is_taken = count_lost_writes(run._client) == lost
+        parts = 0 if is_taken else len(lists.get(BatchList.SAMPLES) or ())
+        run.losses.add(LossKind.SAMPLES, parts, "the outbox could not take their write")  # as parts, never a write too
+        run.losses.mark_drops_counted(min(1, count_dropped_writes(run._client) - dropped) if parts else 0)  # this op
+        return is_taken
 
 
 def _to_iso(value: datetime | str | None) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else value
-
-
-def _cut_activity(activity: str | None) -> str | None:
-    """The activity line, scrubbed, at most 512 characters (keeping its start: the tool and its command)."""
-    if not activity:
-        return None
-    return _scrub_text(" ".join(str(activity).split()))[:MAX_ACTIVITY_CHARS]
-
-
-def _scrub_text(text: str) -> str:
-    from ...redaction import scrub_string
-
-    return scrub_string(text)
-
-
-def _get_spool_folder(run: Run) -> str:
-    journal = getattr(run._client, "journal", None)
-    folder = getattr(journal, "dir", None)
-    if folder:
-        return str(folder)
-    import tempfile
-
-    return tempfile.gettempdir()

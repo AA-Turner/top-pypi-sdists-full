@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: tokensafe
-Version: 5.4.1
-Summary: Your AI agent is smart enough to code all day. Now it actually can. Local runtime firewall & zero-loss context optimizer for AI coding agents.
+Version: 5.6.0
+Summary: TokenSafe cuts what your agent reads, Sextant checks the running app, Review Gatekeeper gates the merge. One local install.
 Author-email: TokenSafe Team <support@tokensafe.dev>
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://tokensafe.dev
@@ -46,10 +46,9 @@ Dynamic: license-file
 <!-- mcp-name: dev.tokensafe/tokensafe -->
 
 <p align="center">
-  <b>Your AI agent is smart enough to code all day. Now it actually can.</b><br>
-  Stop letting bloated file reads, noisy test dumps, and broken prompt caches drain your limits by lunch.<br>
-  TokenSafe runs locally, filtering context down to what the model actually touches while keeping secrets out of git.<br>
-  Works with <b>Cursor, Claude Code, Codex, Windsurf, Google Antigravity, Kimi Code, and ChatGPT</b>.
+  <b>Your agent stops guessing. Your main branch stops breaking.</b><br>
+  TokenSafe cuts what your agent reads and keeps your keys on your machine. Sextant makes it check the running app before it says done. Review Gatekeeper sends a human only the diffs that can break production.<br>
+  One local install. Works with <b>Cursor, Claude Code, Codex, Windsurf, Google Antigravity, Kimi Code, and ChatGPT</b>.
 </p>
 
 <p align="center">
@@ -65,7 +64,7 @@ Dynamic: license-file
 <p align="center">
   <a href="#install--agents">Install</a> &bull;
   <a href="#cli-quickstart">Quickstart</a> &bull;
-  <a href="#whats-new-in-v40">What's New in v4.0</a> &bull;
+  <a href="#whats-new-in-v5x">What's New in 5.x</a> &bull;
   <a href="#why-tokensafe">Why TokenSafe</a> &bull;
   <a href="#benchmarks">Benchmarks</a> &bull;
   <a href="#pricing-and-7-day-team-trial">Pricing</a> &bull;
@@ -76,7 +75,7 @@ Dynamic: license-file
 
 ---
 
-## What's New in v4.0
+## What's New in 5.x
 
 TokenSafe 4.0 is a major architecture release designed for **Zero Mid-Day Lockouts, 3-Second Turn Latency, Exact Code Context (Zero Loss), and Developer Flow**:
 
@@ -114,7 +113,7 @@ The installer detects which agents live on your machine, registers the TokenSafe
 
 - **CPython 3.10+** (3.11+ recommended). If no suitable interpreter is found, the npm launcher provisions a pinned, SHA-256-verified CPython 3.12 build into `~/.tokensafe/runtime` and installs the dependencies there, so TokenSafe works on a machine without Python. One-time download: 25 MB on macOS, 47 MB on Windows, 53-68 MB on Linux. Opt out with `TOKENSAFE_NO_DOWNLOAD=1`, force a specific interpreter with `TOKENSAFE_PYTHON=/path/to/python3`, relocate the whole tree with `TOKENSAFE_HOME`.
 - **`cryptography>=42.0`** is the only required Python dependency (Ed25519 license checks, under 1 ms per validation).
-- **Optional accelerators**, installed by default but not required: `tree-sitter` plus grammar wheels for AST-accurate slicing across 10 languages (without them the slicer falls back to stdlib heuristics; disable with `TOKENSAFE_TREESITTER=off`), and `Pillow` for cross-platform image downscaling (macOS falls back to `sips`).
+- **Optional accelerators**, installed by default but not required: `tree-sitter` plus grammar wheels for AST-accurate slicing across 13 languages (without them the slicer falls back to stdlib heuristics; disable with `TOKENSAFE_TREESITTER=off`), and `Pillow` for cross-platform image downscaling (macOS falls back to `sips`).
 - The managed runtime is pinned in [`bin/python-runtime.json`](bin/python-runtime.json): CPython 3.12.16 from `astral-sh/python-build-standalone`, five platform builds, every archive verified against a hardcoded SHA-256 before extraction.
 
 | Agent | Integration |
@@ -173,7 +172,13 @@ The panel is served from `127.0.0.1` only, needs no extra dependencies, and show
 the measured savings figure (estimated/legacy mass is reported separately), the
 engine + OUMV wire versions, and one card per discovered project with adapter
 readiness, live runtimes, `observe`/`mutate` permissions, reversible wiring, and
-a curated command runner. `--no-open` prints the URL; `--port 0` picks a free port.
+a curated command runner. The drawer's **Repositories** block binds the project to
+one GitHub or GitLab repository (`platforms` in `.tokensafe/review.json`) with a
+live *Test* against the platform API, and a **Next steps** block suggests at most
+three concrete moves from what the panel can actually measure. The
+**What the numbers mean** legend (or `?`) defines every figure — measured vs
+estimated, context tax, headroom, team-cache hit rate, Sextant adoption.
+`--no-open` prints the URL; `--port 0` picks a free port.
 
 ```bash
 # Audit your environment: MCP tool overhead, skills tax, risky settings
@@ -207,7 +212,7 @@ tokensafe oumv doctor        # Verify live dev-server & static AST capabilities
 tokensafe activate TS2.eyJlbWFpbCI6...
 ```
 
-The full command reference (24 commands) is in [Reference](#reference).
+The full command reference lives in `tokensafe help` (generated from the registry); [Reference](#reference) shows the task-level map.
 
 ## Why TokenSafe
 
@@ -280,8 +285,8 @@ Auto-merge is earned, not switched on: `report → approval → full` is promote
 manually after clean Tier 0 merges, approval requires a CODEOWNER, and a per-repo
 freeze is always one command away. Every decision is hash-chained; outcomes
 (revert/hotfix/incident) produce Tier 0 precision with a Wilson interval and a
-ROI marked `measured` only when the sample supports it. Later phases add
-ownership routing (`review owners`), rule packs + `review explain`, mechanical
+ROI marked `measured` only when the sample supports it. Shipped since: ownership
+routing (`tokensafe review owners`), rule packs + `review explain`, mechanical
 `review fix`, and a self-hosted GitLab path with merge-when-pipeline-succeeds.
 Setup, config and threat model: [docs/REVIEW_GATEKEEPER.md](docs/REVIEW_GATEKEEPER.md);
 audit contract: [docs/REVIEW_AUDIT.md](docs/REVIEW_AUDIT.md); public numbers:
@@ -517,7 +522,7 @@ Deterministic **zero-loss gates** disqualify any output where the code fails to 
 |---|---|---|---|
 | **Parsing & AST Engine** | None (Markdown rulesets only) | Regex & heuristic bracket lexers | **Native Tree-sitter AST (13 languages)** with zero-loss fallback |
 | **Context Reversibility** | Irreversible (bash pipe cut) | Disk archiving with shell expand command | **Reversible Hash Stashing (`#hash` + `expand_ref` 100% byte recovery)** |
-| **Integration Surface** | System prompt instructions | Claude Code & Codex hooks wrapper | **18-tool MCP Server + universal proxy** (Cursor, Claude, Antigravity, Windsurf, Codex, Gemini) |
+| **Integration Surface** | System prompt instructions | Claude Code & Codex hooks wrapper | **8-tool MCP Server (31-tool full profile) + universal proxy** (Cursor, Claude, Antigravity, Windsurf, Codex, Gemini) |
 | **Pre-Git Security Guard** | None | None | **Sub-30ms interception**: blocks `.env` reads, hardcoded fallbacks in `os.environ.get`, & dangerous shell commands |
 | **KV-Cache Prefix Locking** | None | Session cache hints | **Monotonic Append-Only Epoch Governor** (90.8% hit rate at 0.10x cached rate) |
 | **Environment Context Tax** | None | Claude Code audit command | **`tokensafe doctor`**: S–F grading + multi-IDE redundant rule pruning (Ghost Tokens) |
@@ -562,7 +567,7 @@ TokenSafe follows an open-core model: verify local context savings and guardrail
 
 | Plan | Price | Monthly Allowance | Included Capabilities |
 |---|---|---|---|
-| **Developer Sandbox** | **$0** forever | **500,000 tokens / mo** | 9-language local regex compactor, local AST slicer CLI, local secret & `.env` guard, SQLite & terminal dashboard |
+| **Developer Sandbox** | **$0** forever | **500,000 tokens / mo** | 13-language local AST slicer CLI, local secret & `.env` guard, SQLite & terminal dashboard |
 | **Engineering Team** *(Recommended)* | **$29 / seat / mo** *(~$24 / seat / mo billed $290/yr)* | **Unlimited** | **7-Day Free Trial**, **shared team cache (L3 monorepo hits)**, org-wide guard & git leak shield, Friday per-seat ROI digest, centralized seat provisioning & revoke, managed cloud distillation (zero keys needed) |
 | **Enterprise & VPC** | **Custom** | **Unlimited** | Org audit log (guard forensics: who / what / when, CSV & SIEM export), central guard policies, self-hosted VPC proxy (private BYOK), zero-telemetry / air-gapped mode, SAML / OIDC SSO, dedicated onboarding & SLA |
 
@@ -649,49 +654,29 @@ Endpoint: `https://api.tokensafe.dev/mcp`, auth `Authorization: Bearer <TS1./TS2
 </details>
 
 <details>
-<summary><b>Full CLI reference (34 commands)</b></summary>
+<summary><b>Full CLI reference</b></summary>
+
+`tokensafe help` is generated from the command registry (`tokensafe/command_registry.py`),
+so it is always the current list. `tokensafe help <command>` and
+`tokensafe <command> --help` print usage, aliases and examples for one command —
+this README no longer carries a second copy that can drift.
 
 ```text
-tokensafe stats / markdown           Savings analytics (terminal report / .md export)
-tokensafe panel [--port N] [--no-open]  Local GUI: savings, versions, OUMV projects, commands
-tokensafe search <query> [--path <p>] Fast SQLite FTS5 BM25 code search (<1ms)
-tokensafe index [dir] [--clear]       Index repository into SQLite FTS5 trigram database
-tokensafe expand-ref <hash8>          Restore folded tool/command/file result by its 8-char hash
-tokensafe optimize-image <path>       Downscale image >1024px via Pillow or macOS sips
-tokensafe prune-superseded <path>     Prune obsolete intermediate tool reads from transcript
-tokensafe mistakes [list|record|clear] Anti-stuck dead-ends ledger & prompt guard
-tokensafe web <url>                   Fetch web page/docs and print clean compact Markdown
-tokensafe wrap <command>              Run command with compact output folding & ANSI stripping
-tokensafe doctor [--cleanup]          Audit MCP tool overhead, ghost tokens & conflicts
-tokensafe benchmark                   Zero-context-loss benchmark suite (simulated harness)
-tokensafe bench --real                Measured benchmark on real repos (zero-loss gates)
-tokensafe graph / map / skeleton      Architecture graph / API surface / AST skeleton of a file
-tokensafe test "<prompt>"             Preview prompt compaction on custom input
-tokensafe guard "<command>"           Pre-flight safety check for a shell command
-tokensafe guard audit [path]          Recursive source audit for secrets & vulnerabilities
-tokensafe digest [--send]             Compile (and optionally dispatch) the weekly team digest
-tokensafe integrate [--dry-run]       Detect project stack and scaffold OUMV Retrofit config
-tokensafe adapters                    Show catalog of frontend/backend OUMV adapters
-tokensafe oumv doctor                 Audit OUMV runtime connectivity and capabilities
-tokensafe mcp list|disable|enable     Manage configured MCP servers
-tokensafe proxy [port]                Local transparent AI proxy (127.0.0.1:8765/v1)
-tokensafe proxy on/off/status         Daemon + agent wiring with one-command rollback
-tokensafe install / setup [--all]     Configure detected agent environments
-tokensafe update / check-update       Self-update / check for a newer version
-tokensafe activate <KEY>              Activate a Team or Solo license key
-tokensafe login / logout              Authorize or unlink this device via browser
-tokensafe license                     Show active tier and trial state
-tokensafe providers                   List distillation providers and active mode
-tokensafe sync                        Sync local telemetry with the cloud dashboard
-tokensafe prune [--days N]            Compact metrics database (roll old events)
-tokensafe vacuum                      Reclaim SQLite disk space
-tokensafe tests [pytest]              Run the unit test suite (compact failure report)
-tokensafe reset                       Reset all local token metrics
-tokensafe --version                   Print version and exit
+tokensafe help                 every command, grouped by task
+tokensafe help review          one command in detail
 ```
+
+| Task | Commands |
+|---|---|
+| Savings & health | `stats`, `savings --json`, `status`, `budget`, `usage --session ID` |
+| Context work | `wrap "<cmd>"`, `tests`, `expand-ref <hash>`, `doctor`, `skills`, `prune` |
+| Code intelligence | `search`, `index`, `graph`, `map`, `skeleton`, `guard` |
+| Sextant runtime | `dev`, `inject`, `integrate`, `adapters`, `oumv doctor`, `run-backend` |
+| Review Gatekeeper | `review`, `review status --json`, `review waive`, `review rollout` |
+| Account | `login`, `license`, `activate`, `booster`, `sync`, `update` |
 </details>
 
-### Proxy mode & agent coverage (v3.0.0)
+### Proxy mode & agent coverage (v5.5)
 
 One command wires everything it safely can:
 
@@ -739,7 +724,7 @@ More documentation: [docs/OUMV.md](docs/OUMV.md) · [docs/AGENT_SETUP.md](docs/A
 The client runs on CPython 3.10+ with `cryptography>=42.0` as its only *required* runtime dependency for Ed25519 license checks and fail-closed RS256 session verification. `tree-sitter` grammars and `Pillow` are optional accelerators with stdlib fallbacks, so the engine still slices, guards, and records metrics when they are absent. If no Python 3.10+ exists, the npm launcher downloads a pinned, SHA-256-verified CPython into `~/.tokensafe/runtime`; all AST slicing, SQLite metrics, MCP tooling, and guardrails run on the standard library ([details](docs/AGENT_SETUP.md#6-runtime-dependencies)).
 
 ```bash
-# Run the unit test suite (compact failure report; full: --traceback / -v)
+# Run the project's test suite (auto-detects package.json/go/pytest; full: --traceback / -v)
 tokensafe tests
 ```
 

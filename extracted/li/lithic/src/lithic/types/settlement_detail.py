@@ -66,7 +66,7 @@ class SettlementDetail(BaseModel):
     interchange_gross_amount: int
     """The total amount of interchange."""
 
-    network: Literal["AMEX", "INTERLINK", "MAESTRO", "MASTERCARD", "UNKNOWN", "VISA"]
+    network: Literal["ALLPOINT", "AMEX", "INTERLINK", "MAESTRO", "MASTERCARD", "UNKNOWN", "VISA"]
     """Card network where the transaction took place."""
 
     other_fees_details: OtherFeesDetails
@@ -90,9 +90,9 @@ class SettlementDetail(BaseModel):
 
     For settlement records with type `CLEARING`, `FINANCIAL`, or `NON_FINANCIAL`,
     this references a card transaction token. For settlement records with type
-    `CHARGEBACK`, `REPRESENTMENT`, `PREARBITRATION`, `ARBITRATION`, or
-    `COLLABORATION`, this references the dispute transaction token. May be null for
-    certain settlement types.
+    `CHARGEBACK`, `REPRESENTMENT`, `FINAL_CHARGEBACK`, `PREARBITRATION`,
+    `ARBITRATION`, or `COLLABORATION`, this references the dispute transaction
+    token. May be null for certain settlement types.
     """
 
     transactions_gross_amount: int
@@ -108,12 +108,17 @@ class SettlementDetail(BaseModel):
         "CLEARING",
         "COLLABORATION",
         "FEE",
+        "FINAL_CHARGEBACK",
         "FINANCIAL",
         "NON_FINANCIAL",
         "PREARBITRATION",
         "REPRESENTMENT",
     ]
-    """The type of settlement record."""
+    """The type of settlement record.
+
+    `FINAL_CHARGEBACK` applies to American Express only, where the issuer disputes
+    the second presentment and liability moves back to the acquirer.
+    """
 
     updated: datetime
     """Date and time when the transaction first occurred. UTC time zone."""

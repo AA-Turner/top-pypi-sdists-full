@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 from dreamscale_core.deploy_errors import wrong_wire
+from dreamscale_core.families import HY_VLA
 from dreamscale_core.hy_vla_deploy import (
     ACTION_DIM,
     ACTION_HORIZON,
@@ -32,7 +33,6 @@ from dreamscale_core.hy_vla_deploy import (
     MAX_INSTRUCTION_CHARS,
     MAX_INSTRUCTION_TOKENS,
     MAX_LABELS,
-    MAX_TRAINED_RTC_DELAY,
     MIN_HZ,
     POSE_WIDTH,
     PRESETS,
@@ -134,7 +134,7 @@ class HyVlaSessionDeployment:
             or data.get("image_size", IMAGE_SIZE) != IMAGE_SIZE
             or data.get("max_instruction_tokens", MAX_INSTRUCTION_TOKENS) != MAX_INSTRUCTION_TOKENS
             or data.get("denoising_steps", DENOISING_STEPS) != DENOISING_STEPS
-            or type(trained) is not int or not 0 <= trained <= MAX_TRAINED_RTC_DELAY
+            or type(trained) is not int or not 0 <= trained <= HY_VLA.deploy.rtc.delay_max
             or (result.step is not None and (type(result.step) is not int or result.step < 0))
             # The export's cameras, in its order: 1-MAX_CAMERAS, each filled once.
             or not 1 <= len(result.cameras) <= MAX_CAMERAS

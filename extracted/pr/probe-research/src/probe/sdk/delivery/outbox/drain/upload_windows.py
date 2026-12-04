@@ -28,6 +28,9 @@ def _upload_workers() -> int:
     return 8
 #: Many-file presign requests a window has in flight at once.
 MANY_IN_FLIGHT = 4
+#: A run's uploads one window may move past its sample writes (D31): an RL run queues a bundle between sample
+#: batches, and each batch ended the window, so its uploads went one at a time.
+UPLOADS_PAST_SAMPLES = 4
 
 
 def _prefetch_uploads(
@@ -160,18 +163,23 @@ def _receipt_window(journal, entries, client_for, limit, run_ref, already) -> li
 
 
 def _passes_uploads(op: dict) -> bool:
-    """An op an upload may go ahead of: a metric write (no file depends on a metric point and
-    no point on a file)."""
+    """An op an upload may go ahead of: a metric point or a sample write (no file depends on one; a sample
+    names its bundle, never the reverse)."""
+    return _get_write_op(op) in (WriteOp.METRICS, WriteOp.SAMPLES, WriteOp.SAMPLE_POINTS)
+
+
+def _get_write_op(op: dict) -> WriteOp | None:
+    """The exact run write ``op`` POSTs, else None."""
     if op.get("kind") != "http" or op.get("method") != "POST" or op.get("correlation"):
-        return False
+        return None
     route = routes.classify("POST", op.get("path"))
-    return route.op is WriteOp.METRICS and route.exact
+    return route.op if route.exact else None
 
 
 def _run_window(entries, client_for, limit, run_ref, skips, already) -> list:
     """The uploads of a run's outbox that may move ahead of the serial pass. Per run, the
-    uploads at the head of its queue, passing only metric writes (`_passes_uploads`), each file
-    name once. Anything else ends that run's window: a span its upload cites, a reference row
+    uploads at the head of its queue, passing only metric and sample writes (`_passes_uploads`; at most
+    `UPLOADS_PAST_SAMPLES` uploads past a sample write), each file name once. Anything else ends that run's window: a span its upload cites, a reference row
     of the same name, another version of the same file, an op that failed before (it goes alone,
     its successors wait), an op the serial pass would not attempt now, the run's close. So an
     upload never lands before an op it could depend on and two versions of a file land in queue
@@ -179,6 +187,7 @@ def _run_window(entries, client_for, limit, run_ref, skips, already) -> list:
     candidates = []
     ended: set = set()
     names: dict = {}
+    past_samples: dict = {}  # lane -> uploads taken since its first sample write (None: none passed yet)
     for path, op in entries:
         if len(candidates) >= limit:
             break
@@ -190,6 +199,8 @@ def _run_window(entries, client_for, limit, run_ref, skips, already) -> list:
         if op.get("kind") != "upload":
             if not _passes_uploads(op):
                 ended.add(lane)
+            elif _get_write_op(op) is not WriteOp.METRICS:
+                past_samples.setdefault(lane, 0)
             continue
         upload = op.get("upload") if isinstance(op.get("upload"), dict) else {}
         # The anchor's KIND and the name as the server keys it (NFC), not its id: one run's file
@@ -203,9 +214,12 @@ def _run_window(entries, client_for, limit, run_ref, skips, already) -> list:
             or str(op.get("run_ref") or "").startswith("local:")
             or (run_ref is not None and op.get("run_ref") != run_ref)
             or (skips is not None and skips(path, op))
+            or past_samples.get(lane, 0) >= UPLOADS_PAST_SAMPLES
         ):
             ended.add(lane)
             continue
+        if lane in past_samples:
+            past_samples[lane] += 1
         seen.add(name)
         try:
             client = client_for(op.get("context"), op_credential(op)[1], op=op)

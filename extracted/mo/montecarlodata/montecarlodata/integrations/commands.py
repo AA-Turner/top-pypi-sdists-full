@@ -122,13 +122,21 @@ _SELF_HOSTED_CREDENTIALS_TYPES = [
     "FILE",
 ]
 
+# --auth-type values for AWS IAM authentication (Glue, Athena and Redshift). The API's names use
+# underscores: iam and iam_assume_role.
+_AWS_IAM_AUTH = "iam"
+_AWS_IAM_ASSUME_ROLE_AUTH = "iam-assume-role"
+
 
 # Options shared across commands
-def role_options(required: bool = True) -> List:
+def role_options(
+    required: bool = True,
+    role_help: str = "Assumable role ARN to use for accessing AWS resources.",
+) -> List:
     return [
         click.option(
             "--role",
-            help="Assumable role ARN to use for accessing AWS resources.",
+            help=role_help,
             required=required,
         ),
         click.option(
@@ -781,10 +789,59 @@ def add_hive_logs(ctx, role, **kwargs):  # DEPRECATED
     ).onboard_hive_s3(assumable_role=role, **kwargs)
 
 
-@integrations.command(help=f"Setup a Glue integration. {METADATA_VERBIAGE}.")
+# Glue and Athena: assume --role (default) or use the collection agent's own IAM role.
+AWS_DIRECT_IAM_OPTIONS = [
+    click.option(
+        "--auth-type",
+        type=click.Choice([_AWS_IAM_ASSUME_ROLE_AUTH, _AWS_IAM_AUTH], case_sensitive=False),
+        required=False,
+        help="How Monte Carlo authenticates to AWS: 'iam-assume-role' (the default) assumes "
+        "--role; 'iam' uses the collection agent's own IAM role, with no --role or "
+        "--external-id, and needs a collection agent in your AWS account.",
+    ),
+    *role_options(
+        required=False,
+        role_help="Assumable role ARN to use for accessing AWS resources. "
+        "Required unless --auth-type is iam.",
+    ),
+]
+
+
+_AWS_DIRECT_IAM_VERBIAGE = (
+    "Assumes --role by default. Use --auth-type iam to use the collection agent's own IAM role "
+    "instead (needs a collection agent in your AWS account)"
+)
+
+
+def _aws_auth_variables(
+    auth_type: Optional[str], role: Optional[str], external_id: Optional[str]
+) -> dict[str, Optional[str]]:
+    """Glue/Athena auth variables for the connection test. Without --auth-type they are exactly
+    what was sent before direct IAM support. The API decides which deployments may use iam."""
+    auth_type = auth_type.lower() if auth_type else None
+    if auth_type == _AWS_IAM_AUTH:
+        for flag, value in (("--role", role), ("--external-id", external_id)):
+            if value is not None:
+                raise click.UsageError(
+                    f"{flag} cannot be used with --auth-type iam: the collection agent "
+                    "uses its own IAM role."
+                )
+        return {"auth_type": "iam"}
+
+    if not role:
+        raise click.UsageError("--role is required unless --auth-type is iam.")
+    variables: dict[str, Optional[str]] = {"assumable_role": role, "external_id": external_id}
+    if auth_type == _AWS_IAM_ASSUME_ROLE_AUTH:
+        variables["auth_type"] = "iam_assume_role"  # The API's name.
+    return variables
+
+
+@integrations.command(
+    help=f"Setup a Glue integration. {METADATA_VERBIAGE}.\n\n{_AWS_DIRECT_IAM_VERBIAGE}."
+)
 @click.pass_obj
 @click.option("--region", help=f"Glue catalog region. {REGION_VERBIAGE}.", required=False)
-@add_common_options(role_options())
+@add_common_options(AWS_DIRECT_IAM_OPTIONS)
 @add_common_options(warehouse_create_option())
 @add_common_options(ONBOARDING_CONFIGURATION_OPTIONS)
 @click.option(
@@ -795,22 +852,26 @@ def add_hive_logs(ctx, role, **kwargs):  # DEPRECATED
     cls=AdvancedOptions,
 )
 @click_config_file.configuration_option(settings.OPTION_FILE_FLAG)
-def add_glue(ctx, role, region, name, **kwargs):
+def add_glue(ctx, auth_type, role, external_id, region, name, **kwargs):
     """
     Onboard a glue connection
     """
+    auth_variables = _aws_auth_variables(auth_type, role, external_id)
     GlueAthenaOnboardingService(
         config=ctx["config"],
         command_name="integrations add_glue",
     ).onboard_glue(
-        assumable_role=role,
+        **auth_variables,
         aws_region=region,
         warehouseName=name,
         **kwargs,
     )
 
 
-@integrations.command(help="Setup an Athena integration. For query logs and health queries.")
+@integrations.command(
+    help="Setup an Athena integration. For query logs and health queries.\n\n"
+    f"{_AWS_DIRECT_IAM_VERBIAGE}."
+)
 @click.pass_obj
 @click.option(
     "--catalog",
@@ -824,18 +885,19 @@ def add_glue(ctx, role, region, name, **kwargs):
 )
 @click.option("--region", help=f"Athena cluster region. {REGION_VERBIAGE}.", required=False)
 @add_common_options(warehouse_select_option())
-@add_common_options(role_options())
+@add_common_options(AWS_DIRECT_IAM_OPTIONS)
 @add_common_options(ONBOARDING_CONFIGURATION_OPTIONS)
 @click_config_file.configuration_option(settings.OPTION_FILE_FLAG)
-def add_athena(ctx, role, region, name, **kwargs):
+def add_athena(ctx, auth_type, role, external_id, region, name, **kwargs):
     """
     Onboard an athena connection
     """
+    auth_variables = _aws_auth_variables(auth_type, role, external_id)
     GlueAthenaOnboardingService(
         config=ctx["config"],
         command_name="integrations add_athena",
     ).onboard_athena(
-        assumable_role=role,
+        **auth_variables,
         aws_region=region,
         warehouseName=name,
         **kwargs,
@@ -962,23 +1024,166 @@ def create_databricks_webhook_key(ctx, integration_name: Optional[str], **kwargs
     )
 
 
-@integrations.command(help=f"Setup a Redshift integration. {WAREHOUSE_VERBIAGE}.")
+_REDSHIFT_PASSWORD_AUTH = "password"
+_REDSHIFT_IAM_ONLY_OPTIONS = {
+    "aws_region": "--aws-region",
+    "cluster_identifier": "--cluster-identifier",
+    "workgroup_name": "--workgroup-name",
+}
+_REDSHIFT_ASSUME_ROLE_ONLY_OPTIONS = {
+    "assumable_role": "--assumable-role",
+    "external_id": "--external-id",
+}
+
+REDSHIFT_OPTIONS = [
+    click.option("--host", help="Hostname.", required=True),
+    click.option(
+        "--user",
+        help="Database user. Required with password authentication. Optional with IAM "
+        "authentication: when omitted, Monte Carlo signs in as the IAM role "
+        "(IAMR:<role name>).",
+        required=False,
+    ),
+    click.option(
+        "--password",
+        help=f"User's password. Required with password authentication. {PASSWORD_VERBIAGE}.",
+        required=False,
+        cls=AdvancedOptions,
+        prompt_if_requested=True,
+    ),
+    click.option("--database", help="Name of database/site.", required=True),
+    click.option(
+        "--auth-type",
+        type=click.Choice(
+            [_REDSHIFT_PASSWORD_AUTH, _AWS_IAM_AUTH, _AWS_IAM_ASSUME_ROLE_AUTH],
+            case_sensitive=False,
+        ),
+        default=_REDSHIFT_PASSWORD_AUTH,
+        show_default=True,
+        help="How Monte Carlo authenticates: 'password' uses --user and --password; 'iam' "
+        "uses the AWS agent's own IAM role (Monte Carlo-held credentials need an AWS agent "
+        "deployment); 'iam-assume-role' assumes --assumable-role first. Both IAM types fetch "
+        "temporary database credentials from Redshift.",
+    ),
+    click.option(
+        "--assumable-role",
+        help="ARN of the IAM role to assume. Required with --auth-type iam-assume-role.",
+        required=False,
+    ),
+    click.option(
+        "--external-id",
+        help="External ID to pass when assuming --assumable-role. "
+        "Only with --auth-type iam-assume-role.",
+        required=False,
+    ),
+    click.option(
+        "--aws-region",
+        help="AWS region of the cluster or workgroup, for IAM authentication. "
+        "Derived from the host when omitted.",
+        required=False,
+    ),
+    click.option(
+        "--cluster-identifier",
+        help="Provisioned cluster identifier, for IAM authentication. Derived from a standard "
+        "Redshift host; required for a PrivateLink or custom host.",
+        required=False,
+    ),
+    click.option(
+        "--workgroup-name",
+        help="Redshift Serverless workgroup name, for IAM authentication. Derived from a "
+        "standard Redshift Serverless host; required for a PrivateLink or custom host.",
+        required=False,
+    ),
+]
+
+
+def _validate_redshift_auth_options(auth_type: str, options: dict) -> None:
+    """Rejects option combinations the chosen Redshift auth type cannot use."""
+
+    def is_set(option: str) -> bool:
+        return options.get(option) is not None
+
+    for option, flag in _REDSHIFT_ASSUME_ROLE_ONLY_OPTIONS.items():
+        if is_set(option) and auth_type != _AWS_IAM_ASSUME_ROLE_AUTH:
+            raise click.UsageError(
+                f"{flag} can only be used with --auth-type {_AWS_IAM_ASSUME_ROLE_AUTH}."
+            )
+
+    if auth_type == _REDSHIFT_PASSWORD_AUTH:
+        for option in ("user", "password"):
+            if not is_set(option):
+                raise click.UsageError(f"--{option} is required with --auth-type password.")
+        for option, flag in _REDSHIFT_IAM_ONLY_OPTIONS.items():
+            if is_set(option):
+                raise click.UsageError(
+                    f"{flag} can only be used with --auth-type {_AWS_IAM_AUTH} or "
+                    f"{_AWS_IAM_ASSUME_ROLE_AUTH}."
+                )
+        return
+
+    if is_set("password"):
+        raise click.UsageError(
+            f"--password cannot be used with --auth-type {auth_type}: Redshift issues "
+            "temporary credentials instead."
+        )
+    if is_set("cluster_identifier") and is_set("workgroup_name"):
+        raise click.UsageError(
+            "Use either --cluster-identifier (provisioned) or --workgroup-name (serverless), "
+            "not both."
+        )
+    if auth_type == _AWS_IAM_ASSUME_ROLE_AUTH and not is_set("assumable_role"):
+        raise click.UsageError(
+            f"--assumable-role is required with --auth-type {_AWS_IAM_ASSUME_ROLE_AUTH}."
+        )
+    if options.get("skip_permission_tests"):
+        raise click.UsageError(
+            f"--test-network-only is not supported with --auth-type {auth_type}. "
+            "Use --validate-only to test the connection without adding it."
+        )
+
+
+@integrations.command(
+    help=f"Setup a Redshift integration. {WAREHOUSE_VERBIAGE}.\n\n"
+    "Authenticates with a database user and password by default. Use --auth-type iam or "
+    "iam-assume-role for IAM authentication. To keep the credentials in your own secret "
+    "instead, use add-self-hosted-credentials --connection-type redshift.",
+)
 @click.pass_obj
 @click.option("--port", help="HTTP port.", default=5439, type=click.INT, show_default=True)
 @add_common_options(warehouse_create_option())
-@add_common_options(DATABASE_OPTIONS)
+@add_common_options(REDSHIFT_OPTIONS)
 @add_common_options(BASIC_SSL_OPTIONS)
 @add_common_options(ONBOARDING_CONFIGURATION_OPTIONS)
 @add_common_options(NETWORK_OPTIONS)
 @click_config_file.configuration_option(settings.OPTION_FILE_FLAG)
-def add_redshift(ctx, database, name, **kwargs):
+def add_redshift(ctx, database, name, auth_type, **kwargs):
     """
     Onboard a redshift connection
     """
+    auth_type = auth_type.lower()
+    _validate_redshift_auth_options(auth_type, kwargs)
+
+    if auth_type == _REDSHIFT_PASSWORD_AUTH:
+        # Send exactly what the password flow sent before IAM support: the IAM options are all
+        # unset here, and testDatabaseCredentials does not take them.
+        for option in (*_REDSHIFT_IAM_ONLY_OPTIONS, *_REDSHIFT_ASSUME_ROLE_ONLY_OPTIONS):
+            kwargs.pop(option)
+        WarehouseOnboardingService(
+            config=ctx["config"],
+            command_name="integrations add_redshift",
+        ).onboard_redshift(
+            dbName=database,
+            warehouseName=name,
+            **kwargs,
+        )
+        return
+
     WarehouseOnboardingService(
         config=ctx["config"],
         command_name="integrations add_redshift",
+        mc_client=create_mc_client(ctx),
     ).onboard_redshift(
+        auth_type=auth_type.replace("-", "_"),  # The API's name: iam or iam_assume_role.
         dbName=database,
         warehouseName=name,
         **kwargs,
@@ -2543,6 +2748,11 @@ def create_role(ctx, file, aws_profile, dc_id, agent_id):
               Set a value to "-1" to be prompted for it interactively with hidden
               input, so secrets never appear in the command. E.g. --changes
               '{"databricks_client_secret":"-1"}'
+              \b
+              \n
+              Redshift connections switch to IAM authentication with "auth_type" set
+              to "iam" or "iam_assume_role" (with "assumable_role"). E.g. --changes
+              '{"auth_type":"iam_assume_role","assumable_role":"<role ARN>"}'
               """,
     required=False,
     cls=AdvancedOptions,

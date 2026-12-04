@@ -2,7 +2,6 @@
 Command line tools
 """
 
-import copy
 import json
 from datetime import datetime
 from typing import Dict, Optional, Set, cast
@@ -57,7 +56,8 @@ class AdvancedOptions(Option):
             help_text = (
                 f"{help_text} This option requires setting "
                 f"{self._friendly_required_options_for_values} "
-                f"when it is set to one of these values: {self.values_with_required_options}."
+                "when it is set to one of these values: "
+                f"{', '.join(sorted(self.values_with_required_options))}."
             )
         self._friendly_at_least_one_set = self._create_friendly_args(self.at_least_one_set)
         kwargs["help"] = help_text
@@ -123,7 +123,8 @@ class AdvancedOptions(Option):
         """
         Build a more human readable sentence from options.
         """
-        friendly_options = list(copy.deepcopy(options))
+        # Sorted, because set order changes between processes and the text ends up in --help.
+        friendly_options = sorted(options)
         last_element = friendly_options.pop() if len(friendly_options) > 1 else None
 
         friendly_options = ", ".join([f"'{normalize_gql(option)}'" for option in friendly_options])

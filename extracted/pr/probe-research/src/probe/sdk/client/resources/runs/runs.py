@@ -82,7 +82,10 @@ class RunsMixin:
         lease: dict | None = None,
         lease_registered: bool = False,
         lease_protocol: str | None = None,
+        should_start_beat: bool = True,
     ) -> Run:
+        """``should_start_beat`` off: a process-bound handle whose beat its caller starts once it knows the lease (a
+        producer's no-request attach, `attach_run_without_request`)."""
         run = Run(self, data)
         run._lease_registered = lease_registered
         # Which rules the run follows, as far as this process knows: `leases`
@@ -125,7 +128,8 @@ class RunsMixin:
             # inherits its creator's context (free-threaded 3.14), a beat thread
             # started inside it would carry init's deadline for the whole run.
             with without_patience():
-                run.start_heartbeat(attached=attached)
+                if should_start_beat:
+                    run.start_heartbeat(attached=attached)
                 # This machine's cloud may reclaim it: watch for the notice (its own thread, never blocks).
                 _watch_for_preemption(run)
         # Every run open in this process counts when deciding whether spawned
@@ -182,6 +186,8 @@ class RunsMixin:
         total_steps: int | None = None,
         key_metrics: Sequence[str] | None = None,
         stage: str | None = None,
+        hidden: bool | None = None,
+        email_alerts: bool | None = None,
         **run_kw,
     ) -> Run:
         """Open a run — full resolution/creation/``on_conflict`` semantics in
@@ -194,7 +200,9 @@ class RunsMixin:
         ``run.set_status(status, ended_at=...)``. ``run_type`` says what the run is: ``"sft"`` for supervised
         fine-tuning, ``"rl"`` for RL training or an agent eval (its RL tabs), ``"general"`` for anything else;
         omitted, the run reads ``general`` until RL data marks it. ``total_steps`` is the step the run is set to end
-        at (its progress reads ``current/total``); a trainer integration fills it when it knows its own count. ``key_metrics``
+        at (its progress reads ``current/total``); a trainer integration fills it when it knows its own count. ``hidden=True``
+        keeps a new run out of the dashboard's run lists and ``email_alerts=False`` emails no one about it (its agent
+        still hears); both are set only when this call creates the run, never on a resume. ``key_metrics``
         (``[kind:]key`` names, at most 12) pins those metrics for this run type in the project unless a person saved
         its list; it needs ``run_type`` (else one warning and nothing is pinned). ``hw=True`` (or ``PROBE_HW=1``) also
         starts the opt-in hardware collector when this process is the
@@ -258,6 +266,10 @@ class RunsMixin:
             run_kw["run_type"] = to_run_type(run_type)
         if total_steps is not None:
             run_kw["total_steps"] = to_total_steps(total_steps)
+        if hidden is not None:
+            run_kw["hidden"] = bool(hidden)
+        if email_alerts is not None:
+            run_kw["email_alerts"] = bool(email_alerts)
         pinned = to_key_metrics(key_metrics) if key_metrics is not None else None
         if stage is not None:
             run_kw["stage"] = stage

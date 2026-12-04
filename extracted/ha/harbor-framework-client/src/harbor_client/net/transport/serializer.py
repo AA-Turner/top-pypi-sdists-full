@@ -46,14 +46,14 @@ class Serializer:
         self.errors: dict[int, ApiError] = {}
         self.config: Optional["SdkConfig"] = config
 
-        self.headers["User-Agent"] = "harbor-framework-client/0.5.0"
+        self.headers["User-Agent"] = "harbor-framework-client/0.7.0"
         self.headers["X-Fern-Language"] = "Python"
         self.headers["X-Fern-Runtime"] = f"python/{platform.python_version()}"
         self.headers["X-Fern-Platform"] = (
             f"{platform.system().lower()}/{platform.release()}"
         )
         self.headers["X-Fern-SDK-Name"] = "harbor-framework-client"
-        self.headers["X-Fern-SDK-Version"] = "0.5.0"
+        self.headers["X-Fern-SDK-Version"] = "0.7.0"
 
         # Apply default headers, FIRST contributor of a header name winning (FSDK-1671).
         #

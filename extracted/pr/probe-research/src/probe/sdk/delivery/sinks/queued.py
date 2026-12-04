@@ -202,6 +202,9 @@ class QueuedSink:
                 options["_prepared"] = True
             if admitted:
                 options["admitted"] = True
+            else:
+                # A write held for a busy append lock (B-3) that fails later counts as this drop would have.
+                options["on_late_drop"] = lambda exc: self._count_drop(method, path, exc)
             client.journal.append_http(method, path, body, blocking=blocking, **options)
             return True
         except (KeyboardInterrupt, SystemExit):
@@ -224,28 +227,34 @@ class QueuedSink:
                 and client._send_instead_of_queueing(method, path, body, out_of_space=True)
             ):
                 return True
-            client.dropped_writes += 1
-            try:
-                # Once per drop: a refusal at the cap was already recorded by the journal
-                # (review of #2014: each drop rewrote the producer file twice).
-                # A busy append lock is not sent around (a holder may be publishing this run's
-                # write) nor recorded as a gap: recording takes the same busy lock.
-                if not getattr(enqueue_error, "gap_recorded", False) and not isinstance(enqueue_error, AppendLockBusy):
-                    client.journal.note_capture_gap(str(enqueue_error))
-            except Exception:  # noqa: BLE001 -- the journal is the thing that broke
-                pass
-            # One line per kind, then at most one per 5 min with the running count (plan
-            # 1.7): a warning per drop was 44 lines for 50 drops.
-            client._note_drop(f"{method} {path}: {_diagnostics.describe(enqueue_error)}")
-            # The warning reaches the operator's terminal and nothing else. This is DATA
-            # LOSS (neither server nor journal got the write): exactly what must not stay local.
-            _sink._capture_swallowed(
-                enqueue_error,
-                site="client.enqueue_dropped",
-                base_url=client.settings.base_url,
-                spool_dir=str(client.journal.dir),
-            )
+            self._count_drop(method, path, enqueue_error)
             return False
+
+    def _count_drop(self, method: str, path: str, enqueue_error: BaseException) -> None:
+        """A write that reached neither the journal nor the server: counted on `dropped_writes` (close reports it as
+        `probe_finish.dropped_writes`), a capture gap, one warning line and the swallowed-error report."""
+        client = self._client
+        client.dropped_writes += 1
+        try:
+            # Once per drop: a refusal at the cap was already recorded by the journal
+            # (review of #2014: each drop rewrote the producer file twice).
+            # A busy append lock is not sent around (a holder may be publishing this run's
+            # write) nor recorded as a gap here: recording takes the same busy lock (the backlog records it later).
+            if not getattr(enqueue_error, "gap_recorded", False) and not isinstance(enqueue_error, AppendLockBusy):
+                client.journal.note_capture_gap(str(enqueue_error))
+        except Exception:  # noqa: BLE001 -- the journal is the thing that broke
+            pass
+        # One line per kind, then at most one per 5 min with the running count (plan
+        # 1.7): a warning per drop was 44 lines for 50 drops.
+        client._note_drop(f"{method} {path}: {_diagnostics.describe(enqueue_error)}")
+        # The warning reaches the operator's terminal and nothing else. This is DATA
+        # LOSS (neither server nor journal got the write): exactly what must not stay local.
+        _sink._capture_swallowed(
+            enqueue_error,
+            site="client.enqueue_dropped",
+            base_url=client.settings.base_url,
+            spool_dir=str(client.journal.dir),
+        )
 
     def enqueue_upload(self, **kwargs) -> dict | None:
         """Journal one byte upload; returns the journal's result, or None when it could not be queued, and
@@ -357,10 +366,10 @@ class QueuedSink:
         from ..transport.deadlines import deadline_scope
 
         try:
-            from ..ops.op_handler import gate_samples_body
+            from ..ops.op_handler import gate_write_body
 
             with deadline_scope(now + client.DIRECT_SEND_TIMEOUT_SECONDS):
-                client.transport.request(method, path, json_body=gate_samples_body(client, method, path, body))
+                client.transport.request(method, path, json_body=gate_write_body(client, method, path, body))
         except Exception as exc:  # noqa: BLE001 -- the write falls back to the queue
             try:
                 # Only a failure saying the SERVER is down or refusing everyone opens the

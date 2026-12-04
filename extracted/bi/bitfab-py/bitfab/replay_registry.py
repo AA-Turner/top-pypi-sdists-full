@@ -69,6 +69,7 @@ _REGISTRY_OPTION_NAMES = frozenset(
     {
         "limit",
         "trace_ids",
+        "scenario_ids",
         "name",
         "notes",
         "metadata",
@@ -199,6 +200,9 @@ class ReplayRegistry:
         return self._entries[name]
 
 
+ScenarioRegistry = ReplayRegistry
+
+
 def _positive_integer(raw: str) -> int:
     value = int(raw)
     if value < 1:
@@ -250,6 +254,9 @@ def _describe_selection(options: Mapping[str, Any]) -> str:
 
 
 def _describe_selected_traces(options: Mapping[str, Any]) -> str:
+    scenario_ids = options.get("scenario_ids")
+    if scenario_ids:
+        return f"{len(scenario_ids)} scenarios"
     trace_ids = options.get("trace_ids")
     dataset_ids = options.get("dataset_ids")
     if trace_ids and dataset_ids:
@@ -311,6 +318,16 @@ def _parser(registry: ReplayRegistry | None) -> argparse.ArgumentParser:
             "Traces to replay, comma separated. With --dataset-ids it replays "
             "only these members of the datasets, recorded on the experiment "
             "as a subset of them."
+        ),
+    )
+    parser.add_argument(
+        "--scenario-ids",
+        type=_comma_separated,
+        help=(
+            "Scenarios to replay, comma separated, including scenarios with no "
+            "trace behind them. Cannot be combined with --trace-ids or "
+            "--dataset-ids. A scenario with no trace replays only with --mock "
+            "marked or --mock none."
         ),
     )
     parser.add_argument(
@@ -543,6 +560,7 @@ def _cli_invocation_flags(
 
 _RESUME_REFUSED_FLAGS = (
     ("trace_ids", "--trace-ids"),
+    ("scenario_ids", "--scenario-ids"),
     ("dataset_ids", "--dataset-ids"),
     ("limit", "--limit"),
     ("attempts", "--attempts"),
@@ -556,6 +574,7 @@ _RESUME_REFUSED_FLAGS = (
 _RESUME_FIXED_OPTIONS = (
     "limit",
     "trace_ids",
+    "scenario_ids",
     "dataset_id",
     "dataset_ids",
     "grader_ids",
@@ -669,6 +688,45 @@ def _parse_seed_cases(raw: str, path: str) -> list[dict[str, Any]]:
     return cases
 
 
+def _parse_seed_scenarios(raw: str, path: str) -> list[dict[str, Any]]:
+    stripped = raw.strip()
+    if not stripped:
+        raise ValueError(f"Seed file '{path}' is empty.")
+    if stripped.startswith("["):
+        entries = [
+            (f"Entry {index}", value)
+            for index, value in enumerate(json.loads(stripped))
+        ]
+    else:
+        entries = [
+            (f"Line {number}", json.loads(line))
+            for number, line in enumerate(raw.splitlines(), start=1)
+            if line.strip()
+        ]
+
+    scenarios: list[dict[str, Any]] = []
+    for where, value in entries:
+        if not isinstance(value, dict) or not isinstance(value.get("input"), list):
+            raise ValueError(
+                f'{where} of {path!r} must be an object with an "input" array. '
+                "Wrap a single argument as [arg]."
+            )
+        for required in ("name", "description"):
+            text = value.get(required)
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(
+                    f'{where} of {path!r} is missing a "{required}". Every scenario '
+                    "needs a name and a description."
+                )
+        if "expected" in value:
+            raise ValueError(
+                f'{where} of {path!r} carries "expected", which a scenario does '
+                "not record: nothing runs until it is replayed. Remove the field."
+            )
+        scenarios.append(value)
+    return scenarios
+
+
 def _resolve_registry_options(
     registration: ReplayRegistration, params: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -716,6 +774,40 @@ def seed_from_registry(
         "pipeline": pipeline,
         "traceFunctionKey": registration.trace_function_key,
         "traceIds": trace_ids,
+    }
+
+
+def seed_scenarios_from_registry(
+    registry: ReplayRegistry,
+    pipeline: str,
+    scenarios: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Save each case as a scenario of a registered pipeline, without running it.
+
+    Each case's ``input`` and ``kwargs`` are recorded as a call to the
+    registered function would record them, under the trace function key
+    replay selects by, with the case's ``name``, ``description``, and
+    optional ``sandboxes``, ``trigger``, ``data``, and ``categoryIds``.
+    """
+    registration = registry.get(pipeline)
+    scenario_ids = [
+        registration.client.seed_scenario(
+            registration.trace_function_key,
+            args=list(scenario.get("input", [])),
+            kwargs=dict(scenario.get("kwargs") or {}),
+            name=scenario["name"],
+            description=scenario["description"],
+            sandboxes=scenario.get("sandboxes"),
+            trigger=scenario.get("trigger"),
+            data=scenario.get("data"),
+            category_ids=scenario.get("categoryIds"),
+        )
+        for scenario in scenarios
+    ]
+    return {
+        "pipeline": pipeline,
+        "traceFunctionKey": registration.trace_function_key,
+        "scenarioIds": scenario_ids,
     }
 
 
@@ -772,6 +864,18 @@ def _seed_parser(registry: ReplayRegistry) -> argparse.ArgumentParser:
             "through the registered function and is recorded as an original."
         ),
     )
+    parser.add_argument(
+        "--scenarios",
+        action="store_true",
+        help=(
+            "With --cases, save each case as a scenario instead of running it. "
+            'Each case is an object with an "input" array, a "name", and a '
+            '"description", plus optional "kwargs", "sandboxes" (each '
+            'sandbox\'s starting state, by sandbox name), "trigger", "data", '
+            'and "categoryIds". Nothing runs and no trace is recorded; replay '
+            "them with --scenario-ids."
+        ),
+    )
     return parser
 
 
@@ -783,7 +887,10 @@ def run_seed_cli(
     stderr: TextIO = sys.stderr,
 ) -> dict[str, Any]:
     """Run the SDK-owned seed command against a project registry."""
-    args = _seed_parser(registry).parse_args(argv)
+    parser = _seed_parser(registry)
+    args = parser.parse_args(argv)
+    if args.scenarios and not args.cases:
+        parser.error("--scenarios goes with --cases.")
     if args.from_trace:
         print(
             f'[seed] Re-seeding {len(args.from_trace)} trace(s) through "{args.pipeline}"...',
@@ -798,6 +905,8 @@ def run_seed_cli(
             )
         print(json.dumps(reseed_result, indent=2), file=stdout)
         return reseed_result
+    if args.scenarios:
+        return _seed_scenarios_cli(registry, args, stdout=stdout, stderr=stderr)
     cases = _parse_seed_cases(Path(args.cases).read_text(encoding="utf-8"), args.cases)
     print(
         f'[seed] Running {len(cases)} case(s) through "{args.pipeline}"...',
@@ -809,6 +918,34 @@ def run_seed_cli(
     print(
         f'[seed] Recorded {len(trace_ids)} trace(s) for "{result["traceFunctionKey"]}". '
         f"Replay them with --trace-ids {preview}",
+        file=stderr,
+    )
+    print(json.dumps(result, indent=2), file=stdout)
+    return result
+
+
+def _seed_scenarios_cli(
+    registry: ReplayRegistry,
+    args: argparse.Namespace,
+    *,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> dict[str, Any]:
+    scenarios = _parse_seed_scenarios(
+        Path(args.cases).read_text(encoding="utf-8"), args.cases
+    )
+    print(
+        f'[seed] Saving {len(scenarios)} scenario(s) for "{args.pipeline}"...',
+        file=stderr,
+    )
+    result = seed_scenarios_from_registry(registry, args.pipeline, scenarios)
+    scenario_ids = result["scenarioIds"]
+    for scenario, scenario_id in zip(scenarios, scenario_ids, strict=True):
+        print(f"[seed] Saved scenario {scenario_id}: {scenario['name']}", file=stderr)
+    preview = ",".join(scenario_ids[:3]) + (",..." if len(scenario_ids) > 3 else "")
+    print(
+        f"[seed] Saved {len(scenario_ids)} scenario(s) for "
+        f'"{result["traceFunctionKey"]}". Replay them with --scenario-ids {preview}',
         file=stderr,
     )
     print(json.dumps(result, indent=2), file=stdout)
@@ -902,7 +1039,7 @@ def _render_dry_run(pipeline: str, result: ReplayResult, stderr: TextIO) -> None
     print(f"  Pipeline: {pipeline}", file=stderr)
     print(f"  Resolved: {len(result['items'])} (nothing was executed)", file=stderr)
     for item in result["items"]:
-        print(f"\n  {item['original_trace_id']}", file=stderr)
+        print(f"\n  {_item_source(item)}", file=stderr)
         print(f"    args: {json.dumps(item['input'], default=str)}", file=stderr)
     # Current servers record no experiment for a dry run; an older one still does.
     if result["experiment_url"] is not None:
@@ -920,8 +1057,12 @@ _CHILD_OPTION_NAMES = (
 )
 
 
+def _item_source(item: Mapping[str, Any]) -> str | None:
+    return item.get("original_trace_id") or item.get("scenario_id")
+
+
 def _item_label(item: Mapping[str, Any]) -> str:
-    return f"{item.get('original_trace_id')}#{item.get('attempt')}"
+    return f"{_item_source(item)}#{item.get('attempt')}"
 
 
 def _report_item_finish_in_child_process(
@@ -1285,13 +1426,33 @@ def run_replay_cli(
                 "Replay registry options trace_ids and dataset_ids select different "
                 "sources and cannot be used together."
             )
+        if options.get("scenario_ids") is not None and (
+            options.get("trace_ids") is not None or registry_dataset_ids is not None
+        ):
+            raise ValueError(
+                "Replay registry option scenario_ids selects what to replay on its "
+                "own, so it cannot be used with trace_ids or dataset_ids."
+            )
+        if args.scenario_ids is not None and (
+            args.trace_ids is not None or args.dataset_ids is not None
+        ):
+            raise ValueError(
+                "--scenario-ids selects what to replay on its own, so it cannot be "
+                "combined with --trace-ids or --dataset-ids."
+            )
 
-        if args.trace_ids is not None:
+        if args.scenario_ids is not None:
+            options.pop("trace_ids", None)
+            options.pop("dataset_ids", None)
+            options["scenario_ids"] = args.scenario_ids
+        elif args.trace_ids is not None:
+            options.pop("scenario_ids", None)
             options.pop("dataset_ids", None)
             if args.dataset_ids is not None:
                 options["dataset_ids"] = args.dataset_ids
             options["trace_ids"] = args.trace_ids
         elif args.dataset_ids is not None:
+            options.pop("scenario_ids", None)
             options.pop("trace_ids", None)
 
         category_ids = (
@@ -1311,14 +1472,19 @@ def run_replay_cli(
         if (
             category_ids is not None
             and options.get("trace_ids") is None
+            and options.get("scenario_ids") is None
             and selected_dataset_ids is None
         ):
             raise ValueError(
-                "--category-ids narrows a trace ID or dataset "
-                "selection. Pass it with --trace-ids or --dataset-ids."
+                "--category-ids narrows a trace ID, scenario or dataset "
+                "selection. Pass it with --trace-ids, --scenario-ids or "
+                "--dataset-ids."
             )
 
-        if options.get("trace_ids") is not None:
+        if options.get("scenario_ids") is not None:
+            if bound is not None:
+                options["scenario_ids"] = list(options["scenario_ids"])[:bound]
+        elif options.get("trace_ids") is not None:
             if bound is not None:
                 options["trace_ids"] = _bound_trace_ids(
                     registration.client,
@@ -1477,7 +1643,7 @@ def run_replay_cli(
     except ReplayError as error:
         for item in error.items:
             item_error = item["trace_error"] or item["replay_error"] or item["error"]
-            print(f"{item['original_trace_id']}: {item_error}", file=stderr)
+            print(f"{_item_source(item)}: {item_error}", file=stderr)
         print(f"Experiment {error.experiment_id}: {error.experiment_url}", file=stderr)
         print(_resume_command(args, error.experiment_id), file=stderr)
         raise

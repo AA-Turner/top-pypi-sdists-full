@@ -515,6 +515,140 @@ async def reject_email_style_rule_route(request: Request, proposal_id: str) -> d
     return {"rejected": proposal_id}
 
 
+# ── Video style-rule routes (VID1-05) ──────────────────────────────────
+# The same video correction in two or more projects → a proposed style
+# rule. Approve writes it into agntspace/system/video/style.yaml (the
+# drafts refuse what it forbids); reject cools it down.
+
+
+def _video_style_cooldown_days(request: Request) -> int:
+    svc = getattr(request.app.state, "video_edit", None)
+    cfg = (svc.edit_list.config().get("style_rules") if svc is not None else None) or {}
+    return int(cfg.get("cooldown_days", 60))
+
+
+@router.get("/video-style-rules/proposals")
+async def list_video_style_rule_proposals(request: Request) -> dict:
+    """Every pending video style-rule proposal, newest first."""
+    from agntspace.automation.capability_proposals import list_pending
+
+    root = _vault_root(request)
+    if root is None:
+        return {"proposals": [], "total": 0}
+    serialized = [p.to_dict() for p in list_pending(root, "video-style-rule")]
+    return {"proposals": serialized, "total": len(serialized)}
+
+
+@router.post("/video-style-rules/proposals/{proposal_id}/approve")
+async def approve_video_style_rule_route(request: Request, proposal_id: str) -> dict[str, Any]:
+    """Make the proposed rule the default for every later video draft."""
+    from agntspace.video.style_rules import approve_video_style_rule_proposal
+
+    root = _vault_root(request)
+    if root is None:
+        raise HTTPException(status_code=503, detail="vault unavailable")
+    ok, msg, result = await approve_video_style_rule_proposal(
+        root, proposal_id, writer=getattr(request.app.state, "vault_writer", None),
+    )
+    if not ok:
+        if msg == "proposal_not_found":
+            raise HTTPException(status_code=404, detail="proposal not found")
+        raise HTTPException(status_code=400, detail=msg)
+    await _emit_activity(
+        request, category="user", action="video_style_rule_proposal_approved",
+        summary=f"Approved a video style rule: {msg[:100]}",
+        details={"proposal_id": proposal_id, **result}, importance="medium",
+    )
+    request.state.activity_recorded = True  # this event names the rule; the middleware's generic row would repeat it
+    return {"approved": proposal_id, "message": msg, "result": result}
+
+
+@router.post("/video-style-rules/proposals/{proposal_id}/reject")
+async def reject_video_style_rule_route(request: Request, proposal_id: str) -> dict[str, Any]:
+    """Discard the proposed rule and do not propose it again for the cooldown."""
+    from agntspace.video.style_rules import reject_video_style_rule_proposal
+
+    root = _vault_root(request)
+    if root is None:
+        raise HTTPException(status_code=503, detail="vault unavailable")
+    ok, msg, result = await reject_video_style_rule_proposal(
+        root, proposal_id, writer=getattr(request.app.state, "vault_writer", None),
+        cooldown_days=_video_style_cooldown_days(request),
+    )
+    if not ok:
+        raise HTTPException(status_code=404, detail="proposal not found")
+    await _emit_activity(
+        request, category="user", action="video_style_rule_proposal_rejected",
+        summary=f"Rejected a video style rule: {msg[:100]}",
+        details={"proposal_id": proposal_id, **result}, importance="low",
+    )
+    request.state.activity_recorded = True  # this event names the rule; the middleware's generic row would repeat it
+    return {"rejected": proposal_id}
+
+
+# ── Video style-study routes (VID1-09) ─────────────────────────────────
+# Style notes from a video the person likes. Approve adds them to the
+# visuals skill's references; reject discards them.
+
+
+@router.get("/video-style-studies/proposals")
+async def list_video_style_study_proposals(request: Request) -> dict:
+    from agntspace.automation.capability_proposals import list_pending
+
+    root = _vault_root(request)
+    if root is None:
+        return {"proposals": [], "total": 0}
+    serialized = [p.to_dict() for p in list_pending(root, "video-style-study")]
+    return {"proposals": serialized, "total": len(serialized)}
+
+
+@router.post("/video-style-studies/proposals/{proposal_id}/approve")
+async def approve_video_style_study_route(request: Request, proposal_id: str) -> dict[str, Any]:
+    """Add the reviewed notes to the visuals skill's references."""
+    from agntspace.video.style_study import approve_style_study_proposal
+
+    root = _vault_root(request)
+    if root is None:
+        raise HTTPException(status_code=503, detail="vault unavailable")
+    svc = getattr(request.app.state, "video_edit", None)
+    skill = str(((svc.edit_list.config().get("style_study") if svc is not None else None) or {}).get(
+        "reference_skill") or "video-visuals")
+    ok, msg, result = await approve_style_study_proposal(
+        root, proposal_id, loader=getattr(request.app.state, "skills", None),
+        writer=getattr(request.app.state, "vault_writer", None),
+        paths=getattr(svc, "_paths", None), skill=skill,
+    )
+    if not ok:
+        if msg == "proposal_not_found":
+            raise HTTPException(status_code=404, detail="proposal not found")
+        raise HTTPException(status_code=400, detail=msg)
+    await _emit_activity(
+        request, category="user", action="video_style_study_proposal_approved",
+        summary=f"Added style notes to {result.get('skill')}: {msg[:100]}",
+        details={"proposal_id": proposal_id, **result}, importance="medium",
+    )
+    request.state.activity_recorded = True  # this event names the notes; the middleware's generic row would repeat it
+    return {"approved": proposal_id, "message": msg, "result": result}
+
+
+@router.post("/video-style-studies/proposals/{proposal_id}/reject")
+async def reject_video_style_study_route(request: Request, proposal_id: str) -> dict[str, Any]:
+    from agntspace.video.style_study import reject_style_study_proposal
+
+    root = _vault_root(request)
+    if root is None:
+        raise HTTPException(status_code=503, detail="vault unavailable")
+    ok, msg, _result = await reject_style_study_proposal(root, proposal_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="proposal not found")
+    await _emit_activity(
+        request, category="user", action="video_style_study_proposal_rejected",
+        summary=f"Discarded style notes: {msg[:100]}", details={"proposal_id": proposal_id}, importance="low",
+    )
+    request.state.activity_recorded = True  # this event names the notes; the middleware's generic row would repeat it
+    return {"rejected": proposal_id}
+
+
 # ── Finance-duplicate routes (Rule 21, 2026-09-01) ────────────────────
 # One summary card for the retro duplicate audit. Approve is an
 # ACKNOWLEDGEMENT only (Rule 16 — the resolve/suppress actions live on

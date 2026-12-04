@@ -22,7 +22,8 @@ class PluginRelease:
         Attributes:
             kind (PluginReleaseKind): What this is, and therefore where it is installed. `wordpress_plugin` goes in `wp-
                 content/plugins`; `whmcs_module` in a WHMCS install's `modules/servers/`; `hostbill_module` in
-                `includes/modules/Hosting/`; `generic_client` is a single PHP file you drop into your own billing system.
+                `includes/modules/Hosting/`; `moodle_plugin` in a Moodle site's `local/` (Site administration > Plugins >
+                Install plugins); `generic_client` is a single PHP file you drop into your own billing system.
 
                 ⛔ The `requires_wp` and `tested_wp` fields are empty on everything that is not a `wordpress_plugin` — they are
                 WordPress header fields and mean nothing to a billing panel. `requires_php` is meaningful for all four.

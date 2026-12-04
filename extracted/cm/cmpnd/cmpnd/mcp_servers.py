@@ -3,31 +3,42 @@
 DSPy converts a live MCP tool into a `dspy.Tool` by closing over a client session, and
 neither the server URL nor the credential remains recoverable from that closure. A
 deploy that inferred those facts would be guessing which key it may spend. This
-constructor reads the configured organization's pinned, allowed declarations first.
-Without local auth it builds declaration-only `dspy.Tool` values without dialing the
-MCP server. With explicit local auth it keeps a live session and exposes only the
-registered, allowed tools. It records the server URL on every tool, and deploy reads
-that record::
+constructor records the server URL on every tool, and deploy reads that record::
 
     import cmpnd, dspy
 
     tools = cmpnd.mcp_tools("https://mcp.exa.ai/mcp")
     react = dspy.ReAct(MySignature, tools=tools)
 
-When no configured registry knows the server, an explicit local credential keeps the
-notebook path available by dialing it directly. The three auth shapes mirror the
-placements the platform's credentialed egress supports: `Bearer`,
-`OAuthClientCredentials` and `QueryParam`.
+The constructor learns a server's facts from two sources, in order. The first is
+`mcp_servers.json`, at the path in `CMPND_MCP_SERVERS_FILE` or in the current
+directory. A program's download includes that file. The second is the configured
+organization's tool-server registry. Either source names the credential the server
+spends, how the server takes it, and the tools the organization pinned.
+
+A CREDENTIAL'S VALUE IS READ FROM ONE ENVIRONMENT VARIABLE, the one named after the
+credential: its name upper-cased, with every character outside `A-Z` and `0-9` as `_`.
+The credential `exa-prod` is read from `EXA_PROD`. `credential_variable` states the rule
+once. With the variable set, the tools hold a live session that offers only the pinned
+tools. With it unset, they describe themselves without dialing the server, and calling
+one raises an error that names the variable. No other variable is read, so no
+`EXA_API_KEY` or keyring is ever consulted on a hunch. The SDK must never guess which
+key to spend, and it does not: the organization chose the credential's name, and the
+file or the registry states it. A source that names a credential but not how the
+server takes it leaves the tools describing themselves.
+
+For a server no file or registry knows, an explicit credential keeps the notebook path
+available by dialing it directly. The three auth shapes mirror the placements the
+platform's credentialed egress supports: `Bearer`, `OAuthClientCredentials` and
+`QueryParam`.
 
 THE SECRET IS NEVER RECORDED ON THE TOOL. Only the placement's non-secret fields are —
 a query parameter's *name*, an OAuth token URL and client id. A `dspy.Tool` is
 serialized into prompts, saved into program state and handed to optimizers, so a
-credential attached to one would travel everywhere a program does.
-
-NOTHING IS EVER READ OUT OF THE ENVIRONMENT. No `EXA_API_KEY`, no keyring, no
-`os.environ` fallback lives in this module. The platform supplies the registered
-credential at run time. A caller who explicitly chooses the direct local fallback must
-pass its credential, for example `cmpnd.Bearer(os.environ["EXA_API_KEY"])`.
+credential attached to one would travel everywhere a program does. A secret a local run
+spends, whether read from the environment or passed as `auth=`, is also redacted from the
+request logs of `httpx`, `httpcore` and the MCP client, and from the error a failed
+connection raises.
 
 Two refusals live here, both deliberate:
 
@@ -48,14 +59,18 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import json
 import keyword
 import logging
+import os
+import re
 import threading
 from collections.abc import AsyncGenerator, Callable, Coroutine, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
+from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -102,6 +117,10 @@ class _Auth:
         """Query parameters for the LOCAL run's own connection to the server."""
         return {}
 
+    def _secret(self) -> str:
+        """The secret half, which the local run keeps out of every log and error."""
+        raise NotImplementedError
+
 
 @dataclass(frozen=True)
 class Bearer(_Auth):
@@ -116,6 +135,9 @@ class Bearer(_Auth):
 
     def _local_headers(self, timeout_s: float) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"}
+
+    def _secret(self) -> str:
+        return self.token
 
 
 @dataclass(frozen=True)
@@ -138,6 +160,9 @@ class OAuthClientCredentials(_Auth):
 
     def _local_headers(self, timeout_s: float) -> dict[str, str]:
         return {"Authorization": f"Bearer {_exchange_client_credentials(self, timeout_s)}"}
+
+    def _secret(self) -> str:
+        return self.client_secret
 
 
 @dataclass(frozen=True)
@@ -162,6 +187,9 @@ class QueryParam(_Auth):
 
     def _local_query(self) -> dict[str, str]:
         return {self.name: self.value}
+
+    def _secret(self) -> str:
+        return self.value
 
 
 def _exchange_client_credentials(auth: OAuthClientCredentials, timeout_s: float) -> str:
@@ -656,18 +684,237 @@ def _connect(url: str, headers: Mapping[str, str], timeout_s: float) -> tuple[An
 
 
 # --------------------------------------------------------------------------
-# The constructor
+# What the SDK knows about a server, and where it learns it
 # --------------------------------------------------------------------------
+
+#: The file `mcp_tools` reads a server's facts from before it asks the registry. A
+#: program's download includes it.
+MCP_SERVERS_FILE = "mcp_servers.json"
+
+#: The environment variable that gives the file's path, for a program run from a
+#: directory other than the one that holds the file.
+MCP_SERVERS_FILE_VARIABLE = "CMPND_MCP_SERVERS_FILE"
+
+#: Each placement's non-secret fields, as (required, optional). The names are the ones
+#: the credential's seal route takes and `registry_fields` returns. The empty placement
+#: is a server that takes no credential.
+_PLACEMENT_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "": ((), ()),
+    PLACEMENT_BEARER: ((), ()),
+    PLACEMENT_QUERY_PARAM: (("query_param_name",), ()),
+    PLACEMENT_OAUTH_CLIENT_CREDENTIALS: (("oauth_token_url", "oauth_client_id"), ("oauth_scope",)),
+}
+_ALL_PLACEMENT_FIELDS = ("query_param_name", "oauth_token_url", "oauth_client_id", "oauth_scope")
+_SERVER_FIELDS = frozenset({"url", "credential_name", "placement", "tools", *_ALL_PLACEMENT_FIELDS})
+_TOOL_FIELDS = frozenset({"name", "description", "input_schema", "schema_hash"})
+
+
+def credential_variable(credential_name: str) -> str:
+    """The environment variable a run outside Cmpnd reads the credential `credential_name` from.
+
+    The credential's name upper-cased, with every character outside `A-Z` and `0-9`
+    replaced by `_`: the credential `exa-prod` is read from `EXA_PROD`. This function is
+    the one statement of that rule. `mcp_tools`, its errors and `cmpnd tool-servers show`
+    all call it.
+    """
+    return re.sub(r"[^A-Z0-9]", "_", credential_name.upper())
+
+
+@dataclass(frozen=True)
+class McpServer:
+    """One MCP server as `mcp_tools` learns it, from `mcp_servers.json` or the registry.
+
+    Strings and pinned tools only, and no secret: the credential's value lives in the
+    environment variable `credential_variable(credential_name)` names.
+    """
+
+    url: str
+    credential_name: str
+    """The credential the server spends, or empty for a server that takes none."""
+    placement: str | None
+    """`bearer`, `query_param`, `oauth_client_credentials`, empty for no credential, or
+    None when the source did not state it."""
+    placement_fields: Mapping[str, str]
+    """The placement's non-secret fields, keyed as `registry_fields` keys them."""
+    tools: tuple[PinnedTool, ...]
+    source: str
+    """Where these facts came from, for a message that has to say so."""
+
+
+def mcp_servers_file() -> Path | None:
+    """The `mcp_servers.json` this process reads, or None when there is none.
+
+    The path in `CMPND_MCP_SERVERS_FILE` when that is set, and otherwise
+    `mcp_servers.json` in the current working directory. A path the variable names
+    must exist, because a person who set it meant a file.
+    """
+    named = os.environ.get(MCP_SERVERS_FILE_VARIABLE)
+    if named:
+        path = Path(named)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"{MCP_SERVERS_FILE_VARIABLE} is set to {named}, and there is no file there. "
+                f"Set it to the path of the program's {MCP_SERVERS_FILE}, or unset it to read "
+                f"{MCP_SERVERS_FILE} from the current directory."
+            )
+        return path
+    path = Path.cwd() / MCP_SERVERS_FILE
+    return path if path.is_file() else None
+
+
+def read_mcp_servers_file(path: Path) -> list[McpServer]:
+    """Read every server `path` lists, refusing a malformed file by naming the field.
+
+    The file is one JSON object::
+
+        {"servers": [{
+            "url": "https://mcp.exa.ai/mcp",
+            "credential_name": "exa-prod",
+            "placement": "query_param",
+            "query_param_name": "exaApiKey",
+            "tools": [{"name": "web_search_exa", "description": "…",
+                       "schema_hash": "sha256:…", "input_schema": {…}}]
+        }]}
+
+    `placement` is `bearer`, `query_param`, `oauth_client_credentials`, or empty for a
+    server that takes no credential, and `credential_name` is empty exactly when
+    `placement` is. `query_param` requires `query_param_name`.
+    `oauth_client_credentials` requires `oauth_token_url` and `oauth_client_id`, and
+    takes an optional `oauth_scope`. A server lists only its own placement's fields.
+    Each tool is pinned as the registry pins it: `input_schema` is the reduced schema
+    and `schema_hash` its hash. No other field is accepted, at any level.
+    """
+    where = str(path)
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"{where} is not valid JSON: {exc}") from None
+    return _servers_from_document(document, where)
+
+
+def _servers_from_document(document: Any, where: str) -> list[McpServer]:
+    def refuse(field: str, problem: str) -> NoReturn:
+        raise ValueError(f"{where} is malformed: {field} {problem}.")
+
+    if not isinstance(document, dict):
+        refuse("servers", "must be the one field of a JSON object")
+    for unknown in sorted(set(document) - {"servers"}):
+        refuse(unknown, "is not a field of this file")
+    if "servers" not in document:
+        refuse("servers", "is missing")
+    entries = document["servers"]
+    if not isinstance(entries, list):
+        refuse("servers", "must be a list")
+
+    servers: list[McpServer] = []
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        at = f"servers[{index}]"
+        if not isinstance(entry, dict):
+            refuse(at, "must be an object")
+        for unknown in sorted(set(entry) - _SERVER_FIELDS):
+            refuse(f"{at}.{unknown}", "is not a field of a server")
+
+        def string(field: str, *, at: str = at, entry: dict[str, Any] = entry, nonempty: bool = False) -> str:
+            if field not in entry:
+                refuse(f"{at}.{field}", "is missing")
+            value = entry[field]
+            if not isinstance(value, str):
+                refuse(f"{at}.{field}", "must be a string")
+            if nonempty and not value:
+                refuse(f"{at}.{field}", "must not be empty")
+            return value
+
+        url = string("url", nonempty=True)
+        try:
+            _refuse_a_credential_in_the_url(url)
+        except ValueError:
+            refuse(f"{at}.url", "must be a credential-free http or https URL, with no query string")
+        if url.removesuffix("/") in seen:
+            refuse(f"{at}.url", "names a server an earlier entry names")
+        seen.add(url.removesuffix("/"))
+
+        credential_name = string("credential_name")
+        placement = string("placement")
+        if placement not in _PLACEMENT_FIELDS:
+            refuse(f"{at}.placement", "must be bearer, query_param, oauth_client_credentials, or empty")
+        if credential_name and not placement:
+            refuse(f"{at}.placement", "is empty, but credential_name names a credential")
+        if placement and not credential_name:
+            refuse(f"{at}.credential_name", f"is empty, but placement is {placement}")
+
+        required, optional = _PLACEMENT_FIELDS[placement]
+        fields: dict[str, str] = {}
+        for name in _ALL_PLACEMENT_FIELDS:
+            if name in required:
+                fields[name] = string(name, nonempty=True)
+            elif name in entry:
+                if name not in optional:
+                    refuse(f"{at}.{name}", f"does not belong to the placement {placement or '(none)'}")
+                fields[name] = string(name)
+
+        if "tools" not in entry:
+            refuse(f"{at}.tools", "is missing")
+        if not isinstance(entry["tools"], list):
+            refuse(f"{at}.tools", "must be a list")
+        tools: list[PinnedTool] = []
+        for tool_index, tool in enumerate(entry["tools"]):
+            tool_at = f"{at}.tools[{tool_index}]"
+            if not isinstance(tool, dict):
+                refuse(tool_at, "must be an object")
+            for unknown in sorted(set(tool) - _TOOL_FIELDS):
+                refuse(f"{tool_at}.{unknown}", "is not a field of a tool")
+            if "input_schema" not in tool:
+                refuse(f"{tool_at}.input_schema", "is missing")
+            if not isinstance(tool["input_schema"], dict):
+                refuse(f"{tool_at}.input_schema", "must be an object")
+            tools.append(
+                PinnedTool(
+                    server_url=url,
+                    tool_name=string("name", at=tool_at, entry=tool, nonempty=True),
+                    schema_hash=string("schema_hash", at=tool_at, entry=tool, nonempty=True),
+                    input_schema=tool["input_schema"],
+                    description=string("description", at=tool_at, entry=tool),
+                )
+            )
+
+        servers.append(
+            McpServer(
+                url=url,
+                credential_name=credential_name,
+                placement=placement,
+                placement_fields=fields,
+                tools=tuple(tools),
+                source=where,
+            )
+        )
+    return servers
+
+
+def _server_from_file(url: str) -> McpServer | None:
+    """The server at `url` as `mcp_servers.json` states it, or None when the file does not."""
+    path = mcp_servers_file()
+    if path is None:
+        return None
+    wanted = url.removesuffix("/")
+    return next((server for server in read_mcp_servers_file(path) if server.url.removesuffix("/") == wanted), None)
+
 
 _NO_PLATFORM_REGISTRY = object()
 
+_REGISTRY_SOURCE = "your organization's tool-server registry"
 
-def _registered_tools(url: str, timeout_s: float) -> list[PinnedTool] | None | object:
-    """Read the configured org's pinned tools for ``url``.
+
+def _registered_server(url: str, timeout_s: float) -> McpServer | None | object:
+    """Read the configured org's registry entry and allow-listed pinned tools for ``url``.
 
     ``_NO_PLATFORM_REGISTRY`` means cmpnd is unconfigured or the server predates
     the registry route, so notebook use keeps its existing direct connection.
     ``None`` means the configured registry answered and does not know this server.
+
+    The registry states the credential's name. Its placement and the placement's fields
+    are read from the server's entry when the entry states them, and `placement` is None
+    when it does not.
     """
     from . import _http, configuration
 
@@ -690,17 +937,31 @@ def _registered_tools(url: str, timeout_s: float) -> list[PinnedTool] | None | o
             return None
         detail = client.get(f"{config.endpoint}/api/v1/org/tool-servers/{server['id']}", headers=headers)
         detail.raise_for_status()
-    return [
-        PinnedTool(
-            server_url=url,
-            tool_name=str(tool.get("name", "")),
-            schema_hash=str(tool.get("schema_hash", "")),
-            input_schema=registry_schema(tool),
-            description=str(tool.get("description", "")),
-        )
-        for tool in (detail.json() or {}).get("tools") or []
-        if tool.get("allow_listed") is True
-    ]
+    answer = detail.json() or {}
+    stated = answer.get("server") or server
+    placement = stated.get("placement")
+    if placement is not None and placement not in _PLACEMENT_FIELDS:
+        raise ValueError(f"{_REGISTRY_SOURCE} states the placement {placement!r} for {url}, which this SDK cannot use")
+    return McpServer(
+        url=url,
+        credential_name=str(stated.get("credential_name") or ""),
+        placement=placement,
+        placement_fields={
+            name: stated[name] for name in _ALL_PLACEMENT_FIELDS if isinstance(stated.get(name), str) and stated[name]
+        },
+        tools=tuple(
+            PinnedTool(
+                server_url=url,
+                tool_name=str(tool.get("name", "")),
+                schema_hash=str(tool.get("schema_hash", "")),
+                input_schema=registry_schema(tool),
+                description=str(tool.get("description", "")),
+            )
+            for tool in answer.get("tools") or []
+            if tool.get("allow_listed") is True
+        ),
+        source=_REGISTRY_SOURCE,
+    )
 
 
 def registry_schema(tool: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -714,15 +975,131 @@ def registry_schema(tool: Mapping[str, Any]) -> Mapping[str, Any]:
     return schema
 
 
-def _tool_from_pinned(pinned: PinnedTool, reference: McpToolReference) -> dspy.Tool:
-    """Build the local declaration DSPy needs without a live MCP session."""
+# --------------------------------------------------------------------------
+# The credential, from the environment
+# --------------------------------------------------------------------------
+
+
+def _auth_from_environment(server: McpServer) -> tuple[_Auth | None, str | None]:
+    """The auth a local run spends on `server`, or the reason it has none.
+
+    Answers `(auth, None)` when the variable is set, `(None, None)` for a server that
+    takes no credential, and `(None, reason)` when the tools can only describe
+    themselves. `reason` holds `{tool}` where the tool's name goes, and never the
+    secret.
+    """
+    if server.placement is None:
+        named = f"the credential {server.credential_name!r}" if server.credential_name else "no credential"
+        return None, (
+            f"{{tool}} can't run here. {server.source[0].upper()}{server.source[1:]} names {named} for "
+            f"{server.url}, but not how the server takes it. Run the program beside the {MCP_SERVERS_FILE} "
+            "its download includes, or pass auth= to cmpnd.mcp_tools."
+        )
+    if not server.placement:
+        return None, None
+
+    variable = credential_variable(server.credential_name)
+    secret = os.environ.get(variable)
+    if not secret:
+        return None, (
+            f"{{tool}} can't run here. Its MCP server {server.url} takes the credential "
+            f"{server.credential_name!r}, and the environment variable {variable} is not set. "
+            f"Set {variable} to that credential and run the program again."
+        )
+    fields = server.placement_fields
+    if server.placement == PLACEMENT_BEARER:
+        return Bearer(secret), None
+    if server.placement == PLACEMENT_QUERY_PARAM:
+        return QueryParam(fields["query_param_name"], secret), None
+    return (
+        OAuthClientCredentials(
+            token_url=fields["oauth_token_url"],
+            client_id=fields["oauth_client_id"],
+            client_secret=secret,
+            scope=fields.get("oauth_scope", ""),
+        ),
+        None,
+    )
+
+
+class _RedactSecrets(logging.Filter):
+    """Replace each secret a local run of this process spends in a log record.
+
+    `httpx` logs every request's URL, and a `query_param` credential is part of it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.secrets: set[str] = set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        redacted = message
+        for secret in self.secrets:
+            redacted = redacted.replace(secret, "[redacted]")
+        if redacted != message:
+            record.msg, record.args = redacted, None
+        return True
+
+
+_REDACT = _RedactSecrets()
+
+#: The loggers that see a request's URL or headers. A filter applies only to records a
+#: logger creates itself, so each is named rather than a common parent.
+_LOGGERS_THAT_SEE_REQUESTS = ("httpx", "httpcore.http11", "httpcore.connection", "mcp.client.streamable_http")
+
+
+def _redact_in_logs(secret: str) -> None:
+    _REDACT.secrets.update(_secret_forms(secret))
+    for name in _LOGGERS_THAT_SEE_REQUESTS:
+        logger = logging.getLogger(name)
+        if _REDACT not in logger.filters:
+            logger.addFilter(_REDACT)
+
+
+def _described(exc: BaseException) -> str:
+    """`exc` as `Type: message`, with an exception group read down to its leaves."""
+    if isinstance(exc, BaseExceptionGroup):
+        return "; ".join(_described(inner) for inner in exc.exceptions)
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _described_chain(exc: BaseException) -> str:
+    """`exc` and every exception a traceback of it would print, described in turn."""
+    seen: list[str] = []
+    current: BaseException | None = exc
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        seen.append(_described(current))
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return " <- ".join(seen)
+
+
+def _secret_forms(secret: str) -> tuple[str, ...]:
+    """`secret` as it can appear in text: raw, and percent-encoded as a query value."""
+    return tuple(dict.fromkeys((secret, quote_plus(secret), quote(secret, safe=""))))
+
+
+# --------------------------------------------------------------------------
+# The constructor
+# --------------------------------------------------------------------------
+
+
+def _tool_from_pinned(pinned: PinnedTool, reference: McpToolReference, unavailable: str) -> dspy.Tool:
+    """Build the local declaration DSPy needs without a live MCP session.
+
+    Calling it raises `unavailable`, which says why this run has no session.
+    """
     import dspy
 
     signature = synthesized_signature(pinned)
-    namespace: dict[str, Any] = {}
+    namespace: dict[str, Any] = {"_unavailable": unavailable.replace("{tool}", pinned.tool_name)}
     exec(
-        f"def {signature.name}({signature.rendered}):\n"
-        "    raise RuntimeError('this MCP tool is available when the deployed program runs')\n",
+        f"def {signature.name}({signature.rendered}):\n    raise RuntimeError(_unavailable)\n",
         namespace,
     )
     tool = dspy.Tool(
@@ -744,11 +1121,23 @@ def mcp_tools(
 ) -> list[dspy.Tool]:
     """Connect to an MCP server and return its tools, ready for `dspy.ReAct`.
 
+    Without `auth`, the server's facts come from `mcp_servers.json` (the path in
+    `CMPND_MCP_SERVERS_FILE`, or the file in the current directory), and when the file
+    does not list the server, from the configured organization's tool-server registry.
+    Those facts name the credential the server spends and how it takes it. The
+    credential's value is read from the environment variable named after it: the name
+    upper-cased, with every character outside `A-Z` and `0-9` as `_`, so `exa-prod` is
+    read from `EXA_PROD` (`credential_variable`). With the variable set, the tools call
+    the server. With it unset, they describe themselves, and calling one raises an error
+    that names the variable. On Cmpnd the platform supplies the credential, and nothing
+    is read from the environment.
+
     Args:
         url: The server's credential-free URL. A URL carrying a query string or
             embedded userinfo is refused — see the module docstring.
-        auth: How the server wants its credential, or None for a server that wants
-            none. One of `Bearer`, `OAuthClientCredentials`, `QueryParam`.
+        auth: A credential passed directly, for a server no file or registry knows.
+            One of `Bearer`, `OAuthClientCredentials`, `QueryParam`. When given, no
+            environment variable is read.
         credential_name: Which registered credential the explicit local auth represents.
             Optional. When supplied, deploy verifies that the organization's registered
             server binding uses the same name. Serve resolves the deployed credential
@@ -760,59 +1149,124 @@ def mcp_tools(
 
     Returns:
         A list of `dspy.Tool`, each carrying an `McpToolReference` readable with
-        `mcp_tool_reference`.
-    """
-    import dspy
+        `mcp_tool_reference`. When the file or the registry pins the server's tools,
+        the list holds only those.
 
+    Example, with `mcp_servers.json` naming the credential `exa-prod`::
+
+        $ export EXA_PROD=…
+        >>> tools = cmpnd.mcp_tools("https://mcp.exa.ai/mcp")
+    """
     base_url = _refuse_a_credential_in_the_url(url)
+
+    server = _server_from_file(base_url)
+    registry_unconfigured = False
+    if server is None:
+        try:
+            registered = _registered_server(base_url, timeout_s)
+        except httpx.HTTPError:
+            # An explicit local credential keeps the notebook path usable while the
+            # configured platform is unavailable. Authored deployment performs its
+            # own authoritative registry resolution before upload.
+            if auth is None:
+                raise
+            registered = None
+        if registered is None and auth is None:
+            raise ValueError(
+                f"the configured platform has no registered MCP server at {base_url}, and no "
+                f"{MCP_SERVERS_FILE} lists it. Register it before this program deploys:\n"
+                f"    cmpnd tool-servers create --url {base_url} --credential <name>"
+            )
+        registry_unconfigured = registered is _NO_PLATFORM_REGISTRY
+        server = registered if isinstance(registered, McpServer) else None
+
+    pinned = {tool.tool_name for tool in server.tools} if server is not None else None
+
+    if auth is not None:
+
+        def explicit(tool_name: str) -> McpToolReference:
+            return McpToolReference(
+                server_url=base_url,
+                tool_name=tool_name,
+                credential_name=credential_name,
+                placement=auth.placement,
+                placement_fields=auth.registry_fields(),
+            )
+
+        return _live_tools(base_url, auth, pinned, explicit, timeout_s)
+
+    if server is None:
+        # Neither a file nor a configured platform knows the server, so it is dialled
+        # as one that takes no credential.
+        assert registry_unconfigured
+
+        def bare(tool_name: str) -> McpToolReference:
+            return McpToolReference(server_url=base_url, tool_name=tool_name, credential_name=credential_name)
+
+        return _live_tools(base_url, None, None, bare, timeout_s)
+
+    stated = server
 
     def reference(tool_name: str) -> McpToolReference:
         return McpToolReference(
             server_url=base_url,
             tool_name=tool_name,
-            credential_name=credential_name,
-            placement=auth.placement if auth is not None else None,
-            placement_fields=auth.registry_fields() if auth is not None else {},
+            credential_name=credential_name if credential_name is not None else (stated.credential_name or None),
+            placement=stated.placement or None,
+            placement_fields=dict(stated.placement_fields),
         )
 
-    try:
-        registered = _registered_tools(base_url, timeout_s)
-    except httpx.HTTPError:
-        # An explicit local credential keeps the notebook path usable while the
-        # configured platform is unavailable. Authored deployment performs its
-        # own authoritative registry resolution before upload.
-        if auth is None:
-            raise
-        registered = None
-    if isinstance(registered, list) and auth is None:
-        return [_tool_from_pinned(tool, reference(tool.tool_name)) for tool in registered]
-    if registered is None and auth is None:
-        raise ValueError(
-            f"the configured platform has no registered MCP server at {base_url}. "
-            "Register it before this program deploys:\n"
-            f"    cmpnd tool-servers create --url {base_url} --credential <name>"
-        )
+    found, unavailable = _auth_from_environment(stated)
+    if unavailable is not None:
+        return [_tool_from_pinned(tool, reference(tool.tool_name), unavailable) for tool in stated.tools]
+    return _live_tools(base_url, found, pinned, reference, timeout_s)
 
-    headers = auth._local_headers(timeout_s) if auth is not None else {}
-    query = auth._local_query() if auth is not None else {}
-    session, server_tools = _connect(_with_query(base_url, query), headers, timeout_s)
+
+def _live_tools(
+    base_url: str,
+    auth: _Auth | None,
+    pinned: set[str] | None,
+    reference: Callable[[str], McpToolReference],
+    timeout_s: float,
+) -> list[dspy.Tool]:
+    """Open a session to `base_url` with `auth` and convert the tools `pinned` names.
+
+    `pinned` None offers every tool the server lists. The credential in `auth`, passed
+    directly or read from the environment, is kept out of every log and error this call
+    produces.
+    """
+    import dspy
+
+    if auth is None:
+        session, server_tools = _connect(base_url, {}, timeout_s)
+    else:
+        secret = auth._secret()
+        _redact_in_logs(secret)
+        try:
+            headers = auth._local_headers(timeout_s)
+            session, server_tools = _connect(_with_query(base_url, auth._local_query()), headers, timeout_s)
+        except Exception as exc:
+            described = _described_chain(exc)
+            forms = _secret_forms(secret)
+            if not any(form in described for form in forms):
+                raise
+            # Raised without its cause: a transport error names the URL it dialled,
+            # and a `query_param` credential is part of that URL.
+            for form in forms:
+                described = described.replace(form, "[redacted]")
+            raise ConnectionError(f"cmpnd.mcp_tools could not open a session to {base_url}: {described}") from None
 
     host = _SessionHost.shared()
     tools: list[dspy.Tool] = []
-    registered_names = {tool.tool_name for tool in registered} if isinstance(registered, list) else None
     for server_tool in server_tools:
-        if registered_names is not None and str(server_tool.name) not in registered_names:
+        if pinned is not None and str(server_tool.name) not in pinned:
             continue
         # DSPy's own conversion, not ours: it owns the JSON-schema-to-`args` mapping and
         # the result mapping, and a second implementation here would be a second thing
         # to keep in step with the MCP specification.
         tool = dspy.Tool.from_mcp_tool(session, server_tool)
         tool.func = host.marshalled(tool.func)
-        setattr(
-            tool,
-            MCP_REFERENCE_ATTR,
-            reference(str(tool.name)),
-        )
+        setattr(tool, MCP_REFERENCE_ATTR, reference(str(tool.name)))
         tools.append(tool)
     return tools
 

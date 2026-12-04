@@ -19,6 +19,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.coupon_quote_items_item import CouponQuoteItemsItem
+    from ..models.coupon_quote_offer import CouponQuoteOffer
 
 
 T = TypeVar("T", bound="CouponQuote")
@@ -36,11 +37,17 @@ class CouponQuote:
         items (list[CouponQuoteItemsItem]):
         discount_total_minor (int):
         message (None | str | Unset):
-        kind (CouponQuoteKindType1 | CouponQuoteKindType2Type1 | CouponQuoteKindType3Type1 | None | Unset):
+        kind (CouponQuoteKindType1 | CouponQuoteKindType2Type1 | CouponQuoteKindType3Type1 | None | Unset): `bonus` = a
+            promotion's code that takes nothing off at checkout (its benefit is granted later, e.g. free months after the
+            paid ones); read `offer` for what it gives.
         percent_off (int | None | Unset):
         amount_off_minor (int | None | Unset):
         amount_off_currency (None | str | Unset):
         scope (CouponQuoteScopeType1 | CouponQuoteScopeType2Type1 | CouponQuoteScopeType3Type1 | None | Unset):
+        offer (CouponQuoteOffer | None | Unset): the live promotion a valid code stands for, when it gives free months.
+            Also present when the code is refused as `not_eligible` (e.g. "3 months free" on an annual line, whose first
+            period is longer than its free months), so the checkout can tell the customer to choose monthly billing. `null`
+            for a plain percent/fixed code, any other refusal or a promotion that is not live.
     """
 
     code: str
@@ -55,9 +62,12 @@ class CouponQuote:
     amount_off_minor: int | None | Unset = UNSET
     amount_off_currency: None | str | Unset = UNSET
     scope: CouponQuoteScopeType1 | CouponQuoteScopeType2Type1 | CouponQuoteScopeType3Type1 | None | Unset = UNSET
+    offer: CouponQuoteOffer | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.coupon_quote_offer import CouponQuoteOffer  # noqa: PLC0415
+
         code = self.code
 
         valid = self.valid
@@ -129,6 +139,14 @@ class CouponQuote:
         else:
             scope = self.scope
 
+        offer: dict[str, Any] | None | Unset
+        if isinstance(self.offer, Unset):
+            offer = UNSET
+        elif isinstance(self.offer, CouponQuoteOffer):
+            offer = self.offer.to_dict()
+        else:
+            offer = self.offer
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -153,12 +171,15 @@ class CouponQuote:
             field_dict["amount_off_currency"] = amount_off_currency
         if scope is not UNSET:
             field_dict["scope"] = scope
+        if offer is not UNSET:
+            field_dict["offer"] = offer
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.coupon_quote_items_item import CouponQuoteItemsItem  # noqa: PLC0415
+        from ..models.coupon_quote_offer import CouponQuoteOffer  # noqa: PLC0415
 
         d = dict(src_dict)
         code = d.pop("code")
@@ -317,6 +338,23 @@ class CouponQuote:
 
         scope = _parse_scope(d.pop("scope", UNSET))
 
+        def _parse_offer(data: object) -> CouponQuoteOffer | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                offer_type_1 = CouponQuoteOffer.from_dict(data)
+
+                return offer_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(CouponQuoteOffer | None | Unset, data)
+
+        offer = _parse_offer(d.pop("offer", UNSET))
+
         coupon_quote = cls(
             code=code,
             valid=valid,
@@ -330,6 +368,7 @@ class CouponQuote:
             amount_off_minor=amount_off_minor,
             amount_off_currency=amount_off_currency,
             scope=scope,
+            offer=offer,
         )
 
         coupon_quote.additional_properties = d

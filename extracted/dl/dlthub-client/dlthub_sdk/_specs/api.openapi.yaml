@@ -144,6 +144,61 @@ components:
       - workspace_id
       title: ConfigurationResponse
       type: object
+    CreateExternalJobRunRequest:
+      properties:
+        dlt_version:
+          description: The dlt version installed in the image the job runs in; the
+            run's entry point is shaped for it.
+          type: string
+        external_details:
+          description: What the external runner reports about the run, shown and never
+            billed; at most 16 KB. `logs_url` and `job_run_url` are shown as links
+            and must be https.
+          oneOf:
+          - $ref: '#/components/schemas/ExternalRunDetails'
+          - type: 'null'
+        external_id:
+          description: The run's id on the external runner, unique per workspace.
+            A start repeated with it answers the run it created.
+          maxLength: 1024
+          minLength: 1
+          type: string
+        job_ref:
+          description: The ref of the externally controlled job the run belongs to.
+          type: string
+        previous_job_run_id:
+          description: For a follow-up, the id of the upstream run it follows; lineage
+            only.
+          oneOf:
+          - format: uuid
+            type: string
+          - type: 'null'
+        refresh:
+          default: false
+          description: The requested refresh.
+          type: boolean
+        runner_bootstrap_version:
+          description: The newest bootstrap version the runner in the image reads
+            (`dlt_runtime.external.runner_bootstrap_version()`); kept in the run's
+            `external_details`, and a runner too old for dltHub is refused with `runner_too_old`.
+          oneOf:
+          - type: integer
+          - type: 'null'
+        started_at:
+          description: When the external runner started the run.
+          format: date-time
+          type: string
+        trigger:
+          description: What fired the run.
+          type: string
+      required:
+      - dlt_version
+      - external_id
+      - job_ref
+      - started_at
+      - trigger
+      title: CreateExternalJobRunRequest
+      type: object
     CreateJobRunRequest:
       properties:
         job_id:
@@ -441,6 +496,11 @@ components:
           description: Whether the job is archived. Archived jobs cannot be run and
             their public URL stops working.
           type: boolean
+        is_externally_controlled:
+          description: Whether an external runner, not dltHub, starts and ends the
+            job's runs; such a job can't be run, paused or cancelled here.
+          readOnly: true
+          type: boolean
         is_paused:
           default: false
           description: Whether the job's scheduled runs are paused. The scheduler
@@ -524,8 +584,8 @@ components:
             type: array
           - type: 'null'
         retry_policy:
-          description: The job's retry settings, resolved from its `__retry*` tags;
-            `null` when there is no `__retry` tag or the tags are malformed.
+          description: The job's retry settings. `execute.retry` wins over `__retry*`
+            tags. `null` when neither is set, or the one in force is malformed.
           oneOf:
           - $ref: '#/components/schemas/RetryPolicyResponse'
           - type: 'null'
@@ -554,6 +614,7 @@ components:
       - created_at
       - created_by
       - id
+      - is_externally_controlled
       - job_definition
       - job_definition_engine_version
       - job_definition_hash
@@ -586,7 +647,8 @@ components:
             - type: string
           type: array
         configuration_id:
-          description: The ID of the configuration the run uses.
+          description: The ID of the configuration the run uses; the nil UUID for
+            a run of an externally controlled job, which has none.
           format: uuid
           type: string
         created_at:
@@ -594,7 +656,8 @@ components:
           format: date-time
           type: string
         deployment_id:
-          description: The ID of the deployment the run uses.
+          description: The ID of the deployment the run uses; the nil UUID for a run
+            of an externally controlled job, which has none.
           format: uuid
           type: string
         downstream_job_runs:
@@ -624,6 +687,18 @@ components:
           - type: string
           - type: 'null'
           description: Why the run finished, when that is known.
+        external_details:
+          description: What the external runner reported about the run; `null` for
+            a run dltHub started.
+          oneOf:
+          - $ref: '#/components/schemas/ExternalRunDetails'
+          - type: 'null'
+        external_id:
+          description: The run's id on the external runner that ran it, e.g. a Snowflake
+            job service; `null` for a run dltHub started.
+          oneOf:
+          - type: string
+          - type: 'null'
         finished_at:
           description: When the run finished; `null` until it has.
           oneOf:
@@ -648,6 +723,11 @@ components:
           - format: date-time
             type: string
           - type: 'null'
+        is_refresh:
+          default: false
+          description: Whether the run reloads its data from scratch instead of continuing
+            where the last completed run stopped.
+          type: boolean
         job:
           $ref: '#/components/schemas/JobResponse'
           description: The run's job as it is now; it may have been redeployed since
@@ -747,6 +827,21 @@ components:
       - workspace_id
       title: DetailedJobRunResponse
       type: object
+    DlthubDirectivesDict:
+      properties:
+        drop_privileges:
+          type: boolean
+        env:
+          additionalProperties:
+            type: string
+          type: object
+        port:
+          type: integer
+      required:
+      - drop_privileges
+      - env
+      title: DlthubDirectivesDict
+      type: object
     DownstreamJobRunResponse:
       properties:
         category:
@@ -818,6 +913,254 @@ components:
           description: The HTTP status code
           type: integer
       title: ErrorResponse
+      type: object
+    ExternalJobRunResponse:
+      properties:
+        attempt:
+          default: 1
+          description: Which try this is of the run, starting at 1. Later tries share
+            `number`.
+          type: integer
+        attention_reasons:
+          description: 'Why the run needs an operator''s look, every reason that applies
+            in a fixed order: it failed, it completed but loaded no rows, it completed
+            after more than 5 hours. A run still in progress is never flagged. Empty
+            when nothing applies.'
+          items:
+            anyOf:
+            - $ref: '#/components/schemas/AttentionReason'
+            - type: string
+          type: array
+        bootstrap:
+          description: What the external runner hands our runner as bootstrap.json;
+            answered only by a start, and null once the run has ended.
+          oneOf:
+          - $ref: '#/components/schemas/RunnerBootstrap'
+          - type: 'null'
+        configuration_id:
+          description: The ID of the configuration the run uses; the nil UUID for
+            a run of an externally controlled job, which has none.
+          format: uuid
+          type: string
+        created_at:
+          description: When it was created.
+          format: date-time
+          type: string
+        deployment_id:
+          description: The ID of the deployment the run uses; the nil UUID for a run
+            of an externally controlled job, which has none.
+          format: uuid
+          type: string
+        downstream_job_runs:
+          description: Runs this run triggered, newest first. Included only when `downstream_job_runs_limit`
+            is requested; null otherwise. Only runs started by this run's outcome
+            are linked, so a manually started one is absent.
+          oneOf:
+          - items:
+              $ref: '#/components/schemas/DownstreamJobRunResponse'
+            type: array
+          - type: 'null'
+        duration_seconds:
+          description: Duration of the run in seconds, possibly fractional; `null`
+            until it has finished.
+          oneOf:
+          - type: number
+          - type: 'null'
+        exit_code:
+          description: Process exit code of a finished run; null until the run has
+            one.
+          oneOf:
+          - type: integer
+          - type: 'null'
+        exit_reason:
+          anyOf:
+          - $ref: '#/components/schemas/RunExitReason'
+          - type: string
+          - type: 'null'
+          description: Why the run finished, when that is known.
+        external_details:
+          description: What the external runner reported about the run; `null` for
+            a run dltHub started.
+          oneOf:
+          - $ref: '#/components/schemas/ExternalRunDetails'
+          - type: 'null'
+        external_id:
+          description: The run's id on the external runner that ran it, e.g. a Snowflake
+            job service; `null` for a run dltHub started.
+          oneOf:
+          - type: string
+          - type: 'null'
+        finished_at:
+          description: When the run finished; `null` until it has.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+        id:
+          description: Unique ID (a UUID).
+          format: uuid
+          type: string
+        interval_end:
+          description: End of the interval the run processes; `null` for a job without
+            intervals.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+        interval_start:
+          description: Start of the interval the run processes; `null` for a job without
+            intervals.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+        is_refresh:
+          default: false
+          description: Whether the run reloads its data from scratch instead of continuing
+            where the last completed run stopped.
+          type: boolean
+        job:
+          $ref: '#/components/schemas/JobResponse'
+          description: The run's job as it is now; it may have been redeployed since
+            the run.
+        job_version:
+          $ref: '#/components/schemas/JobVersionResponse'
+          description: "Job version that this run was dispatched with \u2014 carries\
+            \ the exact job_definition, provider and max_run_time_seconds used."
+        job_version_id:
+          description: The ID of the job version the run uses.
+          format: uuid
+          type: string
+        logs_url:
+          description: A link to the logs of the run
+          oneOf:
+          - type: string
+          - type: 'null'
+        number:
+          description: Number of the run within its job, counting up from 1; numbers
+            repeat across jobs.
+          type: integer
+        pipeline_run_summaries:
+          description: One entry per dlt pipeline name the run reported; a pipeline
+            that ran more than once shows its latest report. In no particular order,
+            and empty until telemetry has received the reports.
+          items:
+            $ref: '#/components/schemas/PipelineRunSummaryResponse'
+          type: array
+        previous_job_run_id:
+          description: The upstream run whose completion started this one, through
+            a `job.success:` / `job.fail:` trigger or a freshness dependency; `null`
+            for a run started manually, by its own schedule, or by a trigger request.
+          oneOf:
+          - format: uuid
+            type: string
+          - type: 'null'
+        profile:
+          description: The name of the profile that was used for the run
+          type: string
+        retry_at:
+          description: When a failed run is scheduled to be tried again; null when
+            none is pending.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+        started_at:
+          description: When the run started; `null` until it has.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+        status:
+          anyOf:
+          - $ref: '#/components/schemas/RunStatus'
+          - type: string
+          description: The status of the run
+        trigger:
+          description: The trigger the run fired with, e.g. `schedule:0 8 * * *`,
+            `manual:jobs.my_job`, `job.success:jobs.upstream`.
+          type: string
+        triggered_by:
+          description: The `organization_membership_id` of the member who started
+            the run; set for any run started through the API, `null` for runs the
+            scheduler, another job or a public URL started.
+          oneOf:
+          - format: uuid
+            type: string
+          - type: 'null'
+        updated_at:
+          description: When it was last changed.
+          format: date-time
+          type: string
+        workspace_id:
+          description: The ID of the workspace the run belongs to
+          format: uuid
+          type: string
+      required:
+      - attention_reasons
+      - configuration_id
+      - created_at
+      - deployment_id
+      - duration_seconds
+      - finished_at
+      - id
+      - job
+      - job_version
+      - job_version_id
+      - logs_url
+      - number
+      - profile
+      - started_at
+      - status
+      - trigger
+      - triggered_by
+      - updated_at
+      - workspace_id
+      title: ExternalJobRunResponse
+      type: object
+    ExternalRunDetails:
+      properties:
+        error:
+          description: Why the run failed, as the external runner reported it.
+          oneOf:
+          - type: string
+          - type: 'null'
+        job_run_url:
+          description: The run's page on the external runner.
+          oneOf:
+          - type: string
+          - type: 'null'
+        logs_url:
+          description: The run's logs on the external runner.
+          oneOf:
+          - type: string
+          - type: 'null'
+      required: []
+      title: ExternalRunDetails
+      type: object
+    FinishExternalJobRunRequest:
+      properties:
+        external_details:
+          description: Merged into the start report's, at most 16 KB together; shown
+            and never billed. `error` says why a failed run failed.
+          oneOf:
+          - $ref: '#/components/schemas/ExternalRunDetails'
+          - type: 'null'
+        finished_at:
+          description: When the external runner ended the run.
+          format: date-time
+          type: string
+        status:
+          description: How the run ended, as the external runner decided.
+          enum:
+          - completed
+          - failed
+          - cancelled
+          type: string
+      required:
+      - finished_at
+      - status
+      title: FinishExternalJobRunRequest
       type: object
     InstanceSize:
       description: Compute size a job runs on, from `small` to `xlarge`; `vcpu` and
@@ -959,6 +1302,11 @@ components:
           description: Whether the job is archived. Archived jobs cannot be run and
             their public URL stops working.
           type: boolean
+        is_externally_controlled:
+          description: Whether an external runner, not dltHub, starts and ends the
+            job's runs; such a job can't be run, paused or cancelled here.
+          readOnly: true
+          type: boolean
         is_paused:
           default: false
           description: Whether the job's scheduled runs are paused. The scheduler
@@ -1029,8 +1377,8 @@ components:
           - type: 'null'
           readOnly: true
         retry_policy:
-          description: The job's retry settings, resolved from its `__retry*` tags;
-            `null` when there is no `__retry` tag or the tags are malformed.
+          description: The job's retry settings. `execute.retry` wins over `__retry*`
+            tags. `null` when neither is set, or the one in force is malformed.
           oneOf:
           - $ref: '#/components/schemas/RetryPolicyResponse'
           - type: 'null'
@@ -1059,6 +1407,7 @@ components:
       - created_at
       - created_by
       - id
+      - is_externally_controlled
       - job_definition
       - job_definition_engine_version
       - job_definition_hash
@@ -1081,7 +1430,8 @@ components:
             `number`.
           type: integer
         configuration_id:
-          description: The ID of the configuration the run uses.
+          description: The ID of the configuration the run uses; the nil UUID for
+            a run of an externally controlled job, which has none.
           format: uuid
           type: string
         created_at:
@@ -1089,7 +1439,8 @@ components:
           format: date-time
           type: string
         deployment_id:
-          description: The ID of the deployment the run uses.
+          description: The ID of the deployment the run uses; the nil UUID for a run
+            of an externally controlled job, which has none.
           format: uuid
           type: string
         duration_seconds:
@@ -1110,6 +1461,18 @@ components:
           - type: string
           - type: 'null'
           description: Why the run finished, when that is known.
+        external_details:
+          description: What the external runner reported about the run; `null` for
+            a run dltHub started.
+          oneOf:
+          - $ref: '#/components/schemas/ExternalRunDetails'
+          - type: 'null'
+        external_id:
+          description: The run's id on the external runner that ran it, e.g. a Snowflake
+            job service; `null` for a run dltHub started.
+          oneOf:
+          - type: string
+          - type: 'null'
         finished_at:
           description: When the run finished; `null` until it has.
           oneOf:
@@ -1134,6 +1497,11 @@ components:
           - format: date-time
             type: string
           - type: 'null'
+        is_refresh:
+          default: false
+          description: Whether the run reloads its data from scratch instead of continuing
+            where the last completed run stopped.
+          type: boolean
         job_version_id:
           description: The ID of the job version the run uses.
           format: uuid
@@ -1291,6 +1659,11 @@ components:
           - format: date-time
             type: string
           - type: 'null'
+        is_externally_controlled:
+          description: Whether an external runner, not dltHub, starts and ends the
+            job's runs; such a job can't be run, paused or cancelled here.
+          readOnly: true
+          type: boolean
         job_definition:
           $ref: '#/components/schemas/TJobDefinition'
           description: Job definition from the dlt deployment manifest.
@@ -1342,8 +1715,8 @@ components:
           description: Run provider for runs using this job version (e.g. 'tower',
             'modal', 'local')
         retry_policy:
-          description: The job's retry settings, resolved from its `__retry*` tags;
-            `null` when there is no `__retry` tag or the tags are malformed.
+          description: The job's retry settings. `execute.retry` wins over `__retry*`
+            tags. `null` when neither is set, or the one in force is malformed.
           oneOf:
           - $ref: '#/components/schemas/RetryPolicyResponse'
           - type: 'null'
@@ -1374,6 +1747,7 @@ components:
       - created_at
       - created_by
       - id
+      - is_externally_controlled
       - job_definition
       - job_definition_engine_version
       - job_definition_hash
@@ -1961,6 +2335,11 @@ components:
         backoff_factor:
           description: The factor each later attempt multiplies the delay by.
           type: number
+        has_jitter:
+          default: true
+          description: Whether the wait is spread across the second half of the computed
+            delay.
+          type: boolean
         initial_delay_seconds:
           description: Seconds before the first retry.
           type: number
@@ -1998,6 +2377,87 @@ components:
       - when_not_running
       title: RunMode
       type: string
+    RunPackageEntryPoint:
+      properties:
+        allow_external_schedulers:
+          type: boolean
+        auto_refresh_pipeline_mode:
+          anyOf:
+          - enum:
+            - drop_sources
+            - drop_resources
+            - drop_data
+            type: string
+          - type: string
+        config:
+          additionalProperties: {}
+          type: object
+        dashboard_sync_from_runtime:
+          type: boolean
+        dlthub_directives:
+          $ref: '#/components/schemas/DlthubDirectivesDict'
+        function:
+          oneOf:
+          - type: string
+          - type: 'null'
+        incremental_mode:
+          anyOf:
+          - enum:
+            - interval
+            - pipeline
+            type: string
+          - type: string
+        intercept_signals:
+          type: boolean
+        interval_end:
+          type: string
+        interval_start:
+          type: string
+        interval_timezone:
+          type: string
+        job_ref:
+          type: string
+        job_type:
+          anyOf:
+          - enum:
+            - batch
+            - interactive
+            - stream
+            type: string
+          - type: string
+        launcher:
+          type: string
+        module:
+          type: string
+        profile:
+          type: string
+        provider:
+          type: string
+        refresh:
+          type: boolean
+        run_args:
+          $ref: '#/components/schemas/TRunArgs'
+        run_id:
+          type: string
+        timeout:
+          $ref: '#/components/schemas/TTimeoutSpec'
+        trigger:
+          type: string
+        workspace_id:
+          type: string
+      required:
+      - function
+      - job_ref
+      - job_type
+      - launcher
+      - module
+      - provider
+      - run_id
+      - timeout
+      - trigger
+      - workspace_id
+      title: RunPackageEntryPoint
+      type: object
     RunProvider:
       description: 'Where a job asks to run: `dlthub`, `modal`, `tower`, or `local`
         in local development.'
@@ -2023,6 +2483,66 @@ components:
       - cancelling
       title: RunStatus
       type: string
+    RunnerBootstrap:
+      properties:
+        entry_point:
+          description: The entry point itself, for a run whose code is already in
+            its image; exactly one of this and run_package is set
+          oneOf:
+          - $ref: '#/components/schemas/RunPackageEntryPoint'
+          - type: 'null'
+        number_lines:
+          default: false
+          description: Whether the runner numbers every line it writes, for a provider
+            whose logs are read off the container's output
+          type: boolean
+        run_id:
+          description: Run identifier as string
+          type: string
+        run_package:
+          description: Run package URL and auth headers, for a run that fetches its
+            entry point, code and configuration; exactly one of this and entry_point
+            is set
+          oneOf:
+          - $ref: '#/components/schemas/RunnerBootstrapHttpSection'
+          - type: 'null'
+        status:
+          description: "Runner \u2192 API status-sync URL and auth headers; none when\
+            \ the runner reports nothing"
+          oneOf:
+          - $ref: '#/components/schemas/RunnerBootstrapHttpSection'
+          - type: 'null'
+        telemetry_dsn:
+          description: "Pre-built telemetry DSN \u2014 runner exports as ``RUNTIME__DLTHUB_DSN``\
+            \ so dlt-core posts beacons to the right ingest URL; none when the runner\
+            \ sends no telemetry"
+          oneOf:
+          - type: string
+          - type: 'null'
+        version:
+          default: 1
+          description: Bootstrap format version; a runner refuses one newer than it
+            reads
+          type: integer
+      required:
+      - run_id
+      title: RunnerBootstrap
+      type: object
+    RunnerBootstrapHttpSection:
+      properties:
+        headers:
+          additionalProperties:
+            type: string
+          description: HTTP headers (e.g. Authorization bearer token)
+          type: object
+        url:
+          description: Absolute URL for this section
+          type: string
+      required:
+      - headers
+      - url
+      title: RunnerBootstrapHttpSection
+      type: object
     SetRegionOrganizationRequest:
       properties:
         dataplane_id:
@@ -2108,6 +2628,8 @@ components:
           - type: 'null'
         intercept_signals:
           type: boolean
+        retry:
+          $ref: '#/components/schemas/TRetrySpec'
         timeout:
           oneOf:
           - $ref: '#/components/schemas/TTimeoutSpec'
@@ -2292,6 +2814,37 @@ components:
           type: string
       required: []
       title: TRequireSpec
+      type: object
+    TRetrySpec:
+      properties:
+        backoff:
+          oneOf:
+          - type: integer
+          - type: number
+        initial_delay:
+          oneOf:
+          - type: integer
+          - type: number
+        jitter:
+          type: boolean
+        max_delay:
+          oneOf:
+          - type: integer
+          - type: number
+        max_retries:
+          type: integer
+      required:
+      - max_retries
+      title: TRetrySpec
+      type: object
+    TRunArgs:
+      properties:
+        base_path:
+          type: string
+        port:
+          type: integer
+      required: []
+      title: TRunArgs
       type: object
     TTimeoutSpec:
       properties:
@@ -4700,6 +5253,292 @@ paths:
       summary: GetDeployment
       tags:
       - deployments
+  /api/v1/workspaces/{workspace_id}/external-job-runs:
+    post:
+      deprecated: false
+      description: '
+
+        Preview: may change before it joins the public API.
+
+
+        Reports that an external runner is about to run an externally controlled job.
+        Records the run
+
+        (201) and answers its bootstrap; a repeat with the same `external_id` answers
+        that run (200).
+
+        A repeat of a live run answers a fresh bootstrap whose tokens are minted anew,
+        so 200 means the
+
+        run was already started: a bridge that runs our runner on it again runs the
+        job twice.
+
+        An `external_id` that names a run of another job answers 409.
+
+
+        A declined start answers 409 with the manual start''s codes and stores no
+        run. 404 for an
+
+        unknown `job_ref`, 400 for a job that is archived or not externally controlled
+        or a runner too
+
+        old for dltHub (`runner_too_old`), 409 with `run_ended` when the run ended
+        meanwhile, and 500
+
+        when the data plane can''t start it: the run stays recorded, and a retried
+        report starts it.
+
+
+        Requires `manage_external_runs`: the owner of the workspace''s organization.
+
+        '
+      operationId: create_external_job_run
+      parameters:
+      - deprecated: false
+        in: path
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateExternalJobRunRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalJobRunResponse'
+          description: 'A repeated start: the run, with a fresh bootstrap while it
+            is live.'
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalJobRunResponse'
+          description: Created
+          headers:
+            cache-control:
+              deprecated: false
+              required: false
+              schema:
+                type: string
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Conflict
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Internal Server Error
+      summary: CreateExternalJobRun
+      tags:
+      - external-job-runs
+      x-dlthub-preview: true
+  /api/v1/workspaces/{workspace_id}/external-job-runs/{job_run_id}:
+    get:
+      deprecated: false
+      description: '
+
+        Preview: may change before it joins the public API.
+
+
+        Gets a run of an externally controlled job by ID; never carries a bootstrap.
+
+
+        Requires the viewer role (or higher) in the workspace.
+
+        '
+      operationId: get_external_job_run
+      parameters:
+      - deprecated: false
+        in: path
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      - deprecated: false
+        in: path
+        name: job_run_id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalJobRunResponse'
+          description: OK
+          headers:
+            cache-control:
+              deprecated: false
+              required: false
+              schema:
+                type: string
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Not Found
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Internal Server Error
+      summary: GetExternalJobRun
+      tags:
+      - external-job-runs
+      x-dlthub-preview: true
+  /api/v1/workspaces/{workspace_id}/external-job-runs/{job_run_id}/-finish:
+    post:
+      deprecated: false
+      description: '
+
+        Preview: may change before it joins the public API.
+
+
+        Reports how an external run ended. Merges `external_details` into the start''s
+        (16 KB at most)
+
+        and ends the run with `status` at `finished_at`; a run that already ended,
+        e.g. failed by its
+
+        timeout, keeps its status and still takes the details.
+
+
+        404 for an unknown run, 400 for a run that is not external or details over
+        the limit, 500 when
+
+        the end can''t be applied, which a retried report may fix.
+
+
+        Requires `manage_external_runs`: the owner of the workspace''s organization.
+
+        '
+      operationId: finish_external_job_run
+      parameters:
+      - deprecated: false
+        in: path
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      - deprecated: false
+        in: path
+        name: job_run_id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishExternalJobRunRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalJobRunResponse'
+          description: OK
+          headers:
+            cache-control:
+              deprecated: false
+              required: false
+              schema:
+                type: string
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Not Found
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Internal Server Error
+      summary: FinishExternalJobRun
+      tags:
+      - external-job-runs
+      x-dlthub-preview: true
   /api/v1/workspaces/{workspace_id}/job-runs:
     get:
       deprecated: false
@@ -5240,11 +6079,12 @@ paths:
         \ and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,\n\
         `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,\n\
         `compute_minutes_exhausted` (403), or `run_not_started` for any other reason\
-        \ (409).\n\nRequires the viewer role (or higher) in the workspace. Viewers\
-        \ may run only jobs that declare\nread or no data access; a job that declares\
-        \ write access needs the developer role and answers\n403. A job definition\
-        \ that declares no access is judged by its profile: `access` reads, any\n\
-        other profile writes.\n"
+        \ (409). An\nexternally controlled job answers 409 with `externally_controlled`:\
+        \ its external runner\nstarts it.\n\nRequires the viewer role (or higher)\
+        \ in the workspace. Viewers may run only jobs that declare\nread or no data\
+        \ access; a job that declares write access needs the developer role and answers\n\
+        403. A job definition that declares no access is judged by its profile: `access`\
+        \ reads, any\nother profile writes.\n"
       operationId: create_job_run
       parameters:
       - deprecated: false
@@ -5335,7 +6175,10 @@ paths:
         finished or already being cancelled, and `failed` lists ids that name no run
         in the
 
-        workspace. Use `dry_run=true` to preview without cancelling.
+        workspace or an active external run, which its external runner cancels. Use
+        `dry_run=true`
+
+        to preview without cancelling.
 
 
         Requires the developer role (or higher) in the workspace.
@@ -5489,7 +6332,13 @@ paths:
         Requests cancellation of a run. The run moves to `cancelling` and then to
         `cancelled` once
 
-        stopped. A run that is already finished or cancelling answers 400.
+        stopped. A run that is already finished or cancelling answers 400. An active
+        external run
+
+        (one with an `external_id`) answers 409 with `externally_controlled`: its
+        external runner
+
+        cancels it.
 
 
         Requires the developer role (or higher) in the workspace.
@@ -6036,7 +6885,13 @@ paths:
         selector, it fires its `default_trigger` if that is among the matched triggers,
         otherwise
 
-        one of the matched triggers. Archived jobs are never matched.
+        one of the matched triggers. Archived jobs are never matched, and neither
+        are externally
+
+        controlled ones: their external runner starts them, and one named in `job_ids`
+        is listed in
+
+        `failed`.
 
 
         Jobs start upstream first, and each must pass the freshness check: a job whose
@@ -6058,8 +6913,10 @@ paths:
         Answers a receipt: `succeeded` jobs started a run, `skipped` jobs did not
         (their `status` and
 
-        `reasons` say why), and `failed` lists requested ids that name no job or an
-        archived job.
+        `reasons` say why), and `failed` lists requested ids that name no job, an
+        archived job or an externally controlled
+
+        one.
 
         `dry_run` previews which jobs match and pass the freshness check, without
         creating runs.
@@ -6248,7 +7105,13 @@ paths:
         listings include it unless `is_archived` filters it out. Archiving clears
         the job''s schedule
 
-        and pause, and its public URL stops working until it is unarchived. Idempotent.
+        and pause, and its public URL stops working until it is unarchived. An archived
+        externally
+
+        controlled job''s runs are refused too, so it stops running on its external
+        runner until it is
+
+        unarchived or a deploy lists it again. Idempotent.
 
 
         Requires the developer role (or higher) in the workspace.
@@ -6339,7 +7202,9 @@ paths:
         Only a job with `next_scheduled_run_at` can be paused; an archived job or
         one without a
 
-        schedule answers 400.
+        schedule answers 400. An externally controlled job answers 409 with `externally_controlled`:
+
+        its external runner schedules it.
 
 
         `next_scheduled_run_at` keeps advancing while the job is paused, so resuming
@@ -6436,7 +7301,11 @@ paths:
         `public_secret`, invalidating any previous public URL. The URL does not work
         while the job
 
-        is archived.
+        is archived. An externally controlled job answers 409 with `externally_controlled`:
+        it has
+
+        no public URL, and a deploy that makes a job externally controlled clears
+        its URL.
 
 
         Requires the developer role (or higher) in the workspace.
@@ -6518,7 +7387,10 @@ paths:
         Resumes a paused job, so the scheduler starts it again. The first run after
         resuming covers
 
-        the whole period the job was paused for. Idempotent.
+        the whole period the job was paused for. An externally controlled job answers
+        409 with
+
+        `externally_controlled`. Idempotent.
 
 
         Requires the developer role (or higher) in the workspace.

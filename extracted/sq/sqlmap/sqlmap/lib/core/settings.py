@@ -19,7 +19,7 @@ from lib.core.enums import OS
 from thirdparty import six
 
 # sqlmap version (<major>.<minor>.<month>.<monthly commit>)
-VERSION = "1.10.11"
+VERSION = "1.10.12"
 TYPE = "pip"
 TYPE_COLORS = {"dev": 33, "stable": 90, "pip": 34}
 VERSION_STRING = "sqlmap/%s#%s" % ('.'.join(VERSION.split('.')[:-1]) if VERSION.count('.') > 2 and VERSION.split('.')[-1] == '0' else VERSION, TYPE)
@@ -114,7 +114,7 @@ BOOLEAN_MODEL_MATCH_RATIO = 0.9
 PARAMETER_MINING_BUCKET_SIZE = 25
 
 # For filling in case of dumb push updates
-DUMMY_JUNK = "Phah5jue"
+DUMMY_JUNK = "eof9uTo0"
 
 # Markers for special cases when parameter values contain html encoded characters
 PARAMETER_AMP_MARKER = "__PARAMETER_AMP__"
@@ -665,6 +665,13 @@ LOW_CARDINALITY_MAX_GUESSES = 8
 # the speculative restricted-search-then-escalate cost.
 DUMP_CHARSET_STABLE_ROWS = 3
 
+# Context length of the (PAQ-style) match model used in blind dumps: the character that followed the most
+# recent earlier occurrence of the last this-many retrieved characters is favored in the Huffman tree
+DUMP_MATCH_ORDER = 3
+
+# Maximum number of characters kept as the match model's history (reset once exceeded)
+DUMP_MATCH_HISTORY_LIMIT = 1000000
+
 # Bounds for feeding extracted values back into the predictive-inference pool for their enumeration
 # context, so later same-context items that share structure (e.g. wp_posts / wp_users / wp_options ...)
 # are predicted faster. MAX_LENGTH keeps large data cells from bloating/polluting the pool (identifiers
@@ -849,7 +856,7 @@ PROBLEMATIC_CUSTOM_INJECTION_PATTERNS = r"(;q=[^;'*]+)|(\*/\*)"
 BRUTE_TABLE_EXISTS_TEMPLATE = "EXISTS(SELECT %d FROM %s)"
 
 # Template used for common column existence check
-BRUTE_COLUMN_EXISTS_TEMPLATE = "EXISTS(SELECT %s FROM %s)"
+BRUTE_COLUMN_EXISTS_TEMPLATE = "EXISTS(SELECT t.%s FROM %s t)"  # Note: qualified, otherwise an unknown column would resolve to the (outer) injected query's table
 
 # Data inside shellcodeexec to be filled with random string
 SHELLCODEEXEC_RANDOM_STRING_MARKER = b"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"

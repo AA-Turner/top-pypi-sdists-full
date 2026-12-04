@@ -63,7 +63,7 @@ class DebugRunCapabilities(object):
     def rerun_analysis(self):
         """Gets the rerun_analysis of this DebugRunCapabilities.  # noqa: E501
 
-        Start a new analysis. Reason: ACTIVE_RUN_EXISTS.  # noqa: E501
+        Start a new analysis: POST /debug_runs with rerun_of_run_id set to this run. Reason: ACTIVE_RUN_EXISTS.  # noqa: E501
 
         :return: The rerun_analysis of this DebugRunCapabilities.  # noqa: E501
         :rtype: DebugCapability
@@ -74,7 +74,7 @@ class DebugRunCapabilities(object):
     def rerun_analysis(self, rerun_analysis):
         """Sets the rerun_analysis of this DebugRunCapabilities.
 
-        Start a new analysis. Reason: ACTIVE_RUN_EXISTS.  # noqa: E501
+        Start a new analysis: POST /debug_runs with rerun_of_run_id set to this run. Reason: ACTIVE_RUN_EXISTS.  # noqa: E501
 
         :param rerun_analysis: The rerun_analysis of this DebugRunCapabilities.  # noqa: E501
         :type: DebugCapability
@@ -88,7 +88,7 @@ class DebugRunCapabilities(object):
     def cancel(self):
         """Gets the cancel of this DebugRunCapabilities.  # noqa: E501
 
-        Cancel this run. Reasons: NOT_ACTIVE, AUTOMATIC_RUN, NOT_STARTER.  # noqa: E501
+        Cancel this run: POST /debug_runs/{run_id}/cancel. Reasons: NOT_ACTIVE, AUTOMATIC_RUN, NOT_STARTER.  # noqa: E501
 
         :return: The cancel of this DebugRunCapabilities.  # noqa: E501
         :rtype: DebugCapability
@@ -99,7 +99,7 @@ class DebugRunCapabilities(object):
     def cancel(self, cancel):
         """Sets the cancel of this DebugRunCapabilities.
 
-        Cancel this run. Reasons: NOT_ACTIVE, AUTOMATIC_RUN, NOT_STARTER.  # noqa: E501
+        Cancel this run: POST /debug_runs/{run_id}/cancel. Reasons: NOT_ACTIVE, AUTOMATIC_RUN, NOT_STARTER.  # noqa: E501
 
         :param cancel: The cancel of this DebugRunCapabilities.  # noqa: E501
         :type: DebugCapability
@@ -113,7 +113,7 @@ class DebugRunCapabilities(object):
     def feedback(self):
         """Gets the feedback of this DebugRunCapabilities.  # noqa: E501
 
-        Leave feedback. Reason: RUN_IN_PROGRESS.  # noqa: E501
+        Leave feedback: PUT /debug_runs/{run_id}/feedback. Reason: RUN_IN_PROGRESS.  # noqa: E501
 
         :return: The feedback of this DebugRunCapabilities.  # noqa: E501
         :rtype: DebugCapability
@@ -124,7 +124,7 @@ class DebugRunCapabilities(object):
     def feedback(self, feedback):
         """Sets the feedback of this DebugRunCapabilities.
 
-        Leave feedback. Reason: RUN_IN_PROGRESS.  # noqa: E501
+        Leave feedback: PUT /debug_runs/{run_id}/feedback. Reason: RUN_IN_PROGRESS.  # noqa: E501
 
         :param feedback: The feedback of this DebugRunCapabilities.  # noqa: E501
         :type: DebugCapability

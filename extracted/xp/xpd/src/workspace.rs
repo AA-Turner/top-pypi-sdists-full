@@ -1,15 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
 
 use crate::catalog::{Catalog, Filters, LocalRuleLanguages};
+use crate::check_cache::CheckCache;
 use crate::fix_safety::Applicability;
 use crate::pack;
 use crate::package_check::{self, Calls};
 use crate::report::Issue;
-use crate::scan::{self, Edits, Fixed, Linted, Scanned};
+use crate::scan::{self, Fixed, Linted, Scanned};
 use crate::settings::Settings;
 use crate::source::File;
 use crate::style::Style;
@@ -39,6 +40,273 @@ impl Workspace {
         let settings = Settings::find(&root)?;
         let venv = Venv::find_from(&root);
         Self::load_with_local_languages(root, config, settings, venv, filters, languages)
+    }
+
+    /// Reviews proposed fixes lazily, compiling only packs referenced by cache-miss files.
+    pub(crate) fn scan_check_with_review(
+        root: PathBuf,
+        config: Option<&Path>,
+        filters: &Filters,
+        paths: &[PathBuf],
+        allowed: Applicability,
+    ) -> Result<(Self, Scanned)> {
+        crate::review::ensure_terminal()?;
+        let mut ctx = prepare_check_context(root, config, filters, paths)?;
+        let installed = distributions(&ctx.environment);
+        let (mut check_cache, cache_keys, preloaded) = lookup_check_cache(
+            &ctx.root,
+            ctx.config.as_deref(),
+            &ctx.settings,
+            filters,
+            installed,
+            &ctx.files,
+            &ctx.sources,
+        );
+        let misses = cache_miss_indices(&ctx.sources, &preloaded);
+        let (mut needed, corpus_tokens) = collect_corpus_hints(&ctx.sources, &misses);
+        let local = ctx.catalog.packs.clone();
+        if misses.is_empty() {
+            ctx.catalog
+                .add_manifest_package_checks(ctx.selected.as_ref(), installed)?;
+        } else {
+            ctx.catalog.add_check_packs_for_corpus(
+                &local,
+                &needed,
+                ctx.selected.as_ref(),
+                installed,
+                corpus_tokens.as_ref(),
+            )?;
+        }
+        let mut lazy = crate::review::LazyPacks {
+            local: &local,
+            needed: &mut needed,
+            selected: ctx.selected.as_ref(),
+            installed,
+            corpus_tokens: corpus_tokens.as_ref(),
+        };
+        let scanned = crate::review::review_with_lazy_packs(
+            &ctx.root,
+            &ctx.files,
+            &ctx.sources,
+            preloaded,
+            &cache_keys,
+            &mut check_cache,
+            &mut ctx.catalog,
+            &ctx.settings,
+            allowed,
+            &mut lazy,
+        )?;
+        Ok((ctx.into_workspace(), scanned))
+    }
+
+    /// Collects files using local rule languages, then loads the bundled packs their text can activate.
+    pub(crate) fn scan_check_with_fix(
+        root: PathBuf,
+        config: Option<&Path>,
+        filters: &Filters,
+        paths: &[PathBuf],
+        fix: Option<Applicability>,
+    ) -> Result<(Self, Scanned)> {
+        if fix.is_none() {
+            return Self::scan_check_report_cached(root, config, filters, paths);
+        }
+        let (workspace, files, results) = Self::map_check_sources(
+            root,
+            config,
+            filters,
+            paths,
+            |file, source, cache, settings, loaded| {
+                scan::scan_source(file, source, cache, settings, fix, loaded)
+            },
+        )?;
+        let scanned = scan::finish_scan(
+            &workspace.root,
+            &files,
+            &workspace.catalog,
+            &workspace.settings,
+            fix,
+            scan::collect_scanned(results),
+        )?;
+        Ok((workspace, scanned))
+    }
+
+    fn scan_check_report_cached(
+        root: PathBuf,
+        config: Option<&Path>,
+        filters: &Filters,
+        paths: &[PathBuf],
+    ) -> Result<(Self, Scanned)> {
+        use rayon::prelude::*;
+
+        let mut ctx = prepare_check_context(root, config, filters, paths)?;
+        let installed = distributions(&ctx.environment);
+        let (mut check_cache, cache_keys, mut results) = lookup_check_cache(
+            &ctx.root,
+            ctx.config.as_deref(),
+            &ctx.settings,
+            filters,
+            installed,
+            &ctx.files,
+            &ctx.sources,
+        );
+        let misses = cache_miss_indices(&ctx.sources, &results);
+        if misses.is_empty() {
+            ctx.catalog
+                .add_manifest_package_checks(ctx.selected.as_ref(), installed)?;
+        } else {
+            let (needed, corpus_tokens) = collect_corpus_hints(&ctx.sources, &misses);
+            let local = ctx.catalog.packs.clone();
+            ctx.catalog.add_check_packs_for_corpus(
+                &local,
+                &needed,
+                ctx.selected.as_ref(),
+                installed,
+                corpus_tokens.as_ref(),
+            )?;
+            let cache = scan::ScanCache::for_env(&ctx.catalog, installed);
+            let scanned_misses: Vec<(usize, Linted)> = misses
+                .par_iter()
+                .map(|&idx| {
+                    let path = &ctx.files[idx];
+                    let disk = ctx.root.join(path);
+                    let src = ctx.sources[idx].as_deref().expect("miss has source");
+                    let linted = cache.report(
+                        File {
+                            path,
+                            disk: Some(&disk),
+                        },
+                        src,
+                        &ctx.settings,
+                    );
+                    (idx, linted)
+                })
+                .collect();
+            for (idx, linted) in scanned_misses {
+                results[idx] = Some(linted);
+            }
+            if check_cache.is_enabled() {
+                let updates: Vec<(String, &Linted)> = misses
+                    .iter()
+                    .filter_map(|&idx| {
+                        let key = cache_keys[idx].clone()?;
+                        let linted = results[idx].as_ref()?;
+                        Some((key, linted))
+                    })
+                    .collect();
+                check_cache.save_updates(updates);
+            }
+        }
+        let per_file: Vec<scan::ScannedFile> = results
+            .into_iter()
+            .map(|linted| linted.map(|l| (l, 0, None)))
+            .collect();
+        let scanned = scan::collect_scanned(per_file);
+        Ok((ctx.into_workspace(), scanned))
+    }
+
+    /// Runs file operations in parallel and retries from the original source when a rewrite activates a pack.
+    pub(crate) fn map_check_sources<T: Send>(
+        root: PathBuf,
+        config: Option<&Path>,
+        filters: &Filters,
+        paths: &[PathBuf],
+        visit: impl Fn(
+            File<'_>,
+            Option<&str>,
+            &scan::ScanCache<'_>,
+            &Settings,
+            &mut dyn FnMut(&str) -> bool,
+        ) -> Result<T>
+        + Sync,
+    ) -> Result<(Self, Vec<PathBuf>, Vec<T>)> {
+        use rayon::prelude::*;
+
+        let mut ctx = prepare_check_context(root, config, filters, paths)?;
+        let installed = distributions(&ctx.environment);
+        let all_indices: Vec<usize> = (0..ctx.files.len()).collect();
+        let (mut needed, initial_borrowed) = collect_corpus_hints(&ctx.sources, &all_indices);
+        let mut corpus_tokens: Option<HashSet<String>> =
+            initial_borrowed.map(|tokens| tokens.into_iter().map(str::to_owned).collect());
+        let local = ctx.catalog.packs.clone();
+        let mut pending: Vec<usize> = all_indices;
+        let mut results = Vec::with_capacity(ctx.files.len());
+        let mut prev_tokens: Option<HashSet<String>> = None;
+        loop {
+            let before_borrowed: Option<HashSet<&str>> = prev_tokens
+                .as_ref()
+                .map(|set| set.iter().map(String::as_str).collect());
+            let borrowed_tokens: Option<HashSet<&str>> = corpus_tokens
+                .as_ref()
+                .map(|set| set.iter().map(String::as_str).collect());
+            ctx.catalog.reload_check_packs_for_corpus(
+                &local,
+                &needed,
+                ctx.selected.as_ref(),
+                installed,
+                before_borrowed.as_ref(),
+                borrowed_tokens.as_ref(),
+            )?;
+            let cache = scan::ScanCache::for_env(&ctx.catalog, installed);
+            let pass = pending
+                .into_par_iter()
+                .map(|idx| {
+                    let path = &ctx.files[idx];
+                    let disk = ctx.root.join(path);
+                    let file = File {
+                        path,
+                        disk: Some(&disk),
+                    };
+                    let mut missing = HashSet::new();
+                    let mut extra_tokens: HashSet<String> = HashSet::new();
+                    let scanned = visit(
+                        file,
+                        ctx.sources[idx].as_deref(),
+                        &cache,
+                        &ctx.settings,
+                        &mut |after| {
+                            missing.extend(pack::source_modules(after).filter(|module| {
+                                !needed.contains(module)
+                                    && ctx.selected.as_ref().is_none_or(|s| s.contains(module))
+                            }));
+                            if let Some(before) = borrowed_tokens.as_ref() {
+                                let mut after_toks = HashSet::new();
+                                scan::collect_ident_tokens(after, &mut after_toks);
+                                if pack::corpus_needs_recompile(
+                                    &needed,
+                                    ctx.selected.as_ref(),
+                                    before,
+                                    &after_toks,
+                                ) {
+                                    extra_tokens.extend(after_toks.into_iter().map(str::to_owned));
+                                }
+                            }
+                            missing.is_empty() && extra_tokens.is_empty()
+                        },
+                    )?;
+                    Ok((idx, missing, extra_tokens, scanned))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            pending = Vec::new();
+            let mut next_tokens = corpus_tokens.clone();
+            for (idx, missing, extra_tokens, scanned) in pass {
+                if missing.is_empty() && extra_tokens.is_empty() {
+                    results.push(scanned);
+                } else {
+                    needed.extend(missing);
+                    if let Some(tokens) = next_tokens.as_mut() {
+                        tokens.extend(extra_tokens);
+                    }
+                    pending.push(idx);
+                }
+            }
+            if pending.is_empty() {
+                break;
+            }
+            prev_tokens = corpus_tokens;
+            corpus_tokens = next_tokens;
+        }
+        let files = std::mem::take(&mut ctx.files);
+        Ok((ctx.into_workspace(), files, results))
     }
 
     pub(crate) fn open_ledger_pack(root: PathBuf, module: &str) -> Result<Self> {
@@ -110,6 +378,108 @@ impl Workspace {
         })
     }
 
+    /// Opens a rule workspace compiled only for `selection` and modules in `needed`.
+    pub(crate) fn open_workflow_rules(
+        root: PathBuf,
+        languages: LocalRuleLanguages,
+        selection: &pack::WorkflowRuleSelection<'_>,
+        needed: Option<&HashSet<&str>>,
+    ) -> Result<Self> {
+        let settings = Settings::find(&root)?;
+        let environment = inventory(Venv::find_from(&root));
+        let config = Catalog::config(&root, None)?;
+        let catalog = Catalog::load_workflow_rules(
+            config.as_deref(),
+            distributions(&environment),
+            settings.style,
+            languages,
+            selection,
+            needed,
+        )?;
+        Ok(Self {
+            root,
+            settings,
+            catalog: Arc::new(catalog),
+            environment,
+        })
+    }
+
+    /// Opens a bundled-only rule workspace compiled only for `selection` and modules in `needed`.
+    pub(crate) fn bundled_workflow(
+        style: Style,
+        selection: &pack::WorkflowRuleSelection<'_>,
+        needed: Option<&HashSet<&str>>,
+    ) -> Result<Self> {
+        let catalog = Catalog::load_workflow_rules(
+            None,
+            None,
+            style,
+            LocalRuleLanguages::Ledger,
+            selection,
+            needed,
+        )?;
+        Ok(Self {
+            root: PathBuf::new(),
+            settings: Settings {
+                style,
+                ..Settings::default()
+            },
+            catalog: Arc::new(catalog),
+            environment: None,
+        })
+    }
+
+    /// Opens a rule workspace compiled only for the rules of `track` and modules in `needed`.
+    pub(crate) fn open_track_rules(
+        root: PathBuf,
+        languages: LocalRuleLanguages,
+        track: pack::TrackRuleSet,
+        needed: Option<&HashSet<&str>>,
+    ) -> Result<Self> {
+        let settings = Settings::find(&root)?;
+        let environment = inventory(Venv::find_from(&root));
+        let config = Catalog::config(&root, None)?;
+        let catalog = Catalog::load_track_rules(
+            config.as_deref(),
+            distributions(&environment),
+            settings.style,
+            languages,
+            track,
+            needed,
+        )?;
+        Ok(Self {
+            root,
+            settings,
+            catalog: Arc::new(catalog),
+            environment,
+        })
+    }
+
+    /// Opens a bundled-only rule workspace compiled only for `track` and modules in `needed`.
+    pub(crate) fn bundled_track(
+        style: Style,
+        track: pack::TrackRuleSet,
+        needed: Option<&HashSet<&str>>,
+    ) -> Result<Self> {
+        let catalog = Catalog::load_track_rules(
+            None,
+            None,
+            style,
+            LocalRuleLanguages::Ledger,
+            track,
+            needed,
+        )?;
+        Ok(Self {
+            root: PathBuf::new(),
+            settings: Settings {
+                style,
+                ..Settings::default()
+            },
+            catalog: Arc::new(catalog),
+            environment: None,
+        })
+    }
+
     pub(crate) fn bundled(style: Style) -> Result<Self> {
         Ok(Self {
             root: PathBuf::new(),
@@ -131,23 +501,16 @@ impl Workspace {
         files: &[PathBuf],
         fix: Option<Applicability>,
     ) -> Result<Scanned> {
-        scan::scan(
-            &self.root,
-            files,
-            &self.catalog,
-            &self.settings.ratchet,
-            fix,
-        )
+        scan::scan(&self.root, files, &self.catalog, &self.settings, fix)
     }
 
     pub(crate) fn analyze(&self, file: File<'_>, source: &str) -> Linted {
-        scan::analyze(
-            file,
-            source,
-            &self.catalog,
-            &self.settings.ratchet,
-            Edits::Report,
-        )
+        scan::analyze(file, source, &self.catalog, &self.settings)
+    }
+
+    /// Creates a reusable scanner cache shared across all files in one survey.
+    pub(crate) fn scan_cache(&self) -> scan::ScanCache<'_> {
+        scan::ScanCache::new(&self.catalog)
     }
 
     pub(crate) fn fix(&self, file: File<'_>, source: String, allowed: Applicability) -> Fixed {
@@ -175,6 +538,138 @@ fn inventory(venv: Option<Venv>) -> Inventory {
 
 fn distributions(environment: &Inventory) -> Option<&Distributions> {
     environment.as_ref().map(|(_, installed)| installed)
+}
+
+struct CheckContext {
+    root: PathBuf,
+    settings: Settings,
+    environment: Inventory,
+    config: Option<PathBuf>,
+    catalog: Catalog,
+    selected: Option<HashSet<&'static str>>,
+    files: Vec<PathBuf>,
+    sources: Vec<Option<String>>,
+}
+
+impl CheckContext {
+    fn into_workspace(self) -> Workspace {
+        Workspace {
+            root: self.root,
+            settings: self.settings,
+            catalog: Arc::new(self.catalog),
+            environment: self.environment,
+        }
+    }
+}
+
+fn prepare_check_context(
+    root: PathBuf,
+    config: Option<&Path>,
+    filters: &Filters,
+    paths: &[PathBuf],
+) -> Result<CheckContext> {
+    use rayon::prelude::*;
+
+    let settings = Settings::find(&root)?;
+    let environment = inventory(Venv::find_from(&root));
+    let installed = distributions(&environment);
+    let config = Catalog::config(&root, config)?;
+    let (catalog, selected) =
+        Catalog::check_local(config.as_deref(), installed, settings.style, filters)?;
+    let files = scan::collect_files(&root, paths, &catalog)?;
+    let sources: Vec<Option<String>> = files
+        .par_iter()
+        .map(|path| {
+            let disk = root.join(path);
+            crate::source::read_source(File {
+                path,
+                disk: Some(&disk),
+            })
+        })
+        .collect();
+    Ok(CheckContext {
+        root,
+        settings,
+        environment,
+        config,
+        catalog,
+        selected,
+        files,
+        sources,
+    })
+}
+
+fn lookup_check_cache(
+    root: &Path,
+    config: Option<&Path>,
+    settings: &Settings,
+    filters: &Filters,
+    installed: Option<&Distributions>,
+    files: &[PathBuf],
+    sources: &[Option<String>],
+) -> (CheckCache, Vec<Option<String>>, Vec<Option<Linted>>) {
+    use rayon::prelude::*;
+
+    let check_cache = CheckCache::open(root, config, settings, filters, installed);
+    let cache_keys: Vec<Option<String>> = if check_cache.is_enabled() {
+        files
+            .par_iter()
+            .zip(sources)
+            .map(|(path, source)| {
+                source
+                    .as_deref()
+                    .map(|text| CheckCache::key_for(path, text))
+            })
+            .collect()
+    } else {
+        vec![None; files.len()]
+    };
+    let preloaded: Vec<Option<Linted>> = cache_keys
+        .iter()
+        .map(|key| key.as_deref().and_then(|k| check_cache.get(k)))
+        .collect();
+    (check_cache, cache_keys, preloaded)
+}
+
+fn cache_miss_indices(sources: &[Option<String>], preloaded: &[Option<Linted>]) -> Vec<usize> {
+    (0..sources.len())
+        .filter(|&idx| sources[idx].is_some() && preloaded[idx].is_none())
+        .collect()
+}
+
+fn collect_corpus_hints<'a>(
+    sources: &'a [Option<String>],
+    indices: &[usize],
+) -> (HashSet<&'static str>, Option<HashSet<&'a str>>) {
+    use rayon::prelude::*;
+
+    if indices.is_empty() {
+        return (HashSet::new(), None);
+    }
+    let needed: HashSet<&'static str> = indices
+        .par_iter()
+        .flat_map_iter(|&idx| pack::source_modules(sources[idx].as_deref().unwrap_or_default()))
+        .collect();
+    let has_suppressions = indices.par_iter().any(|&idx| {
+        sources[idx]
+            .as_deref()
+            .is_some_and(|s| s.contains("ast-grep-ignore"))
+    });
+    let corpus_tokens = (!has_suppressions).then(|| {
+        indices
+            .par_iter()
+            .fold(HashSet::new, |mut acc, &idx| {
+                if let Some(text) = sources[idx].as_deref() {
+                    scan::collect_ident_tokens(text, &mut acc);
+                }
+                acc
+            })
+            .reduce(HashSet::new, |mut a, b| {
+                a.extend(b);
+                a
+            })
+    });
+    (needed, corpus_tokens)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

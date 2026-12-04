@@ -4,11 +4,11 @@ without it plain sampling only, each on the JAX backend at its SDK contract's ge
 
 from __future__ import annotations
 
-from dreamscale_transport import _catalog_client as catalog
+from dreamscale_core import catalog
 
 from dreamscale.policy.runtime.contract import (
-    _optional_attr,
     fixed_check,
+    optional_attr,
     runtime_contract_for_model,
 )
 from dreamscale.policy.runtime.rtc import LATE_BOUND_PREFIX_RTC_CONTRACT_ID
@@ -23,10 +23,10 @@ def check(model, resolved_config, *, execution_horizon, chunk_size_override, **o
         "action_space": own.action_space, "hold_behavior": own.hold_behavior,
         "backend": "jax",
     }
-    rtc_contract = _optional_attr(resolved_config, "rtc_contract")
+    rtc_contract = optional_attr(resolved_config, "rtc_contract")
     if entry.rtc_max_prefix_rows:
         # Trained with RTC: off, or on with the late-bound prefix.
-        rtc = _optional_attr(resolved_config, "rtc")
+        rtc = optional_attr(resolved_config, "rtc")
         refused = rtc not in ("on", "off") or rtc_contract != (
             LATE_BOUND_PREFIX_RTC_CONTRACT_ID if rtc == "on" else None)
     else:
@@ -36,4 +36,3 @@ def check(model, resolved_config, *, execution_horizon, chunk_size_override, **o
     return fixed_check(name, resolved_config, expected, action_hz=hz, chunk_size=chunk,
                        action_dim=dim, refused=refused, chunk_size_override=chunk_size_override,
                        **overrides)
-

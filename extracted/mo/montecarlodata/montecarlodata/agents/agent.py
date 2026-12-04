@@ -9,10 +9,9 @@ from typing import (
     List,
     Optional,
 )
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 import click
-import questionary
 import requests
 from dataclasses_json import (
     DataClassJsonMixin,
@@ -49,6 +48,9 @@ from montecarlodata.errors import complain_and_abort, manage_errors
 DOCKER_TAGS_REQUEST_PAGE_SIZE = 50
 DEFAULT_TAGS_PAGE_SIZE = 10
 DOCKER_HUB_TAGS_BASE_URL = "https://hub.docker.com/v2/namespaces/"
+DOCKER_HUB_REQUEST_TIMEOUT_SECONDS = 15
+# Image variants the backend may append to a bare version tag (monolith `_get_image`).
+IMAGE_VARIANTS = ("cloudrun", "azure", "lambda", "generic")
 
 # Adapted from https://docs.aws.amazon.com/lambda/latest/dg/API_Invoke.html#API_Invoke_RequestSyntax
 LAMBDA_ARN_REGEX = re.compile(
@@ -584,20 +586,15 @@ class AgentService:
             "parameters": result.parameters,
         }
 
-    def _choose_image(self, agent_id: str, image_tag: Optional[str] = None) -> Optional[str]:
+    def _choose_image(self, agent_id: str, image_tag: str | None = None) -> str:
         platform = self._user_service.get_agent(agent_id).get("platform")  # type: ignore
 
-        if not image_tag or not self._validate_tag(image_tag):
-            versions = self._get_recent_versions(platform)  # type: ignore
-            image_tag = (
-                versions[0]
-                if not image_tag
-                else questionary.select("Please choose a valid image tag", choices=versions).ask()
-            )
-
         if not image_tag:
-            # user canceled prompt without choosing a response
-            raise click.Abort()
+            image_tag = self._get_recent_versions(platform)[0]  # type: ignore
+        else:
+            # Never prompt for another tag here: this command runs in CI, where a prompt nobody
+            # can answer hangs the job silently.
+            self._check_tag(image_tag, platform)
 
         if platform == "AWS":
             if image_tag.endswith("-lambda"):
@@ -605,11 +602,61 @@ class AgentService:
             return f"{self._ecr_image_name}:{image_tag}"
         return f"{self._image_name}:{image_tag}"
 
-    def _validate_tag(self, image_tag: str) -> bool:
+    def _check_tag(self, image_tag: str, platform: str | None) -> None:
+        """
+        Abort if Docker Hub says the tag does not exist. Any other failure to check it (rate limit,
+        server error, network error) is only a warning: the backend checks the image again before
+        upgrading and rejects one that does not exist.
+
+        The backend appends the platform variant to a bare version (1.14.7 -> 1.14.7-cloudrun), so
+        those forms are checked too. Every variant is tried, not only the one for this platform,
+        so that a platform this CLI maps differently from the backend is never rejected here.
+        """
+        variant = self._image_variant(platform)
+        candidates = [image_tag] + [
+            f"{image_tag}-{suffix}"
+            for suffix in dict.fromkeys([variant, *IMAGE_VARIANTS])
+            if not image_tag.endswith(f"-{suffix}")
+        ]
+        repository = f"{self._image_org}/{self._image_repo}"
         image_path = f"{self._image_org}/repositories/{self._image_repo}"
-        url: str = urljoin(DOCKER_HUB_TAGS_BASE_URL, f"{image_path}/tags/{image_tag}")
-        response = requests.head(url=url)
-        return response.status_code == 200
+        for candidate in candidates:
+            url = urljoin(
+                DOCKER_HUB_TAGS_BASE_URL, f"{image_path}/tags/{quote(candidate, safe='')}"
+            )
+            try:
+                response = requests.head(url=url, timeout=DOCKER_HUB_REQUEST_TIMEOUT_SECONDS)
+            except requests.exceptions.RequestException as error:
+                reason = f"{type(error).__name__}: {error}"
+            else:
+                if response.status_code == 200:
+                    return
+                if response.status_code == 404:
+                    continue
+                reason = f"HTTP {response.status_code}"
+            click.echo(
+                f"Warning - could not verify image tag '{candidate}' in Docker Hub repository "
+                f"'{repository}' ({reason}). Continuing; Monte Carlo validates the image "
+                "before upgrading.",
+                err=True,
+            )
+            return
+        checked = ", ".join(f"'{candidate}'" for candidate in candidates)
+        complain_and_abort(
+            f"Image tag '{image_tag}' does not exist in Docker Hub repository '{repository}' "
+            f"(HTTP 404 for {checked}). Pass an existing tag with --image-tag, "
+            "or omit it to use the latest one."
+        )
+
+    @staticmethod
+    def _image_variant(platform: str | None) -> str:
+        if platform == "GCP":
+            return "cloudrun"
+        if platform == "AZURE":
+            return "azure"
+        if platform == "AWS":
+            return "lambda"
+        return "generic"
 
     def _get_recent_versions(self, platform: str) -> List[str]:
         image_path = f"{self._image_org}/repositories/{self._image_repo}"
@@ -617,14 +664,10 @@ class AgentService:
             DOCKER_HUB_TAGS_BASE_URL,
             f"{image_path}/tags?page_size={DOCKER_TAGS_REQUEST_PAGE_SIZE}&page=1",
         )
-        response = requests.get(url=url)
+        response = requests.get(url=url, timeout=DOCKER_HUB_REQUEST_TIMEOUT_SECONDS)
         response.raise_for_status()
         payload: DockerTagsResult = DockerTagsResult.from_json(response.text)
-        image_variant = (
-            "cloudrun"
-            if platform == "GCP"
-            else ("azure" if platform == "AZURE" else "lambda" if platform == "AWS" else "generic")
-        )
+        image_variant = self._image_variant(platform)
         click.echo(f"Defaulting to {image_variant} image variants because platform is {platform}")
         payload.results = list(
             filter(
@@ -633,4 +676,9 @@ class AgentService:
             )
         )[:DEFAULT_TAGS_PAGE_SIZE]
         payload.results.sort(key=lambda t: t.last_updated, reverse=True)
+        if not payload.results:
+            complain_and_abort(
+                f"No image tags found for the {image_variant} variant in Docker Hub repository "
+                f"'{self._image_org}/{self._image_repo}'. Pass one with --image-tag."
+            )
         return [tag.name for tag in payload.results]

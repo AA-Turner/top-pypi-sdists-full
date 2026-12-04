@@ -73,8 +73,11 @@ from .outcome import (
     DropReason,
     SampleOutcome,
     SampleSplit,
+    ShownSplit,
+    TolerantSplit,
     derive_outcome,
     is_sft_example,
+    to_shown_split,
     validate_drop_reason,
 )
 from .part import (
@@ -148,6 +151,7 @@ from .result import (
 )
 from .samples import (
     EPISODE_FIELDS,
+    EXTRAS_CUT_KEY,
     BranchCause,
     BundleRef,
     EngineStats,
@@ -199,6 +203,7 @@ __all__ = [
     "DEFAULT_POLICY_ID",
     "DEFAULT_REWARD_MAX",
     "EPISODE_FIELDS",
+    "EXTRAS_CUT_KEY",
     "FAILING_WINDOW_SECONDS",
     "FIELD_OWNERS",
     "GENERATOR_DECIDES",
@@ -313,6 +318,7 @@ __all__ = [
     "Seal",
     "SealBundle",
     "SealIn",
+    "ShownSplit",
     "SlowAgainst",
     "StatsRow",
     "Task",
@@ -325,6 +331,7 @@ __all__ = [
     "Timing",
     "TokenArrays",
     "TokenStats",
+    "TolerantSplit",
     "ToolDefinition",
     "TrialFile",
     "Turn",
@@ -354,6 +361,7 @@ __all__ = [
     "get_present_owners",
     "is_sft_example",
     "measure_turn_text",
+    "to_shown_split",
     "validate_drop_reason",
     "validate_producer",
     "validate_scenario",

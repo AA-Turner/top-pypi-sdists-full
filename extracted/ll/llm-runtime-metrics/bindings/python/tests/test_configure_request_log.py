@@ -21,7 +21,7 @@ def _finished_request(factory: RequestMetricsFactory) -> list[bytes]:
 def test_configure_request_log_toggles_without_resetting_metrics(
     tmp_path: Path,
 ) -> None:
-    factory = RequestMetricsFactory()
+    factory = RequestMetricsFactory(request_log_hash_salt="test-salt")
     assert not factory.request_log_enabled
     assert _finished_request(factory) == []
 
@@ -46,3 +46,21 @@ def test_configure_request_log_toggles_without_resetting_metrics(
     assert _rows_persisted(factory) == 1
     # Request metrics kept counting through every swap.
     assert factory.snapshot().totals().total_requests == 3
+
+
+@pytest.mark.parametrize("salt", [None, "", " \t"])
+def test_request_logging_stays_off_without_a_salt(
+    tmp_path: Path, salt: str | None
+) -> None:
+    factory = RequestMetricsFactory(
+        request_log_enabled=True,
+        request_log_hash_salt=salt,
+        request_log_output_dir=str(tmp_path),
+    )
+    assert not factory.request_log_enabled
+
+    factory.configure_request_log(True, request_log_output_dir=str(tmp_path))
+    assert not factory.request_log_enabled
+    assert _finished_request(factory) == []
+    assert factory.snapshot().totals().total_requests == 1
+    assert not list(tmp_path.iterdir())

@@ -401,6 +401,16 @@ def constraint_costs(
     carrying its pick's knobs, the k-th pick of a name keyed "<name>#<k>" from the
     second on. optimaru.semiconductor_scheduling.constraints.score() turns it into a score."""
 
+def recommend_placements(
+    schedule: SemiconductorSchedule, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """Raises NotImplementedError: semiconductor scheduling scores the assignments as given; its
+    decision values are decode priorities, not places."""
+
+def explain_placements(schedule: SemiconductorSchedule, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Raises NotImplementedError: semiconductor scheduling scores the assignments as given; its
+    decision values are decode priorities, not places."""
+
 def constraint_items(schedule: SemiconductorSchedule) -> dict[str, list[int]]:
     """Per-item raw costs (one item per lot, route pair, machine, window, ...)."""
 
@@ -418,7 +428,10 @@ def constraint_info() -> list[ConstraintInfo]:
     """The constraint catalog, in list_constraints() order: the first 14 hard at weight 1,
     then machine_preference_cost, min_batch_size_cost, machine_load_imbalance_cost (soft,
     1), weighted_tardiness_cost (soft, 10), cycle_time_cost and makespan_cost (soft, 1); all
-    flippable, none a reward, all scored by default (default_enabled)."""
+    flippable, none a reward, all scored by default (default_enabled).
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""
 
 def default_choices(schedule: SemiconductorSchedule) -> list[int]:
     """Per operation row, the option with the least (preference cost, duration)."""

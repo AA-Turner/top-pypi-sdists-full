@@ -134,6 +134,14 @@ _IGNORED_SIGNALS = (
 )
 
 
+#: The tail's crash copy beside the log (C-13): two 8-byte counts (every byte the tail took, the head's size),
+#: then a ring where tail byte ``i`` lives at ``i % tail_bytes``. Deleted once the log is closed: one left is a
+#: log whose helper died with its process (an OOM kill, an eviction); recovery restores it (`restore_tail`).
+TAIL_RING_SUFFIX = ".tail"
+_COUNT_BYTES = 8
+_RING_HEADER = 2 * _COUNT_BYTES
+
+
 def omitted_marker(n: int) -> bytes:
     return f"\n[probe: {n:,} bytes of output omitted here]\n".encode()
 
@@ -186,8 +194,9 @@ class CappedLog:
     """A log file holding the first ``head_bytes`` and last ``tail_bytes``.
 
     The head goes to disk as it arrives, so a reader that dies keeps it; the
-    tail is held in memory and written at :meth:`close`. Under the cap the file
-    is byte-for-byte what was written -- nothing is inserted unless something
+    tail is held in memory and written at :meth:`close`, with a crash copy on
+    disk meanwhile (`TAIL_RING_SUFFIX`). Under the cap the file is
+    byte-for-byte what was written -- nothing is inserted unless something
     was dropped.
     """
 
@@ -201,6 +210,10 @@ class CappedLog:
         self._head = 0
         self._tail: collections.deque[bytes] = collections.deque()
         self._tail_len = 0
+        #: The crash copy (from the first tail byte; a failed write leaves the memory copy alone) and its count.
+        self._ring: int | None = None
+        self._is_ring_failed = not hasattr(os, "pwrite")
+        self._tail_total = 0
         self.total = 0
         self.omitted = 0
         self.closed = False
@@ -223,6 +236,36 @@ class CappedLog:
         # cap; the exact cut happens once, at close.
         while self._tail and self._tail_len - len(self._tail[0]) >= self.tail_bytes:
             self._tail_len -= len(self._tail.popleft())
+        self._write_ring(data)
+
+    def _write_ring(self, data: bytes) -> None:
+        """``data`` into the crash copy, then the counts. A failure (a full disk) stops the copy, never the log."""
+        start, self._tail_total = self._tail_total, self._tail_total + len(data)
+        if self._is_ring_failed or self.tail_bytes <= 0:
+            return
+        try:
+            if self._ring is None:
+                self._ring = os.open(self.path + TAIL_RING_SUFFIX, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+            if len(data) > self.tail_bytes:
+                start, data = start + len(data) - self.tail_bytes, data[-self.tail_bytes :]
+            at = start % self.tail_bytes
+            first = data[: self.tail_bytes - at]
+            _write_all_at(self._ring, first, _RING_HEADER + at)
+            if len(first) < len(data):
+                _write_all_at(self._ring, data[len(first) :], _RING_HEADER)
+            _write_all_at(self._ring, b"".join(n.to_bytes(_COUNT_BYTES, "little") for n in (self._tail_total, self.head_bytes)), 0)
+        except OSError:
+            self._is_ring_failed = True
+            self._drop_ring()
+
+    def _drop_ring(self, *, is_file_kept: bool = False) -> None:
+        if self._ring is not None:
+            with contextlib.suppress(OSError):
+                os.close(self._ring)
+            self._ring = None
+        if not is_file_kept:
+            with contextlib.suppress(OSError):
+                os.unlink(self.path + TAIL_RING_SUFFIX)
 
     def close(self) -> None:
         if self.closed:
@@ -239,6 +282,8 @@ class CappedLog:
             self._file.write(tail)
         finally:
             self._file.close()
+            self._drop_ring(is_file_kept=True)
+        self._drop_ring()  # only once the tail is in the log: a close cut short leaves the copy for recovery
 
     def stats(self) -> dict:
         return {"total_bytes": self.total, "omitted_bytes": self.omitted}
@@ -261,11 +306,49 @@ class CappedLog:
             return
         self.closed = True
         self._tail.clear()
+        self._drop_ring()
         try:
             self._file.close()
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(self.path)
+
+
+def _write_all_at(fd: int, data: bytes, offset: int) -> None:
+    """``os.pwrite`` that raises on a short write (a quota met mid-write) instead of leaving a hole."""
+    if os.pwrite(fd, data, offset) != len(data):
+        raise OSError(errno.ENOSPC, "short write")
+
+
+def restore_tail(log_path: str) -> int:
+    """A log whose helper died before closing it (C-13): its tail's crash copy (`TAIL_RING_SUFFIX`) goes
+    after the head, behind the omitted marker when bytes were dropped between them, and the copy is
+    deleted. The log is cut back to its head first, so a close or restore cut short is not appended twice.
+    How many tail bytes came back; 0 when there is no copy (the log was closed)."""
+    ring = log_path + TAIL_RING_SUFFIX
+    try:
+        with open(ring, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return 0
+    if len(raw) < _RING_HEADER:
+        return 0  # killed before its first counts: pruned with the logs
+    body = raw[_RING_HEADER:]
+    total, head = int.from_bytes(raw[:_COUNT_BYTES], "little"), int.from_bytes(raw[_COUNT_BYTES:_RING_HEADER], "little")
+    wrapped = total > len(body) > 0  # the ring is full, and its oldest byte follows the newest
+    at = total % len(body) if wrapped else 0
+    tail = body[at:] + body[:at] if wrapped else body[:total]
+    try:
+        with open(log_path, "ab") as log:
+            log.truncate(min(head, log.tell()))
+            if total > len(tail):
+                log.write(omitted_marker(total - len(tail)))
+            log.write(tail)
+    except OSError:
+        return 0
+    with contextlib.suppress(OSError):
+        os.unlink(ring)
+    return len(tail)
 
 
 def live_dir(log_path: str) -> str:

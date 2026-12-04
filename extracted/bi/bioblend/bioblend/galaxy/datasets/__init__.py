@@ -33,8 +33,7 @@ TERMINAL_STATES = {"ok", "empty", "error", "discarded", "failed_metadata"}
 # Non-terminal states are: 'new', 'upload', 'queued', 'running', 'paused', 'setting_metadata'
 
 
-class DatasetClient(Client):
-    gi: "GalaxyInstance"
+class DatasetClient(Client["GalaxyInstance"]):
     module = "datasets"
 
     def __init__(self, galaxy_instance: "GalaxyInstance") -> None:
@@ -63,7 +62,7 @@ class DatasetClient(Client):
         self, dataset_id: str, stream_content: bool, require_ok_state: bool = True, maxwait: float = 12000
     ) -> tuple[dict[str, Any], str, Response]:
         dataset = self.wait_for_dataset(dataset_id, maxwait=maxwait, check=False)
-        if not dataset["state"] == "ok":
+        if dataset["state"] != "ok":
             message = f"Dataset state is not 'ok'. Dataset id: {dataset_id}, current state: {dataset['state']}"
             if require_ok_state:
                 raise DatasetStateException(message)
@@ -351,9 +350,6 @@ class DatasetClient(Client):
 
         :rtype: dict
         :return: Details of the updated dataset
-
-        .. note::
-          This method works only on Galaxy 19.05 or later.
         """
         payload: dict[str, Any] = {"action": "remove_restrictions" if published else "make_private"}
         url = self._make_url(dataset_id) + "/permissions"
@@ -383,9 +379,6 @@ class DatasetClient(Client):
 
         :rtype: dict
         :return: Current roles for all available permission types.
-
-        .. note::
-          This method works only on Galaxy 19.05 or later.
         """
         payload: dict[str, Any] = {"action": "set_permissions"}
         if access_ids:

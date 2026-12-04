@@ -39,9 +39,14 @@ class ModelChecker(_RewriterState):
     notallowed = ["__MACOSX", "__pycache__"]
 
     def __init__(
-        self, progress_bar: Any, model_name: str | None = None, model_path: str | None = None
+        self,
+        progress_bar: Any,
+        model_name: str | None = None,
+        model_path: str | None = None,
+        expected_category: str | None = None,
     ) -> None:  # pragma: no cover
         self._rewriter = ModelFileRewriter()
+        self._rewriter.expected_category = expected_category
         self.model_name = model_name
         self.model_path = model_path
         self.progress_bar = progress_bar

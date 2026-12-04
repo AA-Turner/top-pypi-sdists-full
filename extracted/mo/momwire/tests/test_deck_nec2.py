@@ -2337,28 +2337,27 @@ def test_ge_minus_one_serves_a_crossing_junction():
     """antennaknobs plan U3: at a node where one wire continues above the
     plane and another below, GE -1 is the buried-wire flag NEC-4/NEC-5 decks
     carry, not a free contact end. The current continues into the buried
-    member, so the #489 refusal does not apply, and the deck parses to the
-    same model as its GE 1 twin, apart from the flag itself."""
+    member, so the #489 refusal does not apply. The GE 1 spelling of the same
+    deck is refused by name (momwire#2210): a structure with buried wires is
+    written with GE -1."""
     minus = parse(CROSSING_ROD.format(ge=-1))
-    plus = parse(CROSSING_ROD.format(ge=1))
     assert minus.ground_plane_interpolates is False
-    assert plus.ground_plane_interpolates is True
-    assert minus.wires == plus.wires
-    assert minus.feeds == plus.feeds
-    assert minus.ground == plus.ground
+    with pytest.raises(DeckError, match=r"GE 1 declares .* written with GE -1"):
+        parse(CROSSING_ROD.format(ge=1))
 
 
-def test_ge_minus_one_still_refuses_an_end_that_only_goes_below():
-    """The exemption needs members on BOTH sides. A buried wire that merely
-    ends in the plane has no above member, so the node is a free contact end
-    under GE -1 and still refuses by name."""
+def test_ge_minus_one_reads_an_end_that_only_goes_below_as_no_contact():
+    """The crossing exemption needs members on BOTH sides, and a buried wire
+    that merely ends in the plane has no above member. It is no contact end
+    either: since momwire#2222 the solver reads that free end as ending in
+    the soil, so GE -1 (the card a buried structure is written with) parses,
+    and nothing sends the deck to GE 1, which #2210 refuses for it."""
     buried_only = (
         "CE b\nGW 1 5 0 0 0 0 0 -.5 .001\nGE -1\nGN 2 0 0 0 13. .005\n"
         "EX 0 1 3 0 1.\nFR 0 1 0 0 30.\nXQ\nNX\n"
     )
-    with pytest.raises(DeckError) as exc:
-        parse(buried_only)
-    assert "GE -1" in str(exc.value) and "wire 1" in str(exc.value)
+    model = parse(buried_only)
+    assert model.ground_plane_flag and not model.ground_plane_interpolates
 
 
 def test_cliff_with_no_second_medium_refuses_by_name():

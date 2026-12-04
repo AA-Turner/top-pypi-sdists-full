@@ -147,5 +147,5 @@ class StintEndReason(StrEnum):
     NODE_RELEASED = "node_released"
     #: The GPU fell off the bus (Xid 79): the daemon named it in `health.lost_gpus` (conformance F-18).
     GPU_LOST = "gpu_lost"
-    #: The matched run ended while its node was not reporting (silent or released): the job is over (0557).
+    #: No longer written: older stints whose run ended while their node was quiet (0557).
     RUN_ENDED = "run_ended"

@@ -171,14 +171,18 @@ AGENT_READS = (
 OWNER_ONLY = (
     # his presses on a turn and a post card (2026-11-22): Try again under a turn that stopped, and a post put up through the agent's browser
     (r'POST', r'^/api/tasks/\d+/again$', "Try again under a turn - his press, never an agent's"),
+    (r'POST', r'^/api/tasks/\d+/skill-learned/undo$', "Undo on a skill the work taught (skill_learn.undo) - his press, never an agent's"),
     (r'POST', r'^/api/tasks/\d+/page/open$', "Open the page on a page step's card - his press brings back the step's run and browser, never an agent's"),
     # the browser view's own bar and a chat link (2026-12-01): his Back/Forward/Reload/tabs, and a link he pressed - the agent drives its tab itself
     (r'POST', r'^/api/terminals/[^/]+/browser/nav$', "Back, Forward, Reload and the tabs on the browser view's bar - his press, never an agent's"),
+    (r'POST', r'^/api/tasks/\d+/runs/[^/]+/stop$', "Stop on a long-running command the task holds - his press, never an agent's"),
     (r'POST', r'^/api/tasks/\d+/browser/open$', "A web link he pressed in the chat, opened in the task's browser - his press, never an agent's"),
     (r'POST', r'^/api/reviews/\d+/via-browser$', "Post via the browser on a post card - his press, never an agent's"),
     (r'POST', r'^/api/reviews/\d+/by-email$', "Reply by email with the file - re-addresses a reply to his mail, his press"),
     # a clock the routine editor holds, said in words (reports.schedule_words) - it writes nothing, but it is the page's, not an agent's
     (r'POST', r'^/api/schedule-words$', "the routine editor's own wording of an unsaved clock - the page's"),
+    # ...and the prompt box's suggestions as he types (suggest.py) - they write nothing, but they read his whole world into a model: the page's
+    (r'POST', r'^/api/suggest$', "suggestions under the owner's own prompt box as he types - the page's, not an agent's"),
     # New's box, the one start from the owner's words (F1): an agent starts new work by its own new_task, which checks the owner asked
     (r'POST', r'^/api/start$', "a new task from the owner's own words is the owner's - an agent's is new_task"),
     # a bulk card's press does every act on it, and its Stop ends the rest (bulkcard.py): his alone, as each act's own press is
@@ -189,6 +193,7 @@ OWNER_ONLY = (
     (r'POST', r'^/api/ai/route_rules$', "which AI reads what is the owner's setting"),
     (r'POST', r'^/api/tasks/\d+/judged$', "correcting how hard a task is is the owner's press"),
     (r'POST', r'^/api/task-outputs/\d+/open$', "only the owner's click opens a task's files folder on their desktop"),
+    (r'POST', r'^/api/tasks/\d+/local-path$', "which files are on the owner's computer, and opening one there, is the owner's (localpaths.py)"),
     (r'POST', r'^/api/(bug-report/draft|open-url)$', "a bug report is drafted from the owner's own screen, and only the owner's click opens a page on their desktop"),
     (r'POST', r'^/api/messages/\d+/unsubscribe$', "leaving a mailing list is the owner's press - a newsletter's words never reach it (unsubscribe.py)"),
     (r'POST', r'^/api/messages/\d+/calendar$',"answering an invite or drafting one is the owner's - drafted for their Send (calwrite)"),
@@ -351,7 +356,9 @@ def stranger_tid(server: dict, presented) -> int | None:
 # the token's own task, so it never reaches another session's seed (blackboard.live_notes, wave B). Not the Hub, the data
 # tools or a report rerun: each of those reaches past its own task.
 _STRANGER_WRITES = (re.compile(r'^/api/hooks/[a-z]+$'), re.compile(r'^/api/agent/(reply|done|draft|item|tick|waiting|not-needed|withdraw-draft|gate)$'), re.compile(r'^/api/board/notes$'))
-# ...and Taskuary's tools on its own task alone (server.mcp_rpc serves it agenttools.STRANGER_TOOLS only, 2026-11-09)
+# ...and Taskuary's tools on its own task alone (server.mcp_rpc serves it agenttools.STRANGER_TOOLS only, 2026-11-09), through the doors of
+# the writes above alone: what its card tool may raise is a reply or an email, and any other card is refused with STRANGER_WHY
+STRANGER_DOORS = ('reply', 'draft', 'remind', 'check_back')
 _STRANGER_TASK_HOOK = re.compile(r'^/api/(hooks/claude/(floor|permit)|mcp)$')
 _STRANGER_FILE = re.compile(r'^/api/(attachments|task-artifacts)/(\d+)$')
 STRANGER_WHY = "a session working a stranger's task reaches its own task and nothing else"

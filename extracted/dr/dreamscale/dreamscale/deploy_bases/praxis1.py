@@ -6,9 +6,9 @@ is fixed, though `dreamscale run xarm7` drives its exports of bimanual xArm 7 re
 (``robots``, ``runner``): each checkpoint's export declares its cameras, widths, rate and chunk,
 and a create names the custom preset. So its create (the CLI's `deployments create` options,
 then Detect the export and create with what the robot names), its robot line (from the
-checkpoint row's embodiment) and Detect's lines are its own: deploy_bases/internw0.py's
-_create_internw0, internw0_robot_line and hy_vla.py's hy_vla_found_lines are working ones. Its
-sessions' contract is dreamscale.policy.praxis1_deployment.
+checkpoint row's embodiment) and Detect's lines are its own. See InternW0's CheckpointImport
+declaration and internw0_robot_line, and Hy-VLA's hy_vla_found_lines for examples. Its sessions'
+contract is dreamscale.policy.praxis1_deployment.
 
 RTC (experimental) is the export's: trained where its training ran with committed prefixes (and
 its build passed the RTC checks), else off; `deployments rtc` turns it off or caps the prefix in
@@ -20,23 +20,25 @@ It has no engine setting: Praxis-1 always runs its fast engine.
 from __future__ import annotations
 
 import time
+from functools import partial
 
 from dreamscale_core.praxis1_deploy import RTC_TOKEN_ROWS
 
 from dreamscale.control import ControlPlaneClient
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     ExportedBase,
-    Rtc,
+    Presentation,
     Session,
-    Show,
     cli,
     cmd,
     create_flags,
+    deployment_command,
 )
+from dreamscale.deploy_bases.presentation import joint_camera_summary
 
 NAME = "praxis-1-base"
 SOURCE_FORMAT = "praxis1"
@@ -50,22 +52,7 @@ CLI = Base({"custom": "Custom"}, (
 ), None)
 
 
-def praxis1_robot_line(checkpoint: dict) -> str:
-    """`Praxis-1 · 14 joints · 3 cameras · 21 of 24 actions at 15 Hz`, from the checkpoint
-    row's embodiment (what its export declared; before its build, only what its create
-    sent)."""
-    spec = checkpoint.get("embodiment") or {}
-    parts = ["Praxis-1"]
-    if spec.get("action_dim") is not None:
-        parts.append(f"{spec['action_dim']} joints" if spec.get("action_space") ==
-                     "absolute_joint_position" else f"{spec['action_dim']} values")
-    if spec.get("cameras"):
-        count = len(spec["cameras"])
-        parts.append(f"{count} camera{'s' if count != 1 else ''}")
-    if spec.get("action_horizon") is not None:
-        parts.append(f"{spec.get('executed_actions')} of {spec['action_horizon']} actions at "
-                     f"{cmd._hz(spec.get('action_hz'))} Hz")
-    return " · ".join(parts)
+praxis1_robot_line = partial(joint_camera_summary, "Praxis-1")
 
 
 def praxis1_found_lines(found: dict) -> list[str]:
@@ -98,12 +85,12 @@ def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> 
     ):
         caps = ", ".join(str(rows) for rows in range(RTC_TOKEN_ROWS, trained + 1,
                                                      RTC_TOKEN_ROWS))
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"the prefix cap is whole action tokens of {RTC_TOKEN_ROWS} actions, at most "
             f"{trained} (what the checkpoint was trained on)",
             f"pass --max-delay {caps}, or omit it for {trained}",
         )
-    return cmd._set_prefix_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn,
+    return cmd.set_prefix_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn,
                                label="Praxis-1", describe=praxis1_rtc,
                                untrained_fix="it runs RTC off; train with `dreamscale train "
                                "--rtc` to use it")
@@ -138,11 +125,7 @@ def praxis1_robot(declared) -> str | None:
     return None
 
 
-def run_command(deployment: dict) -> str | None:
-    """A deployment of SO-101, Franka, bimanual YAM, or bimanual xArm 7 recordings: its
-    robot's `dreamscale run`."""
-    robot = praxis1_robot(deployment.get("embodiment") or {})
-    return f"dreamscale run {robot} --deployment {deployment['id']}" if robot else None
+run_command = deployment_command(praxis1_robot)
 
 
 def runner(embodiment, checkpoint_id, row, model):
@@ -155,13 +138,13 @@ def runner(embodiment, checkpoint_id, row, model):
         return NAME
     if robot is not None:
         label = ROBOT_LABELS[robot]
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is a Praxis-1 deployment for {label}, not {embodiment.label}",
             f"run it with `dreamscale run {robot} --deployment {checkpoint_id}`",
             cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
         )
     cameras = ", ".join(f'"{c.get("key")}": frame' for c in declared.get("cameras") or [])
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a Praxis-1 deployment `dreamscale run` doesn't drive",
         f'drive it from Python: dreamscale.connect(deployment="{checkpoint_id}"), then '
         f"policy.next_action(dreamscale.robot.observation(cameras={{{cameras}}}, "
@@ -180,21 +163,21 @@ def run_add_praxis1(*, repo: str, revision=None, name=None, hf_token=None, path=
     grippers, normalization); a create may name the robot's camera keys, run fewer actions
     per chunk and name its joint unit. RTC is the export's unless ``rtc_method`` says "off".
     (A managed training run deploys from its own page.)"""
-    region = cmd._check_region(client_factory, NAME, "Praxis-1", region, print_fn=print_fn)
+    region = cmd.check_region(client_factory, NAME, "Praxis-1", region, print_fn=print_fn)
     folder = cmd.local_checkpoint.scan(repo) if cmd.local_checkpoint.is_local_folder(repo) else None
     if folder and (revision is not None or hf_token is not None):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "a local folder has no Hub revision or token", "omit --revision and --hf-token"
         )
     token = cmd.hugging_face.token(hf_token) if folder is None else None
     if folder:
-        found = cmd._inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
+        found = cmd.inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME, path=path,
         )
     if found.get("source_format") != SOURCE_FORMAT:
-        raise cmd._invalid("the server did not read a Praxis-1 export",
+        raise cmd.invalid_deployment("the server did not read a Praxis-1 export",
                            "update the SDK and retry")
     embodiment: dict = {"preset": "custom"}
     if executed is not None:
@@ -207,7 +190,7 @@ def run_add_praxis1(*, repo: str, revision=None, name=None, hf_token=None, path=
     local = {}
     if folder:
         local = {
-            "upload_id": cmd._upload_checkpoint(
+            "upload_id": cmd.upload_checkpoint(
                 client_factory, folder, found, print_fn, base_model=NAME
             ),
             "source_format": SOURCE_FORMAT, "shown": str(folder.root),
@@ -225,10 +208,8 @@ def run_add_praxis1(*, repo: str, revision=None, name=None, hf_token=None, path=
     )
 
 
-def _create_praxis1(
-    *, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc, rtc_prefix,
-    revision, name, hf_token, region, wait, keep_warm, slug, region_fallback=None,
-) -> None:
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
     """`deployments create --base praxis-1-base`: the export owns the robot and its RTC; the CLI
     passes --path, --rtc off and the robot flags its create fields declare (create_flags)."""
     if (rtc_prefix is not None or rtc not in (None, "off")
@@ -237,17 +218,12 @@ def _create_praxis1(
                                      "and --rtc-max-delay, and pass --rtc off or no --rtc.")
     robot = create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz,
                                     executed=executed, steps=steps, joint_unit=joint_unit)
-    result = {}
-    cli._run(
-        lambda **kwargs: result.update(run_add_praxis1(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
-        executed=robot.get("executed_actions"), joint_unit=robot.get("joint_unit"),
-        cameras=robot.get("cameras"),
-        region=region or cmd.AUTO_REGION, wait=wait, keep_warm=keep_warm, slug=slug,
-        region_fallback=region_fallback, rtc_method=rtc,
-    )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "executed": robot.get("executed_actions"),
+        "joint_unit": robot.get("joint_unit"),
+        "cameras": robot.get("cameras"),
+        "rtc_method": rtc,
+    }
 
 
 EXPORTED = ExportedBase(
@@ -256,19 +232,28 @@ EXPORTED = ExportedBase(
     "dreamscale.policy.praxis1_deployment:runtime_contract",
 )
 BASE = DeployBase(
-    family="praxis1", name=NAME, label="Praxis-1", cli=CLI,
-    create=Create(command=_create_praxis1),
-    show=Show(robot_line=praxis1_robot_line, describe_rtc=praxis1_rtc),
-    detect=Detect(as_itself=True, found_lines=praxis1_found_lines),
-    rtc=Rtc(set=set_rtc),
-    session=Session(
-        exported=EXPORTED, runner=runner, run_command=run_command,
-        # Joint-target fine-tunes on SO-101, Franka, bimanual YAM, and bimanual xArm 7.
-        robots=("xarm7", "yam", "so101", "franka"),
-        robot_observe={
-            "xarm7": "dreamscale.policy.praxis1_deployment:xarm7_deployment_observe",
-            "yam": "dreamscale.policy.praxis1_deployment:yam_deployment_observe",
-            "franka": "dreamscale.policy.praxis1_deployment:franka_deployment_observe",
-        },
+    family="praxis1",
+    name=NAME,
+    label="Praxis-1",
+    cli=CLI,
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=praxis1_robot_line,
+            describe_rtc=praxis1_rtc,
+            found_lines=praxis1_found_lines,
+            lists_rtc=False,
+        ),
+        runtime=Session(
+            exported=EXPORTED, runner=runner, run_command=run_command,
+            # Joint-target fine-tunes on SO-101, Franka, bimanual YAM, and bimanual xArm 7.
+            robots=("xarm7", "yam", "so101", "franka"),
+            robot_observe={
+                "xarm7": "dreamscale.policy.praxis1_deployment:xarm7_deployment_observe",
+                "yam": "dreamscale.policy.praxis1_deployment:yam_deployment_observe",
+                "franka": "dreamscale.policy.praxis1_deployment:franka_deployment_observe",
+            },
+        ),
+        checkpoint=CheckpointImport(f"{__name__}:run_add_praxis1", _create_options),
+        rtc_setter=set_rtc,
     ),
 )

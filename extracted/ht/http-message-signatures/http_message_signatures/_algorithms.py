@@ -1,5 +1,15 @@
+from typing import Any, cast
+
 from cryptography.hazmat.primitives import hashes, hmac
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+from cryptography.hazmat.primitives.asymmetric.mldsa import (
+    MLDSA44PrivateKey,
+    MLDSA44PublicKey,
+    MLDSA65PrivateKey,
+    MLDSA65PublicKey,
+    MLDSA87PrivateKey,
+    MLDSA87PublicKey,
+)
 from cryptography.hazmat.primitives.asymmetric.utils import (
     decode_dss_signature,
     encode_dss_signature,
@@ -24,20 +34,20 @@ class HTTPSignatureAlgorithm:
 
     algorithm_id: str
 
-    def __init__(self, public_key=None, private_key=None):
+    def __init__(self, public_key: object = None, private_key: object = None) -> None:
         raise NotImplementedError("This method must be implemented by a subclass.")
 
-    def sign(self, message: bytes):
+    def sign(self, message: bytes) -> bytes:
         """Return signature bytes for the supplied message bytes."""
         raise NotImplementedError("This method must be implemented by a subclass.")
 
-    def verify(self, signature: bytes, message: bytes):
+    def verify(self, signature: bytes, message: bytes) -> None:
         """Return None for a valid signature or raise if verification fails."""
         raise NotImplementedError("This method must be implemented by a subclass.")
 
 
 class PEMKeyLoader:
-    def load_pem_keys(self, public_key=None, private_key=None, password=None):
+    def load_pem_keys(self, public_key: Any = None, private_key: Any = None, password: bytes | None = None) -> None:
         self.public_key, self.private_key = public_key, private_key
         if isinstance(public_key, bytes):
             self.public_key = load_pem_public_key(public_key)
@@ -53,7 +63,12 @@ class RSA_PSS_SHA512(HTTPSignatureAlgorithm, PEMKeyLoader):
 
     algorithm_id = "rsa-pss-sha512"
 
-    def __init__(self, public_key=None, private_key=None, password=None):
+    def __init__(
+        self,
+        public_key: rsa.RSAPublicKey | bytes | None = None,
+        private_key: rsa.RSAPrivateKey | bytes | None = None,
+        password: bytes | None = None,
+    ) -> None:
         self.load_pem_keys(public_key=public_key, private_key=private_key, password=password)
         if self.public_key and not isinstance(self.public_key, rsa.RSAPublicKey):
             raise HTTPMessageSignaturesException("Unexpected public key type")
@@ -62,10 +77,10 @@ class RSA_PSS_SHA512(HTTPSignatureAlgorithm, PEMKeyLoader):
         self.padding: padding.AsymmetricPadding = padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64)
         self.hash_algorithm: hashes.HashAlgorithm = hashes.SHA512()
 
-    def sign(self, message: bytes):
-        return self.private_key.sign(data=message, padding=self.padding, algorithm=self.hash_algorithm)
+    def sign(self, message: bytes) -> bytes:
+        return cast(bytes, self.private_key.sign(data=message, padding=self.padding, algorithm=self.hash_algorithm))
 
-    def verify(self, signature: bytes, message: bytes):
+    def verify(self, signature: bytes, message: bytes) -> None:
         self.public_key.verify(signature=signature, data=message, padding=self.padding, algorithm=self.hash_algorithm)
 
 
@@ -74,7 +89,12 @@ class RSA_V1_5_SHA256(RSA_PSS_SHA512):
 
     algorithm_id = "rsa-v1_5-sha256"
 
-    def __init__(self, public_key=None, private_key=None, password=None):
+    def __init__(
+        self,
+        public_key: rsa.RSAPublicKey | bytes | None = None,
+        private_key: rsa.RSAPrivateKey | bytes | None = None,
+        password: bytes | None = None,
+    ) -> None:
         super().__init__(public_key=public_key, private_key=private_key, password=password)
         self.padding = padding.PKCS1v15()
         self.hash_algorithm = hashes.SHA256()
@@ -90,7 +110,12 @@ class HMAC_SHA256(HTTPSignatureAlgorithm):
 
     algorithm_id = "hmac-sha256"
 
-    def __init__(self, public_key=None, private_key=None, shared_secret=None):
+    def __init__(
+        self,
+        public_key: bytes | None = None,
+        private_key: bytes | None = None,
+        shared_secret: bytes | None = None,
+    ) -> None:
         keys = [key for key in (public_key, private_key, shared_secret) if key is not None]
         if not keys:
             raise HTTPMessageSignaturesException("An HMAC key must be supplied")
@@ -99,12 +124,12 @@ class HMAC_SHA256(HTTPSignatureAlgorithm):
         self.shared_secret = keys[0]
         self.hash_algorithm = hashes.SHA256()
 
-    def sign(self, message: bytes):
+    def sign(self, message: bytes) -> bytes:
         hasher = hmac.HMAC(self.shared_secret, algorithm=self.hash_algorithm)
         hasher.update(message)
         return hasher.finalize()
 
-    def verify(self, signature: bytes, message: bytes):
+    def verify(self, signature: bytes, message: bytes) -> None:
         hasher = hmac.HMAC(self.shared_secret, algorithm=self.hash_algorithm)
         hasher.update(message)
         hasher.verify(signature)
@@ -115,7 +140,12 @@ class _ECDSA(HTTPSignatureAlgorithm, PEMKeyLoader):
     _hash: type[hashes.HashAlgorithm]
     _coordinate_size: int
 
-    def __init__(self, public_key=None, private_key=None, password=None):
+    def __init__(
+        self,
+        public_key: ec.EllipticCurvePublicKey | bytes | None = None,
+        private_key: ec.EllipticCurvePrivateKey | bytes | None = None,
+        password: bytes | None = None,
+    ) -> None:
         self.load_pem_keys(public_key=public_key, private_key=private_key, password=password)
         if self.public_key and not isinstance(self.public_key, ec.EllipticCurvePublicKey):
             raise HTTPMessageSignaturesException("Unexpected public key type")
@@ -127,7 +157,7 @@ class _ECDSA(HTTPSignatureAlgorithm, PEMKeyLoader):
             raise HTTPMessageSignaturesException("Unexpected elliptic curve type in private key")
         self.signature_algorithm = ec.ECDSA(self._hash())
 
-    def sign(self, message: bytes):
+    def sign(self, message: bytes) -> bytes:
         der_sig = self.private_key.sign(message, signature_algorithm=self.signature_algorithm)
         return self.signature_from_der(der_sig)
 
@@ -148,7 +178,7 @@ class _ECDSA(HTTPSignatureAlgorithm, PEMKeyLoader):
         except (ValueError, TypeError, OverflowError) as e:
             raise HTTPMessageSignaturesException(f"Invalid DER-encoded {cls.algorithm_id} signature") from e
 
-    def verify(self, signature: bytes, message: bytes):
+    def verify(self, signature: bytes, message: bytes) -> None:
         if len(signature) != 2 * self._coordinate_size:
             raise HTTPMessageSignaturesException("Unexpected signature length")
         r = int.from_bytes(signature[: self._coordinate_size], byteorder="big")
@@ -191,15 +221,101 @@ class ED25519(HTTPSignatureAlgorithm, PEMKeyLoader):
 
     algorithm_id = "ed25519"
 
-    def __init__(self, public_key=None, private_key=None, password=None):
+    def __init__(
+        self,
+        public_key: ed25519.Ed25519PublicKey | bytes | None = None,
+        private_key: ed25519.Ed25519PrivateKey | bytes | None = None,
+        password: bytes | None = None,
+    ) -> None:
         self.load_pem_keys(public_key=public_key, private_key=private_key, password=password)
         if self.public_key and not isinstance(self.public_key, ed25519.Ed25519PublicKey):
             raise HTTPMessageSignaturesException("Unexpected public key type")
         if self.private_key and not isinstance(self.private_key, ed25519.Ed25519PrivateKey):
             raise HTTPMessageSignaturesException("Unexpected private key type")
 
-    def sign(self, message: bytes):
-        return self.private_key.sign(message)
+    def sign(self, message: bytes) -> bytes:
+        return cast(bytes, self.private_key.sign(message))
 
-    def verify(self, signature: bytes, message: bytes):
+    def verify(self, signature: bytes, message: bytes) -> None:
+        self.public_key.verify(signature=signature, data=message)
+
+
+class ML_DSA_44(HTTPSignatureAlgorithm, PEMKeyLoader):
+    """ML-DSA-44 using PEM bytes or cryptography ML-DSA-44 key objects.
+
+    ``password`` decrypts an encrypted PEM private key when provided.
+    """
+
+    algorithm_id = "ml-dsa-44"
+
+    def __init__(
+        self,
+        public_key: MLDSA44PublicKey | bytes | None = None,
+        private_key: MLDSA44PrivateKey | bytes | None = None,
+        password: bytes | None = None,
+    ) -> None:
+        self.load_pem_keys(public_key=public_key, private_key=private_key, password=password)
+        if self.public_key and not isinstance(self.public_key, MLDSA44PublicKey):
+            raise HTTPMessageSignaturesException("Unexpected public key type")
+        if self.private_key and not isinstance(self.private_key, MLDSA44PrivateKey):
+            raise HTTPMessageSignaturesException("Unexpected private key type")
+
+    def sign(self, message: bytes) -> bytes:
+        return cast(bytes, self.private_key.sign(message))
+
+    def verify(self, signature: bytes, message: bytes) -> None:
+        self.public_key.verify(signature=signature, data=message)
+
+
+class ML_DSA_65(HTTPSignatureAlgorithm, PEMKeyLoader):
+    """ML-DSA-65 using PEM bytes or cryptography ML-DSA-65 key objects.
+
+    ``password`` decrypts an encrypted PEM private key when provided.
+    """
+
+    algorithm_id = "ml-dsa-65"
+
+    def __init__(
+        self,
+        public_key: MLDSA65PublicKey | bytes | None = None,
+        private_key: MLDSA65PrivateKey | bytes | None = None,
+        password: bytes | None = None,
+    ) -> None:
+        self.load_pem_keys(public_key=public_key, private_key=private_key, password=password)
+        if self.public_key and not isinstance(self.public_key, MLDSA65PublicKey):
+            raise HTTPMessageSignaturesException("Unexpected public key type")
+        if self.private_key and not isinstance(self.private_key, MLDSA65PrivateKey):
+            raise HTTPMessageSignaturesException("Unexpected private key type")
+
+    def sign(self, message: bytes) -> bytes:
+        return cast(bytes, self.private_key.sign(message))
+
+    def verify(self, signature: bytes, message: bytes) -> None:
+        self.public_key.verify(signature=signature, data=message)
+
+
+class ML_DSA_87(HTTPSignatureAlgorithm, PEMKeyLoader):
+    """ML-DSA-87 using PEM bytes or cryptography ML-DSA-87 key objects.
+
+    ``password`` decrypts an encrypted PEM private key when provided.
+    """
+
+    algorithm_id = "ml-dsa-87"
+
+    def __init__(
+        self,
+        public_key: MLDSA87PublicKey | bytes | None = None,
+        private_key: MLDSA87PrivateKey | bytes | None = None,
+        password: bytes | None = None,
+    ) -> None:
+        self.load_pem_keys(public_key=public_key, private_key=private_key, password=password)
+        if self.public_key and not isinstance(self.public_key, MLDSA87PublicKey):
+            raise HTTPMessageSignaturesException("Unexpected public key type")
+        if self.private_key and not isinstance(self.private_key, MLDSA87PrivateKey):
+            raise HTTPMessageSignaturesException("Unexpected private key type")
+
+    def sign(self, message: bytes) -> bytes:
+        return cast(bytes, self.private_key.sign(message))
+
+    def verify(self, signature: bytes, message: bytes) -> None:
         self.public_key.verify(signature=signature, data=message)

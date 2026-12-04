@@ -4,20 +4,20 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marin-fray"
-version = "0.2.406.dev46993069697"
+version = "0.2.415.dev47281059191"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "cloudpickle>=3.1.2",
     "humanfriendly>=10.0",
-    "marin-rigging==0.2.406.dev46993069697",
+    "marin-rigging==0.2.415.dev47281059191",
 ]
 
 [project.optional-dependencies]
-iris = ["marin-iris==0.2.406.dev46993069697"]
+iris = ["marin-iris==0.2.415.dev47281059191"]
 
 [dependency-groups]
 test = [
-    "marin-iris==0.2.406.dev46993069697",
+    "marin-iris==0.2.415.dev47281059191",
     "pytest-timeout",
     "pytest>=8.3.2",
     "pytest-xdist",

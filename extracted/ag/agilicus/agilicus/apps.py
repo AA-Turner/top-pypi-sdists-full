@@ -46,6 +46,33 @@ def _prepare_for_put(application):
             env.pop("application_services", None)
 
 
+_NO_CHANGE = object()
+
+
+def _diff_model(before, after):
+    """The smallest merge-patch document that turns ``before`` into ``after``.
+
+    Nested objects merge, so only changed members are emitted; a removed
+    member becomes an explicit null. Lists and scalars are replaced whole.
+    """
+    if isinstance(before, dict) and isinstance(after, dict):
+        patch = {}
+        for key, value in after.items():
+            if key not in before:
+                patch[key] = value
+                continue
+            change = _diff_model(before[key], value)
+            if change is not _NO_CHANGE:
+                patch[key] = change
+        for key in before:
+            if key not in after:
+                patch[key] = None
+        return patch if patch else _NO_CHANGE
+    if before != after:
+        return after
+    return _NO_CHANGE
+
+
 def query(
     ctx,
     org_id=None,
@@ -809,7 +836,7 @@ def update_env(
     secrets_as_mount=None,
     secrets_as_env=None,
     serverless_image=None,
-    application_configs={},
+    application_configs=None,
     domain_aliases=None,
     name_slug=None,
     proxy_location=None,
@@ -820,6 +847,7 @@ def update_env(
         org_id = context.get_org_id(ctx, token)
     apiclient = context.get_apiclient(ctx, token)
     app_env = apiclient.application_api.get_environment(id, env_name, org_id)
+    before = app_env.to_dict()
 
     if version_tag is not None:
         app_env.version_tag = version_tag
@@ -860,7 +888,15 @@ def update_env(
     if domain_aliases:
         app_env.domain_aliases = domain_aliases
 
-    apiclient.application_api.replace_environment(id, env_name, environment=app_env)
+    patch = _diff_model(before, app_env.to_dict())
+    if patch is _NO_CHANGE:
+        return
+    apiclient.application_api.patch_environment_merge(
+        id,
+        env_name,
+        org_id,
+        patch,
+    )
 
 
 def update_env_runtime_status(
@@ -1008,28 +1044,22 @@ def update_application(ctx, app_id, org_id, image=None, port=None, **kwargs):
     if not org_id:
         org_id = context.get_org_id(ctx, token)
 
-    headers = {}
-    headers["Authorization"] = "Bearer {}".format(token)
+    patch = {}
+    if image is not None:
+        patch["image"] = image
+    if port is not None:
+        patch["port"] = port
+    update_if_not_none(patch, kwargs)
+    apiclient = context.get_apiclient(ctx, token)
 
-    application = _get(ctx, app_id, org_id=org_id)
-
-    if image:
-        application["image"] = image
-    if port:
-        application["port"] = port
-
-    update_if_not_none(application, kwargs)
-    _prepare_for_put(application)
-
-    uri = f"/v2/applications/{app_id}"
-    resp = requests.put(
-        context.get_api(ctx) + uri,
-        headers=headers,
-        json=application,
-        verify=context.get_cacert(ctx),
+    # The legacy application PATCH also declares application/json; the
+    # format-specific method sends merge patch.
+    resp = apiclient.application_api.update_patch_application_merge(
+        app_id,
+        patch,
+        org_id=org_id,
     )
-    response.validate(resp)
-    return resp.text
+    return resp.to_dict()
 
 
 def get_application_services(ctx, org_id=None, **kwargs):
@@ -1157,87 +1187,86 @@ def update_application_service(  # noqa: C901
     token = context.get_token(ctx)
     if not org_id:
         org_id = context.get_org_id(ctx, token)
-    apiclient = context.get_apiclient(ctx, token)
-    service = apiclient.app_services_api.get_application_service(id, org_id)
 
+    patch = {}
     if name:
-        service.name = name
+        patch["name"] = name
     if hostname:
-        service.hostname = hostname
+        patch["hostname"] = hostname
     if port:
-        service.port = port
+        patch["port"] = port
     if ipv4_addresses:
-        service.ipv4_addresses = ipv4_addresses.split(",")
+        patch["ipv4_addresses"] = ipv4_addresses.split(",")
     if name_resolution:
-        service.name_resolution = name_resolution
+        patch["name_resolution"] = name_resolution
     if protocol:
-        service.protocol = protocol
+        patch["protocol"] = protocol
     if connector_id is not None:
-        service.connector_id = connector_id
+        patch["connector_id"] = connector_id
     if connector_instance_id is not None:
-        service.connector_instance_id = connector_instance_id
+        patch["connector_instance_id"] = connector_instance_id
     if service_type:
-        service.service_type = service_type
+        patch["service_type"] = service_type
     if tls_enabled is not None:
-        service.tls_enabled = tls_enabled
+        patch["tls_enabled"] = tls_enabled
     if tls_verify is not None:
-        service.tls_verify = tls_verify
+        patch["tls_verify"] = tls_verify
+
+    # Merge patch nests, so send only the members this command changed.
+    http_config = {}
     if disable_http2 is not None:
-        if not service.protocol_config:
-            service.protocol_config = agilicus.ServiceProtocolConfig()
-        if not service.protocol_config.http_config:
-            service.protocol_config.http_config = agilicus.ServiceHttpConfig()
-        service.protocol_config.http_config.disable_http2 = disable_http2
+        http_config["disable_http2"] = disable_http2
     if set_token_cookie is not None:
-        if not service.protocol_config:
-            service.protocol_config = agilicus.ServiceProtocolConfig()
-        if not service.protocol_config.http_config:
-            service.protocol_config.http_config = agilicus.ServiceHttpConfig()
-        service.protocol_config.http_config.set_token_cookie = set_token_cookie
+        http_config["set_token_cookie"] = set_token_cookie
+    protocol_config = {}
+    if http_config:
+        protocol_config["http_config"] = http_config
     if expose_as_hostname is not None:
-        if not service.protocol_config:
-            service.protocol_config = agilicus.ServiceProtocolConfig()
-        if not service.protocol_config.expose_config:
-            service.protocol_config.expose_config = agilicus.ServiceExposeConfig()
-        service.protocol_config.expose_config.expose_as_hostname = expose_as_hostname
+        protocol_config["expose_config"] = {"expose_as_hostname": expose_as_hostname}
+    if protocol_config:
+        patch["protocol_config"] = protocol_config
 
-    service.config = configure_port(service.config, port_range)
+    config = {}
+    if port_range is not None:
+        config["ports"] = [item.to_dict() for item in parse_ports(port_range)]
     if source_port_override is not None:
-        service.config.source_port_override = parse_ports(source_port_override)
+        config["source_port_override"] = [
+            item.to_dict() for item in parse_ports(source_port_override)
+        ]
     if source_address_override is not None:
-        service.config.source_address_override = source_address_override
+        config["source_address_override"] = source_address_override
     if dynamic_source_port_override is not None:
-        service.config.dynamic_source_port_override = dynamic_source_port_override
-    service.alternate_mode_setting = build_alternate_mode_setting(
-        service.alternate_mode_setting,
-        learning_mode=learning_mode,
-        learning_mode_expiry=learning_mode_expiry,
-        diagnostic_mode=diagnostic_mode,
+        config["dynamic_source_port_override"] = dynamic_source_port_override
+    if config:
+        patch["config"] = config
+
+    # AlternateModeSetting.learning_mode is an object, not a boolean. False
+    # removes the member; True or an expiry installs a LearningModeSpec.
+    alternate = {}
+    if learning_mode is False:
+        alternate["learning_mode"] = None
+    elif learning_mode is not None or learning_mode_expiry is not None:
+        learning_mode_spec = {}
+        if learning_mode_expiry is not None:
+            learning_mode_spec["expiry_time"] = learning_mode_expiry.isoformat()
+        alternate["learning_mode"] = learning_mode_spec
+    if diagnostic_mode is not None:
+        alternate["diagnostic_mode"] = diagnostic_mode
+    if alternate:
+        patch["alternate_mode_setting"] = alternate
+
+    if external_network_forwarding_mode is not None:
+        patch["external_network_config"] = {
+            "forwarding_mode": external_network_forwarding_mode
+        }
+
+    apiclient = context.get_apiclient(ctx, token)
+    resp = apiclient.app_services_api.patch_application_service_merge(
+        id,
+        org_id,
+        patch,
     )
-
-    service.external_network_config = _build_ext_net_config(
-        service.external_network_config, external_network_forwarding_mode
-    )
-
-    return apiclient.app_services_api.replace_application_service(
-        id, application_service=service
-    ).to_dict()
-
-
-def _build_ext_net_config(existing, external_network_forwarding_mode):
-    if external_network_forwarding_mode is None:
-        return existing
-    if existing is None:
-        existing = agilicus_api.ExternalNetworkConfig(
-            forwarding_mode=agilicus_api.ExternalNetworkForwardingMode(
-                external_network_forwarding_mode
-            )
-        )
-
-    existing.forwarding_mode = agilicus_api.ExternalNetworkForwardingMode(
-        external_network_forwarding_mode
-    )
-    return existing
+    return resp.to_dict()
 
 
 def configure_port(config, port_range):
@@ -1552,10 +1581,13 @@ def delete_rule_v2(ctx, app_id, rule_id, **kwargs):
 
 
 def update_conditions(rule, kwargs):
-    updates_to_apply = {}
-    updates_to_apply["path_regex"] = kwargs.pop("path_regex", None)
-    updates_to_apply["rule_type"] = kwargs.pop("rule_type", None)
-    return build_updated_model(agilicus.HttpRule, rule.spec.condition, updates_to_apply)
+    path_regex = kwargs.pop("path_regex", None)
+    rule_type = kwargs.pop("rule_type", None)
+    if path_regex is not None:
+        rule.spec.condition.path_regex = path_regex
+    if rule_type is not None:
+        rule.spec.condition.rule_type = rule_type
+    return rule.spec.condition
 
 
 def _build_rule_query_from_tuple(input_query_params):
@@ -1576,18 +1608,43 @@ def update_http_rule(
 ):
     apiclient = context.get_apiclient_from_ctx(ctx)
     rule = _get_rule_v2(ctx, apiclient, app_id, rule_id, **kwargs)
-    # rule.spec.condition = update_conditions(rule, kwargs)
-    # rule.spec = build_updated_model(agilicus.RuleSpec, rule.spec, kwargs)
-    rule.spec.condition["query_parameters"] = _build_rule_query_from_tuple(query_params)
+    before = rule.to_dict()
+    rule.spec.condition = update_conditions(rule, kwargs)
+    if query_params is not None:
+        rule.spec.condition["query_parameters"] = _build_rule_query_from_tuple(
+            query_params
+        )
     if body_params is not None:
-        rule.spec.condition["body"]["json"] = [
-            agilicus.RuleQueryBodyJSON(*tup) for tup in body_params
+        body = getattr(rule.spec.condition, "body", None)
+        if body is None:
+            body = agilicus.RuleQueryBody()
+            rule.spec.condition.body = body
+        body.json = [
+            agilicus.RuleQueryBodyJSON(
+                tup[0], exact_match=tup[1], match_type=tup[2], pointer=tup[3]
+            )
+            for tup in body_params
         ]
     if methods is not None:
         rule.spec.condition["methods"] = [method for method in methods]
-    return apiclient.application_api.replace_rule(
-        app_id, rule_id, rule_v2=rule
-    ).to_dict()
+    if kwargs.get("comments") is not None:
+        rule.spec.comments = kwargs["comments"]
+    # The command layer names this argument scope=; accept rule_scope too so a
+    # caller of the helper can use either name.
+    scope = kwargs.get("rule_scope") or kwargs.get("scope")
+    if scope is not None:
+        rule.spec.scope = agilicus.RuleScopeEnum(scope)
+    patch = _diff_model(before, rule.to_dict())
+    if patch is _NO_CHANGE:
+        return rule.to_dict()
+    org_id = get_org_from_input_or_ctx(ctx, org_id=kwargs.get("org_id"))
+    resp = apiclient.application_api.patch_rule_merge(
+        app_id,
+        rule_id,
+        patch,
+        org_id=org_id,
+    )
+    return resp.to_dict()
 
 
 def list_combined_rules(ctx, org_id=None, **kwargs):
@@ -1615,10 +1672,10 @@ def list_roles(ctx, app_id, **kwargs):
 def add_role_v2(ctx, app_id, name, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     included = kwargs.pop("included", None)
-    included_model = None
+    spec_kwargs = {key: value for key, value in kwargs.items() if value is not None}
     if included:
-        included_model = [agilicus.IncludedRole(role_id=id) for id in included]
-    spec = agilicus.RoleSpec(app_id, name, included=included_model, **kwargs)
+        spec_kwargs["included"] = [agilicus.IncludedRole(role_id=id) for id in included]
+    spec = agilicus.RoleSpec(name, app_id=app_id, **spec_kwargs)
     model = agilicus.RoleV2(spec=spec)
     return apiclient.application_api.add_role(app_id, model).to_dict()
 
@@ -1642,12 +1699,21 @@ def delete_role_v2(ctx, app_id, role_id, **kwargs):
 def update_role_v2(ctx, app_id, role_id, included=None, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     role = _get_role_by_id(ctx, apiclient, app_id, role_id)
+    before = role.to_dict()
     role.spec = build_updated_model(agilicus.RoleSpec, role.spec, kwargs)
     if included is not None:
         role.spec.included = [agilicus.IncludedRole(role_id=id) for id in included]
-    return apiclient.application_api.replace_role(
-        app_id, role_id, role_v2=role
-    ).to_dict()
+    patch = _diff_model(before, role.to_dict())
+    if patch is _NO_CHANGE:
+        return role.to_dict()
+    org_id = get_org_from_input_or_ctx(ctx, org_id=kwargs.get("org_id"))
+    resp = apiclient.application_api.patch_role_merge(
+        app_id,
+        role_id,
+        patch,
+        org_id=org_id,
+    )
+    return resp.to_dict()
 
 
 def list_roles_to_rules(ctx, app_id, **kwargs):
@@ -1734,7 +1800,10 @@ def format_secure_agent_as_text(ctx, info):
         column("protocol"),
         column("service_type"),
     ]
-    connector_info_columns = [column("connection_uri"), column("max_number_connections")]
+    connector_info_columns = [
+        column("connection_uri"),
+        column("max_number_connections"),
+    ]
     columns = [
         metadata_column("id"),
         spec_column("name"),

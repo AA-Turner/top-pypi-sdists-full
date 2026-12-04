@@ -12,9 +12,9 @@ readme = "README.md"
 axum.workspace = true
 time.workspace = true
 futures.workspace = true
-pgtask-core = { path = "../pgtask-core", version = "0.5.0" }
-pgtask-otel = { path = "../pgtask-otel", version = "0.5.0" }
-pgtask-postgres = { path = "../pgtask-postgres", version = "0.5.0" }
+pgtask-core = { path = "../pgtask-core", version = "0.6.0" }
+pgtask-otel = { path = "../pgtask-otel", version = "0.6.0" }
+pgtask-postgres = { path = "../pgtask-postgres", version = "0.6.0" }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

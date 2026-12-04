@@ -154,6 +154,7 @@ class SeeqNames:
         reviewed = 'Reviewed'
         flagged = 'Flagged'
         labels = 'Labels'
+        context_records_suffix = '::records'
         capsule_count = 'Capsule Count'
     
     class GraphQL:

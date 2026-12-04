@@ -11,6 +11,7 @@ payload it must fix from a server it should retry.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -19,11 +20,17 @@ from pydantic import BaseModel
 from agntspace.agent_runs.model import RUN_STATUSES, EventError
 from agntspace.agent_runs.service import RunNotFoundError
 
+log = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/agent-runs", tags=["agent-runs"])
 
 
 class EventBatch(BaseModel):
     events: list[Any]
+
+
+class CiRunTarget(BaseModel):
+    repo: str
 
 
 class CiSettings(BaseModel):
@@ -98,6 +105,8 @@ async def ci_state(request: Request) -> dict:
         signal_keys=("reason",),
         error_keys=("error",),
     )
+    control = getattr(request.app.state, "ci_control", None)
+    snap["paused"] = await control.paused() if control is not None else []
     return snap
 
 
@@ -184,6 +193,72 @@ async def ci_settings(request: Request, body: CiSettings) -> dict:
         return src.save_settings(repos=body.repos, wsl_distro=body.wsl_distro.strip())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={"code": "invalid_settings", "message": str(exc)}) from exc
+
+
+def _ci_control(request: Request):  # noqa: ANN202
+    control = getattr(request.app.state, "ci_control", None)
+    if control is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "service_unavailable", "message": "Pausing runs is available only in the web process"},
+        )
+    return control
+
+
+_CI_CONTROL_STATUS = {  # arch:deterministic — HTTP status per pause/resume refusal code
+    "bad_repo": 422, "unknown_run": 404, "github_not_found": 404, "run_finished": 409, "not_paused": 409,
+    "still_stopping": 409, "github_conflict": 409, "github_not_connected": 409, "github_forbidden": 403,
+    "github_rate_limited": 429, "service_unavailable": 503,
+}
+
+
+async def _control_run(request: Request, verb: str, run_id: int, repo: str) -> dict:
+    """Run one pause / resume / dismiss and record it for the agent (Rule 13)."""
+    from agntspace.agent_runs.ci_control import CiControlError
+    from agntspace.machines.github import GitHubError
+
+    control = _ci_control(request)
+    try:
+        run = await getattr(control, verb)(repo, run_id)
+    except (CiControlError, GitHubError) as exc:
+        status = _CI_CONTROL_STATUS.get(exc.code, 502)
+        raise HTTPException(status_code=status, detail={"code": exc.code, "message": str(exc)}) from exc
+    title = run.get("title") or run.get("name") or f"run {run_id}"
+    summary = {
+        "pause": f"User paused the GitHub Actions run {title!r} in {run.get('repo') or repo}",
+        "resume": f"User resumed the GitHub Actions run {title!r} in {run.get('repo') or repo}",
+        "dismiss": f"User dismissed the paused GitHub Actions run {title!r} in {run.get('repo') or repo}",
+    }[verb]
+    activity = getattr(request.app.state, "activity_logger", None)
+    if activity is not None:
+        try:
+            activity.log(
+                category="user", action=f"ci_run_{verb}", summary=summary, importance="medium",
+                details={"repo": run.get("repo") or repo, "run_id": run_id, "title": title,
+                         "prs": run.get("prs") or [], "branch": run.get("branch")},
+            )
+            request.state.activity_recorded = True
+        except Exception:  # noqa: BLE001
+            log.debug("ci run activity event failed", exc_info=True)
+    return {"run": run}
+
+
+@router.post("/ci/runs/{run_id}/pause")
+async def pause_ci_run(request: Request, run_id: int, body: CiRunTarget) -> dict:
+    """Cancel a queued or running GitHub Actions run and keep it in the paused list."""
+    return await _control_run(request, "pause", run_id, body.repo)
+
+
+@router.post("/ci/runs/{run_id}/resume")
+async def resume_ci_run(request: Request, run_id: int, body: CiRunTarget) -> dict:
+    """Run again the jobs a paused run did not finish, and drop it from the paused list."""
+    return await _control_run(request, "resume", run_id, body.repo)
+
+
+@router.post("/ci/runs/{run_id}/dismiss")
+async def dismiss_ci_run(request: Request, run_id: int, body: CiRunTarget) -> dict:
+    """Drop a paused run from the list without running it again."""
+    return await _control_run(request, "dismiss", run_id, body.repo)
 
 
 @router.get("/{run_id}")

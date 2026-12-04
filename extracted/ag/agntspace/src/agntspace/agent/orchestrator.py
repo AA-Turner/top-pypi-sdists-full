@@ -8,6 +8,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import aiosqlite
@@ -908,6 +909,45 @@ class Orchestrator:
             log.debug("resolve_model_for_agent(%s) failed", agent_name, exc_info=True)
             return None
 
+    def _with_reference_images(self, messages: list[Message], skill_name: str, model: object) -> list[Message]:
+        """``messages`` with the first user message carrying the skill's
+        reference images, when there are any and ``model`` reads images."""
+        loader = self._skill_loader
+        router = self._model_router
+        if loader is None or not messages or not isinstance(messages[0].content, str):
+            return messages
+        skill = loader.get_skill(skill_name)
+        if skill is None or skill.reference_manifest is None:
+            return messages
+        try:
+            images = loader.get_reference_report(skill).get("images") or []
+        except Exception:  # noqa: BLE001 — a broken library never blocks the dispatch; the text report says why
+            log.debug("reference images for %s unavailable", skill_name, exc_info=True)
+            return messages
+        if not images:
+            return messages
+        capable = getattr(router, "capability_ok", None)
+        if capable is None or not capable("vision", model=model):
+            log.info("dispatch %s: %d reference image(s) not shown; model %s does not read images",
+                     skill_name, len(images), model)
+            return messages
+        import base64
+
+        from agntspace.skills.references import reference_image_file
+
+        skill_dir = (Path(loader.skills_dir) / Path(skill.path).parent).resolve()
+        parts: list[dict] = [{"type": "text", "text": messages[0].content}]
+        for img in images:
+            full = reference_image_file(skill_dir, img["path"])
+            if full is None:
+                continue
+            data = base64.b64encode(full.read_bytes()).decode("ascii")
+            parts.append({"type": "text", "text": f"Reference image {img['path']} (from {img['reference']}):"})
+            parts.append({"type": "image_url", "image_url": {"url": f"data:{img['media_type']};base64,{data}"}})
+        if len(parts) == 1:
+            return messages
+        return [Message(role=messages[0].role, content=parts), *messages[1:]]
+
     @_as_acting_agent
     @skill_cost_dispatch
     async def _dispatch_with_tools(
@@ -964,6 +1004,12 @@ class Orchestrator:
                     skill=skill_scope, tier_override=tier,
                 ),
             )
+
+        # VID1-09: the skill's selected reference images reach the model with
+        # the task when the resolved model reads images; otherwise the text
+        # report alone stands (the images stay listed in it as file links).
+        if skill_scope:
+            messages = self._with_reference_images(messages, skill_scope, resolved_model)
 
         # Get filtered tool definitions for this agent.
         # When skill_scope is set (invoke_skill path), use ONLY the

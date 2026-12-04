@@ -117,7 +117,9 @@ def sync_detailed(
     deployment or configuration yet. A run the runtime declines to start answers 409 or 403 with
     a `code` naming why and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,
     `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,
-    `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409).
+    `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409). An
+    externally controlled job answers 409 with `externally_controlled`: its external runner
+    starts it.
 
     Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
     read or no data access; a job that declares write access needs the developer role and answers
@@ -169,7 +171,9 @@ def sync(
     deployment or configuration yet. A run the runtime declines to start answers 409 or 403 with
     a `code` naming why and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,
     `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,
-    `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409).
+    `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409). An
+    externally controlled job answers 409 with `externally_controlled`: its external runner
+    starts it.
 
     Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
     read or no data access; a job that declares write access needs the developer role and answers
@@ -216,7 +220,9 @@ async def asyncio_detailed(
     deployment or configuration yet. A run the runtime declines to start answers 409 or 403 with
     a `code` naming why and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,
     `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,
-    `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409).
+    `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409). An
+    externally controlled job answers 409 with `externally_controlled`: its external runner
+    starts it.
 
     Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
     read or no data access; a job that declares write access needs the developer role and answers
@@ -266,7 +272,9 @@ async def asyncio(
     deployment or configuration yet. A run the runtime declines to start answers 409 or 403 with
     a `code` naming why and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,
     `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,
-    `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409).
+    `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409). An
+    externally controlled job answers 409 with `externally_controlled`: its external runner
+    starts it.
 
     Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
     read or no data access; a job that declares write access needs the developer role and answers

@@ -181,6 +181,18 @@ components:
           - default: false
             type: boolean
           - type: 'null'
+        is_total_rows_extracted_partial:
+          default: false
+          description: 'True when a resource of this run was extracted without a row
+            count (see `is_rows_extracted_unknown`): `total_rows_extracted` then covers
+            only the resources that were counted, a lower bound.'
+          type: boolean
+        is_total_rows_loaded_partial:
+          default: false
+          description: 'True when a table of this run was loaded without a row count
+            (see `is_row_count_unknown`): `total_rows_loaded` then covers only the
+            tables that were counted, a lower bound.'
+          type: boolean
         job_run_id:
           description: Job run that sent this run's telemetry.
           oneOf:
@@ -267,13 +279,14 @@ components:
           type: integer
         total_rows_extracted:
           default: 0
-          description: Rows written by the extract step.
+          description: Rows written by the extract step, without SQL model items.
           type: integer
         total_rows_loaded:
           default: 0
           description: Rows that dlt prepared for loading in this run (normalized
-            rows). dlt does not report per-row load counts, so this is set even when
-            loading failed.
+            rows), without the tables a SQL model loaded, which dlt counts as one
+            item each. dlt does not report per-row load counts, so this is set even
+            when loading failed.
           type: integer
         transaction_id:
           description: dlt trace transaction id; one pipeline run per transaction.
@@ -558,6 +571,12 @@ components:
           - default: false
             type: boolean
           - type: 'null'
+        is_total_rows_loaded_partial:
+          default: false
+          description: 'True when a table of this package was loaded without a row
+            count (see `is_row_count_unknown`): `total_rows_loaded` then covers only
+            the tables that were counted, a lower bound.'
+          type: boolean
         job_count:
           default: 0
           description: Number of jobs in the package.
@@ -597,7 +616,8 @@ components:
         total_rows_loaded:
           default: 0
           description: Rows that dlt prepared for loading in this package (normalized
-            rows, or extracted rows when normalize reported none). dlt does not report
+            rows, or extracted rows when normalize reported none), without the tables
+            a SQL model loaded, which dlt counts as one item each. dlt does not report
             per-row load counts, so this is set even when loading failed.
           oneOf:
           - default: 0
@@ -626,6 +646,12 @@ components:
           oneOf:
           - type: integer
           - type: 'null'
+        is_rows_extracted_unknown:
+          default: false
+          description: True when the resource reported no row count, or is a transformation
+            that is not materialized, which dlt counts as one SQL model rather than
+            rows. `rows_extracted` then does not count the rows it read.
+          type: boolean
         parent_resource_name:
           description: Resource this transformer reads from; `null` for a top-level
             resource.
@@ -636,7 +662,8 @@ components:
           description: Name of the dlt resource.
           type: string
         rows_extracted:
-          description: Rows the extract step wrote for this resource.
+          description: Rows the extract step wrote for this resource; `null` when
+            unknown.
           oneOf:
           - type: integer
           - type: 'null'
@@ -710,6 +737,18 @@ components:
           description: ID of the pipeline run; not a job run ID.
           format: uuid
           type: string
+        is_total_rows_extracted_partial:
+          default: false
+          description: 'True when a resource of this run was extracted without a row
+            count (see `is_rows_extracted_unknown`): `total_rows_extracted` then covers
+            only the resources that were counted, a lower bound.'
+          type: boolean
+        is_total_rows_loaded_partial:
+          default: false
+          description: 'True when a table of this run was loaded without a row count
+            (see `is_row_count_unknown`): `total_rows_loaded` then covers only the
+            tables that were counted, a lower bound.'
+          type: boolean
         pipeline_name:
           description: Name of the dlt pipeline.
           type: string
@@ -732,13 +771,14 @@ components:
           type: integer
         total_rows_extracted:
           default: 0
-          description: Rows written by the extract step.
+          description: Rows written by the extract step, without SQL model items.
           type: integer
         total_rows_loaded:
           default: 0
           description: Rows that dlt prepared for loading in this run (normalized
-            rows). dlt does not report per-row load counts, so this is set even when
-            loading failed.
+            rows), without the tables a SQL model loaded, which dlt counts as one
+            item each. dlt does not report per-row load counts, so this is set even
+            when loading failed.
           type: integer
         updated_at:
           description: When this run was last updated from telemetry, UTC.
@@ -781,6 +821,12 @@ components:
           oneOf:
           - type: string
           - type: 'null'
+        is_row_count_unknown:
+          default: false
+          description: 'True when the table was loaded without a row count: the run''s
+            normalize step reported none, or a SQL model loaded it, which dlt counts
+            as one item rather than rows. `rows_loaded` then does not count its rows.'
+          type: boolean
         load_duration_ms:
           description: Duration of the table's load job in milliseconds; `null` when
             the table was not loaded.
@@ -795,14 +841,15 @@ components:
           description: '`completed` or `failed`; `null` when the table was not loaded.'
         rows_extracted:
           description: Rows the extract step wrote for this table; `null` when not
-            extracted.
+            extracted or a SQL model.
           oneOf:
           - type: integer
           - type: 'null'
         rows_loaded:
           description: Rows that dlt prepared for loading for this table (normalized
             rows), once its load job completed. dlt does not report per-row load counts;
-            `null` when the load job failed or never ran.
+            `null` when the load job failed or never ran, and when it completed without
+            a row count.
           oneOf:
           - type: integer
           - type: 'null'
@@ -943,6 +990,9 @@ components:
         id:
           format: uuid
           type: string
+        is_total_rows_loaded_partial:
+          default: false
+          type: boolean
         pipeline_name:
           type: string
         started_at:

@@ -10,7 +10,7 @@ from typing_extensions import NotRequired, Required, TypedDict
 
 class Filter(TypedDict, total=False):
     field: Required[Literal["tool_slug", "toolkit_slug", "connected_account_id", "auth_config_id", "status", "user_id", "session_id", "sandbox_id", "request_id", "log_id"]]
-    operator: Required[Literal["==", "!=", "contains", "not_contains"]]
+    operator: Required[Literal["==", "!="]]
     value: Required[str]
 
 

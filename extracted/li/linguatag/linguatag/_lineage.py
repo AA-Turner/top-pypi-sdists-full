@@ -30,12 +30,9 @@ def _nodes() -> Dict[str, dict]:
 
 @lru_cache(maxsize=4096)
 def _key(tag: str) -> str:
-    """The data key of ``tag``. The data keys a language by its default-region
-    tag when its spec carries a region, so ``gl`` reads ``gl-ES``. A script
-    does not change the language, so ``ks-Arab`` reads ``ks`` when it has no
-    node of its own. A region with no node of its own reads the language, so ``sr-RS``
-    reads ``sr`` and ``bn-IN`` reads ``bn``. A member language with no node
-    reads its CLDR macrolanguage, so ``cmn`` reads ``zh``."""
+    """The data key of ``tag``: ``gl`` reads ``gl-ES`` (keyed by default-region
+    tag), ``ks-Arab`` reads ``ks`` and ``sr-RS`` reads ``sr`` when they have no
+    node of their own, and ``cmn`` reads its macrolanguage ``zh``."""
     tag = standardize_lang(tag)
     if tag in _nodes():
         return tag
@@ -57,8 +54,6 @@ def _key(tag: str) -> str:
             return language
     folded = standardize_lang(tag, macro=True)
     if folded != tag:
-        # A member with no node of its own reads the language that CLDR folds
-        # it into: cmn reads zh.
         macro = _key(folded)
         if macro in _nodes():
             return macro
@@ -67,15 +62,12 @@ def _key(tag: str) -> str:
 
 @lru_cache(maxsize=None)
 def _majority_member(macrolanguage: str, region: str) -> Optional[str]:
-    """The individual language of ``macrolanguage`` that most of ``region``
-    speaks, when CLDR gives it 50 percent or more and it has no ISO 639-1
-    code: ``ar`` in ``EG`` is ``arz``, ``zh`` in ``HK`` is ``yue``, and
-    ``ms`` in ``ID`` stays ``ms``."""
+    """The member of ``macrolanguage`` with no ISO 639-1 code that 50 percent or
+    more of ``region`` speaks: ``ar`` in ``EG`` is ``arz``, ``zh`` in ``HK`` is ``yue``."""
     shares = _raw_data("territory_members.json")["members"].get(region, {})
     record = _raw_registry("language")
     language, share = max(((code, share) for code, share in shares.items()
-                           # A member with an ISO 639-1 code (id, nb) is a
-                           # standard language of its own, not a lect.
+                           # a member with an ISO 639-1 code (id, nb) is a standard language, not a lect
                            if len(code) == 3
                            and record.get(code, {}).get("macrolanguage") == macrolanguage),
                           key=lambda item: item[1], default=(None, 0))
@@ -117,9 +109,8 @@ def catalog_ids(tag: str) -> Dict[str, Optional[str]]:
 
 
 def _data_ancestors(tag: str) -> List[Tuple[str, float]]:
-    """The weighted ancestors of ``tag`` with each clade node replaced by the
-    nearest ancestor above it that is not a clade. A clade has no phonology and
-    adds nothing to a genealogical distance."""
+    """The weighted ancestors of ``tag``, each clade replaced by the nearest
+    non-clade ancestor above it."""
     nodes = _nodes()
     node = nodes[tag]
     links = node.get("ancestors") or ([[node["parent"], "parent", 1.0]] if "parent" in node else [])
@@ -139,36 +130,43 @@ def _data_ancestors(tag: str) -> List[Tuple[str, float]]:
     return resolved
 
 
+_REFERENCE_YEAR = 2025
+
+
 def _period(tag: str) -> Optional[List[Optional[int]]]:
     return _raw_data("times.json")["years"].get(tag)
 
 
-def _temporal_decay(ancestor: str, descendant: str, halflife: float) -> float:
-    """The factor ``exp(-gap / halflife)`` for the years between the end of an
-    ancestor and the start of its descendant, or 1.0 when either has no period."""
-    old, new = _period(ancestor), _period(descendant)
-    if old is None or new is None:
-        return 1.0
-    gap = new[0] - (old[1] if old[1] is not None else old[0])
-    return 1.0 if gap <= 0 else math.exp(-gap / halflife)
+def _split_year(down_a: Tuple[str, ...], down_b: Tuple[str, ...]) -> Optional[int]:
+    """The year two lineages part: the earliest start year of the first node
+    with a period on each path, read from the shared ancestor down. Each path
+    lists its nodes from the one under the ancestor down to the tag."""
+    years = []
+    for down in (down_a, down_b):
+        for node in down:
+            period = _period(node)
+            if period is not None:
+                years.append(period[0])
+                break
+    return min(years) if years else None
 
 
 @lru_cache(maxsize=256)
-def _weights(tag: str, max_depth: int, temporal: bool, halflife: float) -> Dict[str, float]:
-    """The best path weight from ``tag`` to each of its ancestors: the product
-    of the weights along the path, the largest over all paths."""
+def _weights(tag: str, max_depth: int) -> Dict[str, Tuple[float, Tuple[str, ...]]]:
+    """For each ancestor of ``tag``, the best path weight (the product of the
+    link weights, the largest over all paths) and the nodes of that path from
+    the ancestor's child down to ``tag``."""
     nodes, result = _nodes(), {}
-    queue = deque([(tag, 1.0, 0, tag)])
+    queue = deque([(tag, 1.0, 0, (tag,))])
     while queue:
-        current, weight, depth, descendant = queue.popleft()
+        current, weight, depth, below = queue.popleft()
         if depth > max_depth or current not in nodes:
             continue
         for code, link_weight in _data_ancestors(current):
-            decay = _temporal_decay(code, descendant, halflife) if temporal and code in nodes else 1.0
-            path = weight * link_weight * decay
-            if code not in result or path > result[code]:
-                result[code] = path
-                queue.append((code, path, depth + 1, code if code in nodes else descendant))
+            path = weight * link_weight
+            if code not in result or path > result[code][0]:
+                result[code] = (path, below)
+                queue.append((code, path, depth + 1, (code,) + below))
     return result
 
 
@@ -176,25 +174,42 @@ def ancestry_similarity(a: str, b: str, max_depth: int = 10,
                         temporal_decay: bool = True, decay_halflife: float = 2000.0) -> float:
     """How strongly two tags are linked by descent, from 0.0 to 1.0.
 
-    1.0 is the same tag and 0.0 no traceable link. Typical values: 0.7 to 0.95
-    for two dialects of one language, 0.2 to 0.75 for two languages of one
-    branch, and below 0.1 for two branches of one family. The weights are those of the ancestors in
-    ``genealogy.json``. ``max_depth`` counts the levels above each tag that the
-    trace follows. With ``temporal_decay``, a path loses weight with the years
-    between an ancestor and its descendant, so an old shared ancestor counts
-    for less than a recent one.
+    1.0 is the same tag and 0.0 no traceable link. The weights are those of the
+    ancestors in ``genealogy.json``, along the best-weight paths;
+    ``max_depth`` counts the levels above each tag that the trace follows. With
+    ``temporal_decay``, a shared ancestor loses weight with the years since
+    the two lineages split (the earliest start year of the nodes under that
+    ancestor), with half-life ``decay_halflife``; the factor is 1.0 when no
+    node has a period. ``it`` and ``ro`` give 0.136, ``de`` and ``ru`` 0.239.
     """
-    a, b = _key(a), _key(b)
+    return _similarity(_key(a), _key(b), max_depth, temporal_decay, decay_halflife)
+
+
+@lru_cache(maxsize=4096)
+def _similarity(a: str, b: str, max_depth: int, temporal_decay: bool, decay_halflife: float) -> float:
     if a == b:
         return 1.0
-    paths_a = _weights(a, max_depth, temporal_decay, decay_halflife)
-    paths_b = _weights(b, max_depth, temporal_decay, decay_halflife)
-    shared = paths_a.keys() & paths_b.keys()
-    best = max((paths_a[c] * paths_b[c] for c in shared), default=0.0)
+    paths_a = _weights(a, max_depth)
+    paths_b = _weights(b, max_depth)
+
+    def factor(down_a, down_b):
+        if not temporal_decay:
+            return 1.0
+        split = _split_year(down_a, down_b)
+        if split is None or split >= _REFERENCE_YEAR:
+            return 1.0
+        return math.exp(-(_REFERENCE_YEAR - split) / decay_halflife)
+
+    best = 0.0
+    for c in paths_a.keys() & paths_b.keys():
+        (weight_a, down_a), (weight_b, down_b) = paths_a[c], paths_b[c]
+        best = max(best, weight_a * weight_b * factor(down_a, down_b))
     if a in paths_b:
-        return max(paths_b[a], best)
+        weight, down = paths_b[a]
+        best = max(best, weight * factor((), down))
     if b in paths_a:
-        return max(paths_a[b], best)
+        weight, down = paths_a[b]
+        best = max(best, weight * factor(down, ()))
     return min(best, 1.0)
 
 
@@ -218,7 +233,7 @@ def geographic_distance(a: str, b: str, normalize: bool = True) -> Optional[floa
     return km / (math.pi * _EARTH_RADIUS_KM) if normalize else km
 
 
-def temporal_distance(a: str, b: str, reference_year: int = 2025) -> Optional[float]:
+def temporal_distance(a: str, b: str, reference_year: int = _REFERENCE_YEAR) -> Optional[float]:
     """One minus the share of time that two tags are both spoken, from 0.0 to 1.0.
 
     A tag with no end year is spoken until ``reference_year``. The result is

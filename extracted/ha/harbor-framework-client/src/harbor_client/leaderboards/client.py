@@ -14,11 +14,13 @@ from ..types.leaderboards_list_bad_request_response import (
     LeaderboardsListBadRequestResponse_adapter,
 )
 from ..types import (
+    BadGatewayEncoded,
     BadRequestEncoded,
     ConflictEncoded,
     CreateLeaderboardResponse,
     CreateLeaderboardRowInput,
     ForbiddenEncoded,
+    GatewayTimeoutEncoded,
     InternalServerErrorEncoded,
     LeaderboardDetail,
     LeaderboardPackageSelectorEncoded,
@@ -42,6 +44,8 @@ from ..types import (
     LeaderboardWriteColumnDefinition,
     LeaderboardWriteRankingRule,
     NotFoundEncoded,
+    ServiceUnavailableEncoded,
+    TooManyRequestsEncoded,
     UnauthorizedEncoded,
     UpdateLeaderboardResponse,
 )
@@ -200,7 +204,11 @@ class LeaderboardsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("GET")
         )
@@ -280,7 +288,11 @@ class LeaderboardsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("PATCH")
             .set_body(request_body)
@@ -339,7 +351,11 @@ class LeaderboardsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("GET")
         )
@@ -389,7 +405,11 @@ class LeaderboardsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("GET")
         )
@@ -474,7 +494,11 @@ class LeaderboardsClient(BaseService):
                     .add_error(401, UnauthorizedEncoded)
                     .add_error(403, ForbiddenEncoded)
                     .add_error(404, NotFoundEncoded)
+                    .add_error(429, TooManyRequestsEncoded)
                     .add_error(500, InternalServerErrorEncoded)
+                    .add_error(502, BadGatewayEncoded)
+                    .add_error(503, ServiceUnavailableEncoded)
+                    .add_error(504, GatewayTimeoutEncoded)
                     .serialize()
                     .set_method("GET")
                 )
@@ -553,7 +577,11 @@ class LeaderboardsClient(BaseService):
                     .add_error(401, UnauthorizedEncoded)
                     .add_error(403, ForbiddenEncoded)
                     .add_error(404, NotFoundEncoded)
+                    .add_error(429, TooManyRequestsEncoded)
                     .add_error(500, InternalServerErrorEncoded)
+                    .add_error(502, BadGatewayEncoded)
+                    .add_error(503, ServiceUnavailableEncoded)
+                    .add_error(504, GatewayTimeoutEncoded)
                     .serialize()
                     .set_method("GET")
                 )
@@ -643,7 +671,11 @@ class LeaderboardsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("POST")
             .set_body(request_body)
@@ -712,7 +744,11 @@ class LeaderboardsClient(BaseService):
                     .add_error(401, UnauthorizedEncoded)
                     .add_error(403, ForbiddenEncoded)
                     .add_error(404, NotFoundEncoded)
+                    .add_error(429, TooManyRequestsEncoded)
                     .add_error(500, InternalServerErrorEncoded)
+                    .add_error(502, BadGatewayEncoded)
+                    .add_error(503, ServiceUnavailableEncoded)
+                    .add_error(504, GatewayTimeoutEncoded)
                     .serialize()
                     .set_method("GET")
                 )

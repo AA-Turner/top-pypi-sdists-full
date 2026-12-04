@@ -33,8 +33,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mcp_http, rowfilter, serving, sqlcatalog, timeline
+from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mail, mcp_http, presence, rowfilter, serving, sqlcatalog, timeline
 from .activity import ActivityStore
+from .apphosts import AppsConfig, AppStore, NameTaken, apps_config
 from .datakeys import DataKeyStore
 from .agent import READ_TOOLS, TOOLS, Agent
 from .arrowstream import ArrowStream, wants_arrow
@@ -42,7 +43,7 @@ from .envvars import EnvError, public as envvars_public
 from .exports import ExportError, check_format, code_archive, file_response, file_stem, json_response, slug, table_response, zip_response
 from .npm import NpmError
 from .packages import PackagesError
-from .project import NODE_NAME, PARAM_TYPES, coerce_param
+from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
 from .pushing import format_of, max_bytes
 from .report import graph_report, node_report
 from .runners import Broker, RunnerError
@@ -75,6 +76,17 @@ async def _await_run(task: "asyncio.Task[dict[str, Any]]", wait: float) -> dict[
 class NodeWrite(BaseModel):
     source: str
     kind: str | None = None
+    # The file's hash (``source_hash`` of GET /nodes/{name}) the edit started
+    # from: when the file has changed since, the save is refused with a 409
+    # instead of putting this over someone else's change. Leave it out to
+    # write whatever is there (the agent, the API, "Keep mine").
+    base: str | None = Field(None, max_length=64)
+
+
+class PresenceReq(BaseModel):
+    session: str = Field(min_length=1, max_length=64)
+    node: str | None = Field(None, max_length=128)
+    editing: bool = False  # unsaved edits to ``node``
 
 
 class NodeRestore(BaseModel):
@@ -424,6 +436,35 @@ def _export_output(
     raise HTTPException(404, f"{name} has no output yet for these parameters")
 
 
+def source_hash(source: str | None) -> str | None:
+    """A node file's content hash (the code revisions' ``hash``), for a save to
+    say what it started from; None for a file that is not there."""
+    return None if source is None else project_hash(source)
+
+
+def _check_base(ws: Workspace, name: str, base: str) -> None:
+    """Refuse a save that started from ``base`` when the node's file is no
+    longer that (someone else saved, the agent wrote it, it was edited on
+    disk): a 409 with what it is now and who saved it, so the page can show
+    both and let the person pick. An empty ``base`` is an edit that started
+    from no file: it conflicts with one that is there now."""
+    try:
+        now = ws.project.source(name)
+    except KeyError:
+        now = None
+    current = source_hash(now)
+    if (current or "") == base:
+        return
+    rev = ws.store.code_revision_of(current, node=name) if current else None
+    raise HTTPException(409, {
+        "message": f"{name} was changed since you opened it" + (f" (by {rev['author']})" if rev and rev.get("author") else ""),
+        "conflict": True,
+        "source": now,
+        "source_hash": current,
+        "revision": rev,
+    })
+
+
 def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
@@ -658,17 +699,24 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         ws = ctx.ws
         _need(ws, name)
         node = ws.graph.nodes.get(name)
-        return {"name": name, "source": ws.project.source(name), "node": node.to_dict() if node else None}
+        source = ws.project.source(name)
+        return {
+            "name": name, "source": source, "source_hash": source_hash(source),
+            "node": node.to_dict() if node else None,
+        }
 
     @r.put("/nodes/{name}")
     def put_node(name: str, body: NodeWrite, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         with ctx.ws.editing():
+            if body.base is not None:
+                _check_base(ctx.ws, name, body.base)
             try:
                 ctx.ws.project.write_node(name, body.source, body.kind)
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
             ctx.ws.reload()
-        return ctx.ws.snapshot()
+        # The project, and the file's hash as saved: the base of the next save from the same editor.
+        return {**ctx.ws.snapshot(), "source_hash": source_hash(body.source)}
 
     @r.post("/nodes")
     def create_node(body: NodeCreate, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -1544,9 +1592,12 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         return {"where": where}
 
     @r.get("/events")
-    async def events(request: Request, ctx: Ctx = Depends(get_ctx)) -> StreamingResponse:
+    async def events(request: Request, session: str | None = None, ctx: Ctx = Depends(get_ctx)) -> StreamingResponse:
+        """The project's live updates. ``session``, the tab's own id, also
+        makes the tab here for as long as the stream is open (presence.py)."""
         ws = ctx.ws
         q = ws.bus.subscribe()
+        here = session if presence.valid_session(session) else None
 
         # Ends when the server shuts down: uvicorn waits for every open
         # response, and this one is open for as long as a tab is (serving.py).
@@ -1554,8 +1605,10 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
         async def gen():
             stop = asyncio.ensure_future(closing.wait())
+            if here:
+                ws.presence.join(here)
             try:
-                yield _sse({"type": "hello"})
+                yield _sse({"type": "hello", "presence": ws.presence.sessions()})
                 while not closing.is_set() and not await request.is_disconnected():
                     get = asyncio.ensure_future(q.get())
                     await asyncio.wait({get, stop}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
@@ -1568,8 +1621,25 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             finally:
                 stop.cancel()
                 ws.bus.unsubscribe(q)
+                if here:
+                    ws.presence.leave(here)
 
         return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @r.get("/presence")
+    def presence_list(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
+        """Who has the workbench open, on which node (presence.py)."""
+        return ctx.ws.presence.sessions()
+
+    @r.post("/presence")
+    def presence_update(body: PresenceReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Say what this tab is on: the node it has selected and whether it
+        has unsaved edits to it. Open for viewers: looking is not changing."""
+        if not presence.valid_session(body.session):
+            raise HTTPException(400, "session: the tab's own id, as it opened /events with")
+        if not ctx.ws.presence.update(body.session, body.node, body.editing):
+            raise HTTPException(409, "no event stream is open with that session: open /events?session=<id> first")
+        return {"ok": True}
 
     # -- agent -----------------------------------------------------------------
     @r.post("/agent")
@@ -1658,6 +1728,16 @@ _HUB_API = re.compile(r"^/p/[^/]+/api(/|$)")
 _MCP_PATH = re.compile(r"^(/p/[^/]+)?/mcp/?$")  # mcp_http.py: auth as the API
 # Anything under a hub project: its workbench page and its API.
 _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
+# A request to an app's own host (apphosts.py) carries this in its ASGI scope:
+# the app's name, project and view, and the path the browser asked for.
+APP_SCOPE = "exuvia.app"
+
+
+def _shown_path(request: Request) -> str:
+    """The path in the browser's address bar: on an app's host the hub
+    routes ``/`` as ``/p/<project>/``, and a redirect has to go back to ``/``."""
+    app = request.scope.get(APP_SCOPE)
+    return (app["path"] if app else request.url.path) or "/"
 
 
 def _token_ok(request: Request, api_token: str) -> bool:
@@ -2063,7 +2143,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         if qs_token is not None and not is_api(path):
             if not hmac.compare_digest(qs_token.encode(), api_token.encode()):
                 return JSONResponse({"detail": "bad token"}, status_code=401)
-            return give_cookie(request, RedirectResponse(path or "/"))
+            return give_cookie(request, RedirectResponse(_shown_path(request)))
         if is_api(path):
             if not _token_ok(request, api_token):
                 if headers:
@@ -2255,7 +2335,7 @@ def create_app(root: str | Path) -> FastAPI:
 _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
-_READ_POSTS = re.compile(r"^/(query|views/[^/]+/query|timeline/[^/]+/query)(/export)?$")
+_READ_POSTS = re.compile(r"^/(query|views/[^/]+/query|timeline/[^/]+/query)(/export)?$|^/presence$")
 # Opening a view re-runs its live nodes (see Workspace.refresh_view): their
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
@@ -2325,7 +2405,11 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
                 sh.set_general(project, body.general)
             if body.owner is not None:
                 people_on(sh)
+                before = sh.rules(project, fresh=True).owner_id
                 sh.set_owner(project, body.owner, by=by())
+                mail.HubNotices(sh.users).owner_changed(
+                    before, body.owner, kind="project", name=hub.project_name(project), link=mail.project_link(project),
+                )
         except KeyError:
             raise HTTPException(404, f"no user {body.owner}") from None
         except ValueError as e:
@@ -2340,11 +2424,16 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         require(project, "owner")
         people_on(sh)
         try:
-            sh.grant(project, body.role, user_id=body.user, email=body.email, by=by())
+            before = sh.rules(project, fresh=True).members
+            principal = sh.grant(project, body.role, user_id=body.user, email=body.email, by=by())
         except KeyError:
             raise HTTPException(404, f"no user {body.user}") from None
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        mail.HubNotices(sh.users).granted(
+            principal, before.get(principal), body.role,
+            kind="project", name=hub.project_name(project), link=mail.project_link(project),
+        )
         return answer(project)
 
     @app.delete("/api/projects/{project}/sharing/people/{principal}")
@@ -2402,7 +2491,13 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         role = sh.current_role(project)
         if RANK[role] >= RANK[body.role]:
             raise HTTPException(400, f"you already have {role} access to {project}")
+        asked = sh.request_of(project, ident.uid)
         sh.request_access(project, ident.uid, body.role, body.message)
+        if asked is None or asked["role"] != body.role:  # asking again for the same role sends nothing new
+            mail.HubNotices(sh.users).requested(
+                sh.rules(project).owner_id, ident.uid, body.role, body.message,
+                name=hub.project_name(project), link=mail.project_link(project),
+            )
         return {"ok": True, "requested": sh.request_of(project, ident.uid)}
 
     @app.post("/api/projects/{project}/sharing/requests/{uid}/approve")
@@ -2410,11 +2505,16 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         sh = store()
         require(project, "owner")
         try:
-            sh.approve(project, uid, body.role, by=by())
+            asked = sh.request_of(project, uid)
+            principal = sh.approve(project, uid, body.role, by=by())
         except KeyError:
             raise HTTPException(404, f"no request from {uid}") from None
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        mail.HubNotices(sh.users).granted(
+            principal, None, body.role or (asked or {}).get("role") or "viewer",
+            kind="project", name=hub.project_name(project), link=mail.project_link(project), approved=True,
+        )
         return answer(project)
 
     @app.delete("/api/projects/{project}/sharing/requests/{uid}")
@@ -2440,14 +2540,20 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         if project is None or not hub.exists(project):
             msg = "This share link doesn't work: it was revoked, it expired, or its project is gone. Ask whoever sent it for a new one."
             return HTMLResponse(f"<!doctype html><title>exuvia: link not found</title><p>{html.escape(msg)}</p>", status_code=404)
-        to = f"/p/{project}/"
-        if app and NODE_NAME.match(app):  # a view name, so the address stays on this project
-            to += f"?app={app}"
+        # On an app's own host (apphosts.py) the link opens that app, and only
+        # when it is a link to the app's project; the cookie covers the host.
+        host_app = request.scope.get(APP_SCOPE)
+        if host_app is not None and host_app["project"] != project:
+            msg = "This share link is for another project than the app at this address."
+            return HTMLResponse(f"<!doctype html><title>exuvia: link not found</title><p>{html.escape(msg)}</p>", status_code=404)
+        to = "/" if host_app is not None else f"/p/{project}/"
+        if app and NODE_NAME.match(app) and not (host_app is not None and app == host_app["view"]):
+            to += f"?app={app}"  # a view name, so the address stays on this project
         resp = RedirectResponse(to, status_code=303)
         expires = sh.link_expiry(token)
         max_age = int(expires - _time.time()) if expires else 400 * 86400
-        resp.set_cookie(LINK_COOKIE, token, max_age=max(max_age, 1), path=f"/p/{project}/", httponly=True,
-                        samesite="lax", secure=request.url.scheme == "https")
+        resp.set_cookie(LINK_COOKIE, token, max_age=max(max_age, 1), path="/" if host_app is not None else f"/p/{project}/",
+                        httponly=True, samesite="lax", secure=request.url.scheme == "https")
         return resp
 
 
@@ -2528,7 +2634,11 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
                 gs.rename(gid, body.name)
             if body.owner is not None:
                 people_on()
+                before = (gs.describe(gid)["owner"] or {}).get("id")
                 gs.set_owner(gid, body.owner, by=by())
+                mail.HubNotices(gs.users).owner_changed(
+                    before, body.owner, kind="group", name=gs.describe(gid)["name"], link=mail.group_link(gid),
+                )
         except KeyError:
             raise HTTPException(404, f"no user {body.owner}") from None
         except ValueError as e:
@@ -2552,11 +2662,16 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         group_role(gid, "owner")
         people_on()
         try:
-            gs.grant(gid, body.role, user_id=body.user, email=body.email, by=by())
+            before = {m["principal"]: m["role"] for m in gs.members(gid)}
+            principal = gs.grant(gid, body.role, user_id=body.user, email=body.email, by=by())
         except KeyError:
             raise HTTPException(404, f"no user {body.user}") from None
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        mail.HubNotices(gs.users).granted(
+            principal, before.get(principal), body.role, kind="group", name=gs.describe(gid)["name"],
+            link=mail.group_link(gid),
+        )
         return answer(gid)
 
     @app.delete("/api/groups/{gid}/people/{principal}")
@@ -2648,6 +2763,12 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.seal_group_env()
     hub.activity = ActivityStore(hub.groups.db, scope=hub.groups.scope)
     hub.data_keys = DataKeyStore(hub.groups.db, scope=hub.groups.scope)
+    # Views as apps at hostnames of their own (apphosts.py): the names, on
+    # every hub, so a hub keeps them when EXUVIA_APPS_DOMAIN is unset a while.
+    apps_cfg = apps_config()
+    hub.apps = AppStore(hub.groups.db, scope=hub.groups.scope)
+    if apps_cfg is not None:
+        hub.apps.reserved = apps_cfg.reserved  # the hub's own host's label too
 
     def note_use(project: str, need: str) -> None:
         """Who opened (and, needing edit access, changed) the project: the
@@ -3012,6 +3133,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     _sharing_routes(app, hub, require, sharing_store)
     _group_routes(app, hub, require, role_on)
+    _app_routes(app, hub, require, apps_cfg)
 
     # The UI: the hub's home page at / (list, create, delete and open
     # projects, through /api/projects) and the workbench, one per project, at
@@ -3052,13 +3174,126 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             return RedirectResponse(f"/p/{project}/")
 
         @app.get("/p/{project}/{path:path}", include_in_schema=False)
-        def project_page(project: str, path: str, request: Request) -> FileResponse:
+        def project_page(project: str, path: str, request: Request) -> Any:
             # Unknown API routes stay 404s; a missing project is only
             # reported to a caller that may see the project list.
             if path == "api" or path.startswith("api/") or not PROJECT_ID.match(project):
                 raise HTTPException(404, "not found")
             if authorized(request) and not hub.exists(project):
                 raise HTTPException(404, f"no project {project}")
+            host_app = request.scope.get(APP_SCOPE)
+            if host_app is not None and apps_cfg is not None:  # an app's own host: its page at /
+                return marked(_app_meta(host_app, apps_cfg))
             return FileResponse(STATIC / "index.html")
 
+    if apps_cfg is not None:
+        # Outermost, so every other middleware (sign-in included) sees the
+        # path the hub routes: /p/<project>/ for an app host's /.
+        app.add_middleware(_AppHosts, hub=hub, cfg=apps_cfg)
     return app
+
+
+def _app_meta(host_app: dict[str, Any], cfg: AppsConfig) -> str:
+    """Tells the page on an app's host (ui/src/appHost.ts) which project and
+    view it opens, and where the hub's workbench is."""
+    data = {"name": host_app["name"], "project": host_app["project"], "view": host_app["view"], "hub": cfg.hub_url}
+    return f'<meta name="exuvia-app" content="{html.escape(json.dumps(data), quote=True)}">'
+
+
+# What an app's host serves besides its page at / (apphosts.py): the hub's
+# own API and static files, share links, and hub-wide MCP. The project's API
+# is matched per app in _AppHosts.
+_APP_HOST_PASS = ("/api/", "/assets/", "/s/")
+_APP_HOST_EXACT = ("/healthz", "/mcp", "/mcp/")
+
+
+class _AppHosts:
+    """ASGI middleware: a request to ``<name>.<EXUVIA_APPS_DOMAIN>`` is the
+    app's (apphosts.py). ``/`` is routed as ``/p/<project>/``, which serves
+    the page marked with the app; the project's API passes as it is; every
+    other path is a 404. The request's scope carries the app (APP_SCOPE)."""
+
+    def __init__(self, app: Any, hub: Any, cfg: AppsConfig):
+        self.app, self.hub, self.cfg = app, hub, cfg
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        host = next((v.decode("latin-1") for k, v in scope.get("headers") or () if k == b"host"), None)
+        name = self.cfg.name_of(host)
+        if name is None:
+            return await self.app(scope, receive, send)
+        path = scope.get("path") or "/"
+        if path in _APP_HOST_EXACT:
+            return await self.app(scope, receive, send)
+        found = await asyncio.to_thread(self.hub.apps.lookup, name)
+        if found is None or not self.hub.exists(found.project):
+            return await _app_host_missing(f"No app is called {name} on this hub.", scope, receive, send)
+        own = f"/p/{found.project}"
+        if path == "/":
+            routed = own + "/"
+        elif path.startswith(_APP_HOST_PASS) or re.match(rf"^{re.escape(own)}/(api|mcp)(/|$)", path):
+            routed = path
+        else:
+            return await _app_host_missing("Not found: this address serves one app.", scope, receive, send)
+        app = {"name": name, "project": found.project, "view": found.view, "path": path}
+        scope = {**scope, "path": routed, "raw_path": routed.encode(), APP_SCOPE: app}
+        return await self.app(scope, receive, send)
+
+
+async def _app_host_missing(message: str, scope: dict[str, Any], receive: Any, send: Any) -> None:
+    page = HTMLResponse(f"<!doctype html><title>exuvia: not found</title><p>{html.escape(message)}</p>", status_code=404)
+    await page(scope, receive, send)
+
+
+class AppNameReq(BaseModel):
+    view: str = Field(min_length=1, max_length=100)
+
+
+def _app_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], cfg: AppsConfig | None) -> None:
+    """``/api/projects/{project}/apps``: the names that open the project's
+    views at hostnames of their own (apphosts.py). Anyone who can open the
+    project reads them; its owner (or an admin) sets and removes them."""
+
+    def answer(project: str, role: str) -> dict[str, Any]:
+        rows = hub.apps.of_project(project) if cfg is not None else []
+        return {
+            "project": project,
+            "domain": cfg.domain if cfg is not None else None,
+            "can_manage": cfg is not None and role == "owner",
+            "apps": [{**r, "url": cfg.url(r["name"])} for r in rows] if cfg is not None else [],
+        }
+
+    def configured() -> AppsConfig:
+        if cfg is None:
+            raise HTTPException(404, "app addresses aren't set up on this hub: see EXUVIA_APPS_DOMAIN")
+        return cfg
+
+    @app.get("/api/projects/{project}/apps")
+    def apps_get(project: str) -> dict[str, Any]:
+        """The project's app addresses (none, and ``domain`` null, when the
+        hub has no EXUVIA_APPS_DOMAIN)."""
+        return answer(project, require(project, "viewer"))
+
+    @app.put("/api/projects/{project}/apps/{name}")
+    async def apps_put(project: str, name: str, body: AppNameReq) -> dict[str, Any]:
+        """Open one of the project's views at ``<name>.<domain>``, or point
+        the project's name at another view."""
+        configured()
+        role = await asyncio.to_thread(require, project, "owner")
+        ctx = await hub.get(project)
+        if body.view not in ctx.ws.project.view_names():
+            raise HTTPException(404, f"no view {body.view} in project {project}")
+        try:
+            await asyncio.to_thread(hub.apps.put, project, name, body.view, auth.current_uid())
+        except ValueError as e:
+            raise HTTPException(409 if isinstance(e, NameTaken) else 400, str(e)) from e
+        return await asyncio.to_thread(answer, project, role)
+
+    @app.delete("/api/projects/{project}/apps/{name}")
+    def apps_delete(project: str, name: str) -> dict[str, Any]:
+        configured()
+        role = require(project, "owner")
+        if not hub.apps.remove(project, name.strip().lower()):
+            raise HTTPException(404, f"project {project} has no app called {name}")
+        return answer(project, role)

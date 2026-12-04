@@ -246,11 +246,21 @@ class CurrentHookVariant0AppliesToVariant1(TypedDict, total=False):
     "Toolkit slugs"
 
 
-class CurrentHookVariant0Handler(TypedDict, total=False):
+class CurrentHookVariant0HandlerVariant0(TypedDict, total=False):
     type: Required[Literal["condition_check"]]
     condition: Required[str]
     "What to block, written as a plain sentence. For example: \"Sending email to anyone outside example.org\"."
     action: Required[Literal["block"]]
+
+
+class CurrentHookVariant0HandlerVariant1(TypedDict, total=False):
+    "Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."
+
+    type: Required[Literal["webhook"]]
+    timeout_ms: NotRequired[int]
+    "How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000."
+    fallback_action: Required[Literal["block", "continue"]]
+    "What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."
 
 
 class CurrentHookVariant0(TypedDict, total=False):
@@ -261,7 +271,7 @@ class CurrentHookVariant0(TypedDict, total=False):
     "A readable name. The agent sees it when this hook blocks a call."
     applies_to: Required[Literal["all"] | CurrentHookVariant0AppliesToVariant1]
     "Which tools the hook covers: \"all\" for all of them, or only the listed toolkits."
-    handler: Required[CurrentHookVariant0Handler]
+    handler: Required[CurrentHookVariant0HandlerVariant0 | CurrentHookVariant0HandlerVariant1]
 
 
 class CurrentHookVariant1AppliesToVariant1(TypedDict, total=False):
@@ -283,6 +293,16 @@ class CurrentHookVariant1HandlerVariant1(TypedDict, total=False):
     action: Required[Literal["block"]]
 
 
+class CurrentHookVariant1HandlerVariant2(TypedDict, total=False):
+    "Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."
+
+    type: Required[Literal["webhook"]]
+    timeout_ms: NotRequired[int]
+    "How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000."
+    fallback_action: Required[Literal["block", "continue"]]
+    "What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."
+
+
 class CurrentHookVariant1(TypedDict, total=False):
     type: Required[Literal["after_execute"]]
     id: Required[str]
@@ -291,7 +311,7 @@ class CurrentHookVariant1(TypedDict, total=False):
     "A readable name. The agent sees it when this hook blocks a call."
     applies_to: Required[Literal["all"] | CurrentHookVariant1AppliesToVariant1]
     "Which tools the hook covers: \"all\" for all of them, or only the listed toolkits."
-    handler: Required[CurrentHookVariant1HandlerVariant0 | CurrentHookVariant1HandlerVariant1]
+    handler: Required[CurrentHookVariant1HandlerVariant0 | CurrentHookVariant1HandlerVariant1 | CurrentHookVariant1HandlerVariant2]
 
 
 class Search(TypedDict, total=False):
@@ -372,11 +392,13 @@ __all__ = [
     "CurrentInstantVariant1",
     "CurrentProxyExecute",
     "CurrentHookVariant0AppliesToVariant1",
-    "CurrentHookVariant0Handler",
+    "CurrentHookVariant0HandlerVariant0",
+    "CurrentHookVariant0HandlerVariant1",
     "CurrentHookVariant0",
     "CurrentHookVariant1AppliesToVariant1",
     "CurrentHookVariant1HandlerVariant0",
     "CurrentHookVariant1HandlerVariant1",
+    "CurrentHookVariant1HandlerVariant2",
     "CurrentHookVariant1",
     "ToolkitsRequireApproval",
     "ToolsRequireApproval",

@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import asyncio
+
 from unittest.mock import AsyncMock, Mock, MagicMock, patch
 
 import pytest
@@ -137,6 +139,10 @@ class PrimaryConnection:
         self.closed = True
         for callback in self.callbacks:
             callback(self)
+
+    def begin_retirement(self):
+        self.close()
+        return False
 
 
 def primary_response(states, nodes):
@@ -379,7 +385,7 @@ def test_primary_connection_retirement_preserves_other_address_node_affinity():
     assert cache.get(connection.EndpointKey(None, 1)) is new
 
 
-def test_driver_uses_primary_pile_preference_from_config(monkeypatch):
+def test_driver_applies_config_and_shutdown_timeout_keyword(monkeypatch):
     from ydb import topic, table, scheme, coordination
 
     seen = []
@@ -394,3 +400,46 @@ def test_driver_uses_primary_pile_preference_from_config(monkeypatch):
     config = driver.DriverConfig("grpc://test:2135", "/local", prefer_primary_pile=True)
     driver.Driver(config)
     assert seen[-1].prefer_primary_pile
+    assert seen[-1].grpc_channel_shutdown_timeout == 60
+
+    driver.Driver(endpoint="grpc://test:2135", database="/local", grpc_channel_shutdown_timeout=1)
+    assert seen[-1].grpc_channel_shutdown_timeout == 1
+
+    driver.Driver(config, database="/override", grpc_channel_shutdown_timeout=0)
+    assert seen[-1].grpc_channel_shutdown_timeout == 0
+    assert seen[-1].database == "/override"
+
+    with pytest.raises(ValueError, match="grpc_channel_shutdown_timeout"):
+        driver.Driver(config, grpc_channel_shutdown_timeout=-1)
+    assert config.grpc_channel_shutdown_timeout == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "asyncio"])
+async def test_long_poll_against_ydb(endpoint, database, asynchronous):
+    config = driver.DriverConfig(endpoint, database, discovery_request_timeout=2)
+    if asynchronous:
+        client = aio_resolver.DiscoveryEndpointsResolver(config)
+        resolve = client.resolve
+    else:
+        client = resolver.DiscoveryEndpointsResolver(config)
+
+        async def resolve():
+            return await asyncio.to_thread(client.resolve)
+
+    client._base_discovery_interval = 1
+    snapshot = await resolve()
+    assert snapshot.endpoints
+    assert snapshot.snapshot_hash
+    assert client.snapshot_hash == snapshot.snapshot_hash
+
+    # A matching hash waits for the real server's gRPC deadline.
+    with pytest.raises(resolver.DiscoveryUnchanged):
+        await resolve()
+    assert client.snapshot_hash == snapshot.snapshot_hash
+
+    # An out-of-date hash returns the live topology instead of timing out.
+    client.snapshot_hash = snapshot.snapshot_hash + b"stale"
+    refreshed = await resolve()
+    assert refreshed.snapshot_hash == snapshot.snapshot_hash
+    assert set(refreshed.endpoints) == set(snapshot.endpoints)

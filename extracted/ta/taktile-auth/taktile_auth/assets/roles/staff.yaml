@@ -61,12 +61,14 @@ fwd_viewer/org_id:
 staff_member:
     - staff_member_org/*
 # Baseline for every employee: list organizations and their workspaces, read every workspace's
-# record and modules, and file access requests. No users, no flows, no customer data.
+# record and modules, see which AWS account hosts them, and file access requests. No users, no
+# flows, no customer data.
 staff_member_org/org_id:
     - r:organization_directory/org_id
     - r+w+d:access_request/org_id
     - r:workspace_overview/org_id,*
     - r:workspace_module/org_id,*
+    - r:aws_account/org_id
 staff_access_approver:
     - staff_member
     - staff_access_approver_org/*

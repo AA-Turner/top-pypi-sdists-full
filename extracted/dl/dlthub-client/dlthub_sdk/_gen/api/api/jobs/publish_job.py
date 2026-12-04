@@ -93,7 +93,8 @@ def sync_detailed(
     Enables or regenerates the public URL for a job. This creates a new `public_secret` that
     gives access to the job without authentication. Calling it again generates a new
     `public_secret`, invalidating any previous public URL. The URL does not work while the job
-    is archived.
+    is archived. An externally controlled job answers 409 with `externally_controlled`: it has
+    no public URL, and a deploy that makes a job externally controlled clears its URL.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -131,7 +132,8 @@ def sync(
     Enables or regenerates the public URL for a job. This creates a new `public_secret` that
     gives access to the job without authentication. Calling it again generates a new
     `public_secret`, invalidating any previous public URL. The URL does not work while the job
-    is archived.
+    is archived. An externally controlled job answers 409 with `externally_controlled`: it has
+    no public URL, and a deploy that makes a job externally controlled clears its URL.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -164,7 +166,8 @@ async def asyncio_detailed(
     Enables or regenerates the public URL for a job. This creates a new `public_secret` that
     gives access to the job without authentication. Calling it again generates a new
     `public_secret`, invalidating any previous public URL. The URL does not work while the job
-    is archived.
+    is archived. An externally controlled job answers 409 with `externally_controlled`: it has
+    no public URL, and a deploy that makes a job externally controlled clears its URL.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -200,7 +203,8 @@ async def asyncio(
     Enables or regenerates the public URL for a job. This creates a new `public_secret` that
     gives access to the job without authentication. Calling it again generates a new
     `public_secret`, invalidating any previous public URL. The URL does not work while the job
-    is archived.
+    is archived. An externally controlled job answers 409 with `externally_controlled`: it has
+    no public URL, and a deploy that makes a job externally controlled clears its URL.
 
     Requires the developer role (or higher) in the workspace.
 

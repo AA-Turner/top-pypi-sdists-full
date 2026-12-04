@@ -276,6 +276,16 @@ def constraint_costs(
     keyed "<name>#<k>" from the second on.
     `optimaru.maintenance_scheduling.constraints.score()` takes these and produces a score."""
 
+def recommend_placements(
+    schedule: MaintenanceSchedule, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The best `top` places for a job id, best first (optimaru._placements): "value" (a (crew id,
+    start date) pair), "score", "score_change" and "constraints". Read-only."""
+
+def explain_placements(schedule: MaintenanceSchedule, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Per placed one, the score with the entity moved to its best other value ("alternative"), by
+    constraint; per unplaced one, its best place and "blocked_by". Read-only."""
+
 class ConstraintInfo(NamedTuple):
     """One constraint-catalog row, read off the C++ default assembly."""
 
@@ -291,4 +301,7 @@ def constraint_info() -> list[ConstraintInfo]:
     min_start_date_cost (hard, 1), max_end_date_cost (hard, 1),
     before_ideal_end_date_cost (soft, 1), after_ideal_end_date_cost (soft, 1'000'000),
     crew_conflict_cost (hard, 1), tag_conflict_cost (soft, 1'000); all flippable, none
-    a reward, all scored by default (default_enabled)."""
+    a reward, all scored by default (default_enabled).
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""

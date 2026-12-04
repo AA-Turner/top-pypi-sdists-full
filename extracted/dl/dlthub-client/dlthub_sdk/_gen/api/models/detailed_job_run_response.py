@@ -15,6 +15,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.downstream_job_run_response import DownstreamJobRunResponse
+    from ..models.external_run_details import ExternalRunDetails
     from ..models.job_response import JobResponse
     from ..models.job_version_response import JobVersionResponse
     from ..models.pipeline_run_summary_response import PipelineRunSummaryResponse
@@ -30,9 +31,11 @@ class DetailedJobRunResponse:
         attention_reasons (list[AttentionReason | str]): Why the run needs an operator's look, every reason that applies
             in a fixed order: it failed, it completed but loaded no rows, it completed after more than 5 hours. A run still
             in progress is never flagged. Empty when nothing applies.
-        configuration_id (UUID): The ID of the configuration the run uses.
+        configuration_id (UUID): The ID of the configuration the run uses; the nil UUID for a run of an externally
+            controlled job, which has none.
         created_at (datetime.datetime): When it was created.
-        deployment_id (UUID): The ID of the deployment the run uses.
+        deployment_id (UUID): The ID of the deployment the run uses; the nil UUID for a run of an externally controlled
+            job, which has none.
         duration_seconds (float | None): Duration of the run in seconds, possibly fractional; `null` until it has
             finished.
         finished_at (datetime.datetime | None): When the run finished; `null` until it has.
@@ -57,10 +60,16 @@ class DetailedJobRunResponse:
             outcome are linked, so a manually started one is absent.
         exit_code (int | None | Unset): Process exit code of a finished run; null until the run has one.
         exit_reason (None | RunExitReason | str | Unset): Why the run finished, when that is known.
+        external_details (ExternalRunDetails | None | Unset): What the external runner reported about the run; `null`
+            for a run dltHub started.
+        external_id (None | str | Unset): The run's id on the external runner that ran it, e.g. a Snowflake job service;
+            `null` for a run dltHub started.
         interval_end (datetime.datetime | None | Unset): End of the interval the run processes; `null` for a job without
             intervals.
         interval_start (datetime.datetime | None | Unset): Start of the interval the run processes; `null` for a job
             without intervals.
+        is_refresh (bool | Unset): Whether the run reloads its data from scratch instead of continuing where the last
+            completed run stopped. Default: False.
         pipeline_run_summaries (list[PipelineRunSummaryResponse] | Unset): One entry per dlt pipeline name the run
             reported; a pipeline that ran more than once shows its latest report. In no particular order, and empty until
             telemetry has received the reports.
@@ -94,14 +103,19 @@ class DetailedJobRunResponse:
     downstream_job_runs: list[DownstreamJobRunResponse] | None | Unset = UNSET
     exit_code: int | None | Unset = UNSET
     exit_reason: None | RunExitReason | str | Unset = UNSET
+    external_details: ExternalRunDetails | None | Unset = UNSET
+    external_id: None | str | Unset = UNSET
     interval_end: datetime.datetime | None | Unset = UNSET
     interval_start: datetime.datetime | None | Unset = UNSET
+    is_refresh: bool | Unset = False
     pipeline_run_summaries: list[PipelineRunSummaryResponse] | Unset = UNSET
     previous_job_run_id: None | Unset | UUID = UNSET
     retry_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.external_run_details import ExternalRunDetails  # noqa: PLC0415
+
         attention_reasons = []
         for attention_reasons_item_data in self.attention_reasons:
             attention_reasons_item: str
@@ -195,6 +209,20 @@ class DetailedJobRunResponse:
         else:
             exit_reason = self.exit_reason
 
+        external_details: dict[str, Any] | None | Unset
+        if isinstance(self.external_details, Unset):
+            external_details = UNSET
+        elif isinstance(self.external_details, ExternalRunDetails):
+            external_details = self.external_details.to_dict()
+        else:
+            external_details = self.external_details
+
+        external_id: None | str | Unset
+        if isinstance(self.external_id, Unset):
+            external_id = UNSET
+        else:
+            external_id = self.external_id
+
         interval_end: None | str | Unset
         if isinstance(self.interval_end, Unset):
             interval_end = UNSET
@@ -210,6 +238,8 @@ class DetailedJobRunResponse:
             interval_start = self.interval_start.isoformat()
         else:
             interval_start = self.interval_start
+
+        is_refresh = self.is_refresh
 
         pipeline_run_summaries: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.pipeline_run_summaries, Unset):
@@ -267,10 +297,16 @@ class DetailedJobRunResponse:
             field_dict["exit_code"] = exit_code
         if exit_reason is not UNSET:
             field_dict["exit_reason"] = exit_reason
+        if external_details is not UNSET:
+            field_dict["external_details"] = external_details
+        if external_id is not UNSET:
+            field_dict["external_id"] = external_id
         if interval_end is not UNSET:
             field_dict["interval_end"] = interval_end
         if interval_start is not UNSET:
             field_dict["interval_start"] = interval_start
+        if is_refresh is not UNSET:
+            field_dict["is_refresh"] = is_refresh
         if pipeline_run_summaries is not UNSET:
             field_dict["pipeline_run_summaries"] = pipeline_run_summaries
         if previous_job_run_id is not UNSET:
@@ -285,6 +321,7 @@ class DetailedJobRunResponse:
         from ..models.downstream_job_run_response import (
             DownstreamJobRunResponse,  # noqa: PLC0415
         )
+        from ..models.external_run_details import ExternalRunDetails  # noqa: PLC0415
         from ..models.job_response import JobResponse  # noqa: PLC0415
         from ..models.job_version_response import JobVersionResponse  # noqa: PLC0415
         from ..models.pipeline_run_summary_response import (
@@ -467,6 +504,32 @@ class DetailedJobRunResponse:
 
         exit_reason = _parse_exit_reason(d.pop("exit_reason", UNSET))
 
+        def _parse_external_details(data: object) -> ExternalRunDetails | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                external_details_type_0 = ExternalRunDetails.from_dict(data)
+
+                return external_details_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ExternalRunDetails | None | Unset, data)
+
+        external_details = _parse_external_details(d.pop("external_details", UNSET))
+
+        def _parse_external_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        external_id = _parse_external_id(d.pop("external_id", UNSET))
+
         def _parse_interval_end(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -500,6 +563,8 @@ class DetailedJobRunResponse:
             return cast(datetime.datetime | None | Unset, data)
 
         interval_start = _parse_interval_start(d.pop("interval_start", UNSET))
+
+        is_refresh = d.pop("is_refresh", UNSET)
 
         _pipeline_run_summaries = d.pop("pipeline_run_summaries", UNSET)
         pipeline_run_summaries: list[PipelineRunSummaryResponse] | Unset = UNSET
@@ -572,8 +637,11 @@ class DetailedJobRunResponse:
             downstream_job_runs=downstream_job_runs,
             exit_code=exit_code,
             exit_reason=exit_reason,
+            external_details=external_details,
+            external_id=external_id,
             interval_end=interval_end,
             interval_start=interval_start,
+            is_refresh=is_refresh,
             pipeline_run_summaries=pipeline_run_summaries,
             previous_job_run_id=previous_job_run_id,
             retry_at=retry_at,

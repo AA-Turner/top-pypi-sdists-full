@@ -20,11 +20,88 @@ import urllib.error
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, Optional, Tuple, List
-from tokensafe.paths import get_active_workspace
+from tokensafe.paths import get_active_workspace, safe_getcwd
 from tokensafe.win_paths import is_within
 from tokensafe import oumv_home
 
 
+_LOCALE_PATH_RE = re.compile(
+    r"(^|/)(i18n|locales?|messages|translations|lang)(/|$)", re.IGNORECASE
+)
+
+
+def _is_low_signal_index_path(rel: str) -> bool:
+    """Locale catalogs, generated code and docs/assets are not code hits."""
+    path = str(rel or "").replace("\\", "/")
+    if _LOCALE_PATH_RE.search(path):
+        return True
+    try:
+        from tokensafe.graph_engine import _is_generated_file
+        if _is_generated_file(path):
+            return True
+    except Exception:
+        pass
+    try:
+        from tokensafe.file_kinds import is_doc_or_asset
+        if is_doc_or_asset(path):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _is_english_locale(rel: str) -> bool:
+    path = str(rel or "").replace("\\", "/").lower()
+    return "/en/" in path or os.path.basename(path).startswith(("en.", "en-"))
+
+
+def _dedupe_fts_rows(rows: List[Dict[str, Any]], per_file: int = 3) -> List[Dict[str, Any]]:
+    """Group locale copies of one line and cap matches per file.
+
+    A single `reviewGatekeeper` key exists in 12 `messages/<locale>/nav.ts`
+    files. Returning all 12 teaches the caller nothing and pushes every real
+    hit out of the limit; one representative (English when present) plus a
+    `locales` count is the honest, useful answer.
+    """
+    buckets: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    order: List[Tuple[str, str]] = []
+    for row in rows or []:
+        file = str(row.get("file") or "")
+        if not file or _is_low_signal_index_path(file):
+            continue
+        content = re.sub(r"\s+", " ", str(row.get("content") or "")).strip()
+        key = (os.path.basename(file).lower(), content)
+        if key not in buckets:
+            buckets[key] = []
+            order.append(key)
+        buckets[key].append(row)
+
+    matches: List[Dict[str, Any]] = []
+    per_file_counts: Dict[str, int] = {}
+    for key in order:
+        bucket = sorted(
+            buckets[key],
+            key=lambda row: (0 if _is_english_locale(str(row.get("file") or "")) else 1, str(row.get("file") or "")),
+        )
+        representative = bucket[0]
+        file = str(representative.get("file") or "")
+        if per_file_counts.get(file, 0) >= per_file:
+            continue
+        per_file_counts[file] = per_file_counts.get(file, 0) + 1
+        entry = {
+            "resourceId": f"text:{file}:{representative.get('line')}",
+            "name": str(representative.get("content", ""))[:120],
+            "kind": "text",
+            "file": file,
+            "lines": [int(representative.get("line") or 0), int(representative.get("line") or 0)],
+            "signature": "",
+            "refs": 0,
+            "match": "fts-content",
+        }
+        if len(bucket) > 1:
+            entry["locales"] = len(bucket)
+        matches.append(entry)
+    return matches
 class OUMVRpcError(RuntimeError):
     """Raised when a live OUMV runtime explicitly returns a JSON-RPC error."""
 
@@ -266,7 +343,7 @@ class OUMVGateway:
     @classmethod
     def _ws_key(cls, workspace_dir: Optional[str] = None) -> str:
         """Canonical per-workspace cache key (realpath'd, never empty)."""
-        base = workspace_dir or get_active_workspace() or os.getcwd()
+        base = workspace_dir or get_active_workspace() or safe_getcwd()
         return os.path.realpath(os.path.abspath(base))
 
     @classmethod
@@ -373,7 +450,7 @@ class OUMVGateway:
             # re-probe all 14 well-known URLs. Until the interval passes only
             # the cheap descriptor files are re-read, so a dev server that
             # writes its runtime.json is still picked up at once.
-            ws = workspace_dir or get_active_workspace() or os.getcwd()
+            ws = workspace_dir or get_active_workspace() or safe_getcwd()
             cls._check_workspace_runtime_files(ws, st)
         cls._drop_stale_descriptor_endpoints(workspace_dir)
         return st["fe"], st["be"]
@@ -381,7 +458,7 @@ class OUMVGateway:
     @classmethod
     def scan(cls, workspace_dir: Optional[str] = None):
         """Scans workspace runtime lockfiles and local ports in parallel."""
-        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        ws = workspace_dir or get_active_workspace() or safe_getcwd()
         st = cls._state_for(ws)
         st["stale"] = []
         st["last_scan"] = time.time()
@@ -617,7 +694,7 @@ class OUMVGateway:
         Explicit `tokensafe oumv doctor --prune` only: a reader never deletes a
         file on its own (it could race a writer that is just starting up).
         """
-        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        ws = workspace_dir or get_active_workspace() or safe_getcwd()
         removed: List[str] = []
         for path in (
             cls.global_runtime_file(ws),
@@ -1096,9 +1173,25 @@ class OUMVGateway:
 
     # 1. Tool: oumv_status
     @classmethod
-    def status(cls, workspace_dir: Optional[str] = None, warm_graph: bool = True) -> Dict[str, Any]:
-        cls.mark_oumv_used(workspace_dir)
-        ws = workspace_dir or get_active_workspace() or os.getcwd()
+    def status(cls, workspace_dir: Optional[str] = None, warm_graph: bool = True,
+               verbose: bool = False, mark_used: bool = True) -> Dict[str, Any]:
+        # Session-start hooks call status() to render the live line; that is not
+        # a code read/edit, so it must not silence the one-shot read/edit
+        # advisory for the next 30 minutes (mark_used=False). An agent-initiated
+        # oumv status keeps marking.
+        if mark_used:
+            cls.mark_oumv_used(workspace_dir)
+        ws = workspace_dir or get_active_workspace() or safe_getcwd()
+        # A container ("folder of repos") is not a project: warming its graph
+        # would crawl every child repo at once, and the first commit is never the
+        # container. Report the child verdicts instead (see `repos` below).
+        container = False
+        if ws:
+            try:
+                from tokensafe.paths import is_project_root
+                container = not is_project_root(ws)
+            except Exception:
+                container = False
         cls.scan(workspace_dir=ws)
         # A descriptor whose port is closed must not be reported as a live runtime.
         dropped = cls._drop_stale_descriptor_endpoints(ws)
@@ -1141,6 +1234,25 @@ class OUMVGateway:
             "detectedStack": compact_detected_stack(stack_info),
             "workspace": ws,
         }
+        # A folder of repositories is the common multi-root shape (hosts report
+        # one root). status() on it must answer "which repos are OUMV-ready?",
+        # not "no stack detected".
+        packages = [
+            p for p in (stack_info.get("packages") or [])
+            if isinstance(p, dict) and str(p.get("role") or "") in ("frontend", "backend")
+        ]
+        if container and len(packages) >= 2:
+            result["container"] = True
+            result["repos"] = [
+                {
+                    "name": os.path.basename(str(p.get("path") or "")) or str(p.get("path") or ""),
+                    "path": p.get("path"),
+                    "provider": p.get("provider"),
+                    "framework": p.get("framework"),
+                    "oumvSupported": bool(p.get("oumvSupported")),
+                }
+                for p in packages[:12]
+            ]
         if dropped:
             result["staleRuntimes"] = [
                 {
@@ -1159,12 +1271,32 @@ class OUMVGateway:
         # background, so the first repo_map/observe/mutate call finds it warm.
         # Short-lived hooks pass warm_graph=False: the interpreter waits for the
         # crawl thread at exit, so warming there costs the same seconds.
-        if warm_graph:
+        if warm_graph and not container:
             try:
                 from tokensafe.graph_engine import GraphEngine
                 GraphEngine.warm_async(ws)
             except Exception:
                 pass
+        if not verbose:
+            # The full adapter contract (capabilities, technology, security) is
+            # ~150 lines of matrix. Agents read it once to learn the stack, then
+            # every later status pays for it again; keep the verdict and hide
+            # the contract behind verbose=True.
+            result["adapters"] = [
+                {
+                    "profile": item.get("profile"),
+                    "adapter": item.get("adapter"),
+                    "status": item.get("status"),
+                    "effective": item.get("effective"),
+                    "lifecycle": {
+                        "state": (item.get("lifecycle") or {}).get("state"),
+                        "health": {
+                            "status": ((item.get("lifecycle") or {}).get("health") or {}).get("status"),
+                        },
+                    },
+                }
+                for item in (result.get("adapters") or [])
+            ]
         return result
 
     @staticmethod
@@ -1234,7 +1366,7 @@ class OUMVGateway:
                 state, health = "UNSUPPORTED", "unsupported"
                 detail = (
                     f"{f'{profile}/{provider}' if provider else profile} has no implemented OUMV runtime adapter yet. "
-                    "Do not use tokensafe:oumv for this profile — use repo_map, smart_read_file, and scoped_search instead."
+                    "Do not use the oumv tool for this profile — use repo_map, smart_read_file, and scoped_search instead."
                 )
             else:
                 state, health = "DISCOVER", "unavailable"
@@ -1279,11 +1411,11 @@ class OUMVGateway:
                     "guidance": (
                         f"OUMV runtime adapter for {be.get('framework', 'Node.js')} is not available yet (planned). "
                         "Static L1 still answers for one file: "
-                        "tokensafe:oumv(action='observe', level='L1', path='<file>') returns its symbols, "
+                        "the oumv tool (action='observe', level='L1', path='<file>') returns its symbols, "
                         "file.version (the OCC token) and mutation how-to. "
-                        "For source edits use tokensafe:apply_edits, or tokensafe:oumv(action='mutate') offline "
+                        "For source edits use tokensafe:apply_edits, or the oumv tool (action='mutate'; needs Solo) offline "
                         "with that expectedVersion (OCC + syntax guard + backup); "
-                        + ("keep using tokensafe:oumv(runtime='frontend') for UI." if supported else "use standard tests for verification.")
+                        + ("keep using the oumv tool (runtime='frontend') for UI." if supported else "use standard tests for verification.")
                     ),
                 }
         except Exception:
@@ -1304,7 +1436,7 @@ class OUMVGateway:
         raw = (path or "").strip()
         if not raw:
             return None
-        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        ws = workspace_dir or get_active_workspace() or safe_getcwd()
         candidates = [raw] if os.path.isabs(raw) else [os.path.join(ws, raw), raw]
         for cand in candidates:
             if os.path.isfile(cand):
@@ -1396,12 +1528,13 @@ class OUMVGateway:
     # 2.5 Tool: oumv_brief — one call for skeleton + call sites + props + state
     @classmethod
     def brief(cls, target: Optional[str] = None, symbol: Optional[str] = None,
-              workspace_dir: Optional[str] = None, path: Optional[str] = None) -> Any:
+              workspace_dir: Optional[str] = None, path: Optional[str] = None,
+              verbose: bool = False) -> Any:
         cls.mark_oumv_used(workspace_dir)
         target = cls._observe_target(target, path, workspace_dir)
         from tokensafe.oumv_brief import build_brief
-        ws = workspace_dir or get_active_workspace() or os.getcwd()
-        return build_brief(ws, target or "", symbol=symbol)
+        ws = workspace_dir or get_active_workspace() or safe_getcwd()
+        return build_brief(ws, target or "", symbol=symbol, verbose=verbose)
 
     # 3. Tool: oumv_understand
     @classmethod
@@ -1867,7 +2000,7 @@ class OUMVGateway:
             for raw in paths or []:
                 if not raw:
                     continue
-                base = os.path.abspath(ws or os.getcwd())
+                base = os.path.abspath(ws or safe_getcwd())
                 abs_path = raw if os.path.isabs(raw) else os.path.join(base, raw)
                 try:
                     rel_paths.append(os.path.relpath(abs_path, base).replace("\\", "/"))
@@ -1883,7 +2016,7 @@ class OUMVGateway:
     @classmethod
     def _enforce_write_policy(cls, ws: Optional[str], action: str, paths: List[Optional[str]] = ()) -> None:
         """Raises PERMISSION_DENIED for a policy-denied action or a policy-file target."""
-        base = ws or get_active_workspace() or os.getcwd()
+        base = ws or get_active_workspace() or safe_getcwd()
         for raw in paths:
             if not raw:
                 continue
@@ -1968,7 +2101,7 @@ class OUMVGateway:
         the static surface. Those checks are named in ``scope.checked``; anything
         that needs execution is listed in ``scope.notExecuted``.
         """
-        ws = os.path.abspath(workspace_dir or get_active_workspace() or os.getcwd())
+        ws = os.path.abspath(workspace_dir or get_active_workspace() or safe_getcwd())
         raw = (target or "").strip()
         checks: Dict[str, Any] = {}
         checked: List[str] = []
@@ -2194,7 +2327,7 @@ class OUMVGateway:
         holds nothing for the query, and labels that fallback honestly.
         """
         from tokensafe.graph_engine import GraphEngine
-        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        ws = workspace_dir or get_active_workspace() or safe_getcwd()
         q = (query or "").strip()
         if not q:
             return {
@@ -2242,36 +2375,57 @@ class OUMVGateway:
             for rank, neg_refs, _key, sym in scored[:limit]
         ]
         provenance = "static-graph"
+        note = ""
+        fts_corpus_files: Optional[int] = None
+        fts_total = 0
         if not matches:
+            provenance = "fts-content-index"
             try:
                 from tokensafe.fts_index import CodeFTSIndex
-                fts_rows = CodeFTSIndex(ws).search(q, limit=limit) or []
-                matches = [
-                    {
-                        "resourceId": f"text:{row.get('file')}:{row.get('line')}",
-                        "name": str(row.get("content", ""))[:120],
-                        "kind": "text",
-                        "file": row.get("file"),
-                        "lines": [int(row.get("line") or 0), int(row.get("line") or 0)],
-                        "signature": "",
-                        "refs": 0,
-                        "match": "fts-content",
-                    }
-                    for row in fts_rows
-                ]
-                provenance = "fts-content-index"
-            except Exception:
+                fts = CodeFTSIndex(ws)
+                fts_corpus_files = fts.indexed_file_count()
+                if fts_corpus_files <= 0:
+                    note = (
+                        "symbol index had no match and the FTS corpus is empty; "
+                        "run `tokensafe index` to build it, or pass a symbol name"
+                    )
+                elif kind_filter and "text" not in kind_filter:
+                    note = (
+                        "no symbol matched; content fallback skipped because "
+                        "kinds excludes 'text'"
+                    )
+                else:
+                    fts_rows = fts.search(q, limit=max(limit * 4, 50)) or []
+                    deduped = _dedupe_fts_rows(fts_rows)
+                    fts_total = len(deduped)
+                    matches = deduped[:limit]
+                    if fts_rows and not deduped:
+                        note = (
+                            "all content matches were locale catalogs, generated "
+                            "code or docs/assets"
+                        )
+            except Exception as exc:
                 matches = []
+                note = f"content fallback unavailable: {exc}"
         matches = matches[: cls._INDEX_MATCH_CAP]
-        return {
+        result = {
             "workspace": ws,
             "query": q,
             "matches": matches,
-            "totalMatches": len(scored) if provenance == "static-graph" else len(matches),
-            "truncated": (len(scored) if provenance == "static-graph" else len(matches)) > len(matches),
+            "totalMatches": len(scored) if provenance == "static-graph" else fts_total,
+            "truncated": (len(scored) if provenance == "static-graph" else fts_total) > len(matches),
             "provenance": provenance,
-            "evidence": {"provenance": "static", "confidence": "confirmed", "sourceAdapter": "tokensafe-graph-engine"},
+            "evidence": {
+                "provenance": "static",
+                "confidence": "confirmed",
+                "sourceAdapter": "tokensafe-graph-engine" if provenance == "static-graph" else "tokensafe-fts-index",
+            },
         }
+        if fts_corpus_files is not None:
+            result["corpusFiles"] = fts_corpus_files
+        if note:
+            result["note"] = note
+        return result
 
     # 8. Tool: oumv preview — dry-run diff before commit (spec `oumv/previewEdit`)
     @classmethod
@@ -2287,7 +2441,7 @@ class OUMVGateway:
         current bytes + syntax check). Symbol-level offline preview is refused
         instead of guessing a diff the runtime never computed.
         """
-        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        ws = workspace_dir or get_active_workspace() or safe_getcwd()
         # A preview of an edit to the policy file is refused like the edit itself;
         # `permissions.preview=false` (either policy file) turns previews off.
         batch_paths = [str(item.get("path") or item.get("filePath") or "")

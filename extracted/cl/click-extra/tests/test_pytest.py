@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import re
 from pathlib import Path
@@ -24,7 +25,17 @@ from pathlib import Path
 import click
 import pytest
 
-from click_extra import command, echo, get_cache_dir, option, strip_ansi, style
+import click_extra.pytest
+from click_extra import (
+    command,
+    echo,
+    get_cache_dir,
+    option,
+    strip_ansi,
+    style,
+    verbosity_option,
+    version_option,
+)
 from click_extra.color import COLOR_ENVVARS
 from click_extra.pytest import (
     default_debug_colored_config,
@@ -43,6 +54,9 @@ from click_extra.pytest import (
     default_options_uncolored_help,
 )
 from click_extra.testing import REGEX_NEWLINE, unescape_regex
+from click_extra.version_facts import run_git
+
+from .conftest import commit_harvest
 
 
 @pytest.mark.parametrize(
@@ -165,3 +179,81 @@ def test_runner_lets_a_test_ask_for_color(runner):
     assert result.exit_code == 0
     assert result.stdout != "Apricot\n"
     assert strip_ansi(result.stdout) == "Apricot\n"
+
+
+def test_git_repository_takes_each_object_format(git_repository, git_object_format):
+    """The repository uses the object format its run is parametrized with."""
+    assert run_git("rev-parse", "--show-object-format", cwd=git_repository) == (
+        git_object_format
+    )
+
+
+def test_git_repository_commits_without_signing(git_repository, git_object_format):
+    """A commit needs no signing key, and its hash has the length of the format."""
+    commit_harvest(git_repository)
+    head = run_git("rev-parse", "HEAD", cwd=git_repository, check=True)
+    assert head
+    assert len(head) == {"sha1": 40, "sha256": 64}[git_object_format]
+
+
+def test_git_repository_skips_without_git(monkeypatch, tmp_path):
+    """A test requesting the repository skips where no `git` command runs.
+
+    A build sandbox can leave Git out of its inputs: the test is then skipped
+    rather than errored.
+    """
+    monkeypatch.setenv("PATH", str(tmp_path / "no-git"))
+    create_repository = inspect.unwrap(click_extra.pytest.git_repository)
+    with pytest.raises(pytest.skip.Exception, match="Git does not run"):
+        create_repository(git_object_format="sha1", tmp_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "abbrev",
+    (
+        pytest.param(None, id="abbreviated"),
+        # Turns abbreviation off: the short hash then has the full length.
+        pytest.param("no", id="unabbreviated"),
+    ),
+)
+@pytest.mark.parametrize(
+    ("color", "debug_log"),
+    (
+        pytest.param(
+            False,
+            default_debug_uncolored_logging
+            + default_debug_uncolored_version_details
+            + default_debug_uncolored_log_end,
+            id="uncolored",
+        ),
+        pytest.param(
+            True,
+            default_debug_colored_logging
+            + default_debug_colored_version_details
+            + default_debug_colored_log_end,
+            id="colored",
+        ),
+    ),
+)
+def test_version_details_match_each_object_format(
+    invoke, git_repository, abbrev, color, debug_log, assert_output_regex
+):
+    """The version details match the hashes of a repository in either object format.
+
+    The version option reads the hashes of `git_repository` instead of the hashes
+    of the checkout running the tests.
+    """
+    commit_harvest(git_repository)
+    if abbrev:
+        run_git("config", "core.abbrev", abbrev, cwd=git_repository, check=True)
+
+    @click.command
+    @verbosity_option
+    @version_option(fields={"git_repo_path": git_repository})
+    def harvest():
+        """Pick the fruit."""
+
+    result = invoke(harvest, "--verbosity", "DEBUG", "--version", color=color)
+    assert result.exit_code == 0
+    assert strip_ansi(result.stdout).startswith("harvest, version ")
+    assert_output_regex(result.stderr, debug_log)

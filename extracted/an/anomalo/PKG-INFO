@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: anomalo
-Version: 0.59.1
+Version: 0.59.2
 Summary: Python bindings for the Anomalo API
 Project-URL: Homepage, https://anomalo.com
 Author-email: Anomalo <support@anomalo.com>
@@ -8,7 +8,7 @@ License-Expression: Apache-2.0
 License-File: LICENSE
 Classifier: Operating System :: OS Independent
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Requires-Dist: casefy>=1.1.0
 Requires-Dist: fire>=0.7.0
 Requires-Dist: pyyaml>=6.0.1

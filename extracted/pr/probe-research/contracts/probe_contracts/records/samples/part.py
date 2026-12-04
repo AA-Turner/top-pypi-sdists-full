@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from datetime import datetime
 
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 
 from ...compat import StrEnum
 from .live.attempt import AttemptEnd, AttemptKind, AttemptOutcome, AttemptProgress, AttemptStart
@@ -23,8 +23,9 @@ class PartRole(StrEnum):
     SCORER = "scorer"  # a grade added later (a Harbor regrade, a judge)
     HARBOR = "harbor"  # the Harbor trial: environment, trace, sandbox
     ATTEMPT = "attempt"  # a live attempt's start, progress or end (`attempt_kind`), keyed by its attempt; never final
-    #: Turns read again later from what Probe already stores (a repair, or a newer reader): the turn fields only,
-    #: the newest delivery wins, and only where the generator and Harbor hold no conversation. Never final.
+    #: Turns read again later from what Probe already stores (a repair, or a newer reader): the turn fields, and the
+    #: task and episode label as the last owner (harbor-turns-durable D14: a sample whose generator part was lost still
+    #: shows). The newest delivery wins, and only where the generator and Harbor hold no conversation. Never final.
     REREAD = "reread"
 
 
@@ -69,9 +70,11 @@ _CONSUMPTION = ("consumed_step", "consumed_until_step", "consumed_version", "tra
                 "occurrence", "trainer_tokens")
 
 #: Which roles may send each field, in the order a read prefers them: the first selected part (by role,
-#: `ROLE_SELECTION`) that holds a value wins. A part sending a field its role does not own is refused.
+#: `ROLE_SELECTION`) that holds a value wins. A part sending a field its role does not own has it stripped (D20).
 FIELD_OWNERS: dict[str, tuple[PartRole, ...]] = {
-    **dict.fromkeys(_TASK, (_GENERATOR, _HARBOR, _ATTEMPT)),
+    #: A reread names the task last (D14), so it never overrides a producer's; a server before it refuses one that
+    #: does, so the SDK sends it only to a server declaring `samples_reread_task`.
+    **dict.fromkeys(_TASK, (_GENERATOR, _HARBOR, _ATTEMPT, _REREAD)),
     **dict.fromkeys(_CONTENT, (_GENERATOR,)),
     **dict.fromkeys(_TURNS, (_GENERATOR, _HARBOR, _REREAD)),
     **dict.fromkeys(_CONSUMPTION, (_TRAINER,)),
@@ -92,8 +95,10 @@ FIELD_OWNERS: dict[str, tuple[PartRole, ...]] = {
     #: (`GENERATOR_DECIDES`).
     "split": (_GENERATOR, _ATTEMPT),
     #: The episode labels a live attempt can name before its sample lands; the rest are the generator's (D7). A Harbor
-    #: trial names its dataset as the environment, also where a trainer's generator part holds the content.
-    **dict.fromkeys(("episode_key", "agent"), (_GENERATOR, _ATTEMPT)),
+    #: trial names its dataset as the environment, also where a trainer's generator part holds the content. A reread
+    #: names the episode last (D14), like the task.
+    "episode_key": (_GENERATOR, _ATTEMPT, _REREAD),
+    "agent": (_GENERATOR, _ATTEMPT),
     **dict.fromkeys(("environment_name", "environment_version"), (_GENERATOR, _HARBOR, _ATTEMPT)),
     **dict.fromkeys(("is_trained", "branch_started_by", "parent_branch", "parent_turn"), (_GENERATOR,)),
     "duration_s": (_GENERATOR,),
@@ -151,13 +156,21 @@ class SamplePartIn(_SAMPLE_PART):
     end: AttemptEnd | None = None
     #: The producer key of the attempt this one replaces (Harbor `retry_of`): that one reads superseded.
     supersedes_key: str | None = Field(default=None, max_length=MAX_KEY_CHARS)
+    #: Fields it sent that its role does not own (`FIELD_OWNERS`), taken off it: the writer counts them.
+    _stripped_fields: tuple[str, ...] = PrivateAttr(default=())
+
+    @property
+    def stripped_fields(self) -> tuple[str, ...]:
+        return self._stripped_fields
 
     @model_validator(mode="after")
     def _owned(self) -> SamplePartIn:
         fields = {name: getattr(self, name) for name in type(self).model_fields if name not in _ALWAYS_SENT}
-        foreign = find_foreign_fields(self.role, fields)
-        if foreign:
-            raise ValueError(f"a {self.role} part may not send {foreign} (part.FIELD_OWNERS)")
+        # Stripped, never refused (D20): a 422 would cost every other part, seal and task of the batch.
+        self._stripped_fields = tuple(find_foreign_fields(self.role, fields))
+        for name in self._stripped_fields:
+            object.__setattr__(self, name, type(self).model_fields[name].get_default(call_default_factory=True))
+            self.__pydantic_fields_set__.discard(name)
         if self.role is PartRole.GENERATOR and self.task_key is None:
             raise ValueError("a generator part names its task_key")
         if self.role is PartRole.ATTEMPT:

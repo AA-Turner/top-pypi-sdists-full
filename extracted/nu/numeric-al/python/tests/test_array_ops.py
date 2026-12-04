@@ -128,8 +128,10 @@ class ShapesAndCreation(unittest.TestCase):
                  (numerical.full((2, 3), numerical.asarray([[1.0], [2.0]])), np.full((2, 3), [[1.0], [2.0]])),
                  (numerical.full((2,), [1j, 2.0]), np.full((2,), [1j, 2.0])),
                  (numerical.full((2, 2), [1.0, 2.0], dtype="float32"), np.full((2, 2), [1.0, 2.0], dtype=np.float32)),
-                 (numerical.eye(3), np.eye(3)), (numerical.arange(5), np.arange(5.0)),
-                 (numerical.arange(1, 2, 0.25), np.arange(1, 2, 0.25)), (numerical.arange(3, 0, -1), np.arange(3.0, 0, -1)),
+                 # integers int64 as ours, where NumPy's default (intp) is int32 on a 32-bit Python
+                 (numerical.eye(3), np.eye(3)), (numerical.arange(5), np.arange(5, dtype=np.int64)),
+                 (numerical.arange(1, 2, 0.25), np.arange(1, 2, 0.25)),
+                 (numerical.arange(3, 0, -1), np.arange(3, 0, -1, dtype=np.int64)),
                  (numerical.linspace(0, 1, 7), np.linspace(0, 1, 7)), (numerical.linspace(-2, 5), np.linspace(-2, 5)),
                  (numerical.linspace(0, 1, 1), np.linspace(0, 1, 1)), (numerical.linspace(0, 1, 0), np.linspace(0, 1, 0))]
         for got, want in cases:
@@ -160,10 +162,10 @@ class ShapesAndCreation(unittest.TestCase):
                         self.assertEqual(got.dtype, str(want.dtype))
                         np.testing.assert_array_equal(np.asarray(got), want)
         tensor = numerical.asarray([1.0, 2.0])
-        for given, kind in ((np.dtype("float64"), float), (np.dtype("complex128"), complex)):  # equal to the type
+        for given in (np.dtype("float64"), np.dtype("complex128")):  # equal to the type: a rank-0 Tensor of it
             with self.subTest(reduction_dtype=given):
                 self.assertEqual(tensor.sum(dtype=given), 3.0)
-                self.assertIs(type(tensor.sum(dtype=given)), kind)
+                self.assertEqual((tensor.sum(dtype=given).dtype, tensor.sum(dtype=given).shape), (given.name, ()))
         for given in (np.int32, np.dtype("float16"), np.dtype("U3")):
             with self.subTest(dtype=given), self.assertRaises(TypeError):
                 numerical.asarray([1.0], dtype=given)

@@ -25,6 +25,7 @@ from probe.sdk.run.samples.points import (
     NON_FINITE_SKIP, PointsSender, TrainingGuard, get_lowest_dtype, get_optimizer_step, to_float,
 )
 
+from ..._rl_owner import flush_worker_points
 from ..._commands import TrainerCommands
 from ..samples.wraps import OBJECTIVE_MODULE
 from .learning_rate import MegatronLrSetter, install_saved_rate, save_rate_change
@@ -422,6 +423,7 @@ class MilesTraining:
             self._updates_in_step = max(self._updates_in_step, end.updates_in_step or 1)
             self._send_plan()
         self.sender.send(end.step, end.update, rows, records)  # a full queue drops it; the sender warns once
+        flush_worker_points(self.sender)  # on disk before Ray can stop this worker (D30)
 
     def record_unsupported(self, reason: Unsupported) -> None:
         """This process records nothing on ``reason``'s path; its model's data-, context- and tensor-parallel 0 says

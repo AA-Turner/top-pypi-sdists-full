@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
@@ -11,10 +12,9 @@ import pytest_asyncio
 from fastapi import Depends, FastAPI
 
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
-from pgqueuer.adapters.web.auth import PASSWORD_ENV, USER_ENV, create_basic_auth_dependency
+from pgqueuer.adapters.web.auth import create_basic_auth_dependency, password_env, user_env
 from pgqueuer.adapters.web.payload import render_payload
 from pgqueuer.adapters.web.routes import (
-    PAGE_SIZE,
     ChartSlot,
     chart_slots,
     create_web_router,
@@ -22,6 +22,7 @@ from pgqueuer.adapters.web.routes import (
     fmt_dt,
     fmt_duration,
     fmt_rate,
+    page_size,
     sparkline_svg,
     throughput_chart_svg,
 )
@@ -77,10 +78,32 @@ class TestPages:
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
 
+    async def test_healthz_does_not_scan_the_queue(
+        self,
+        client: httpx.AsyncClient,
+        queries: InMemoryQueries,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The probe has no auth, so it must not scan the whole queue table."""
+
+        async def scan() -> list[models.QueueStatistics]:
+            raise AssertionError("/healthz scanned the whole queue table")
+
+        monkeypatch.setattr(queries, "queue_size", scan)
+        response = await client.get("/healthz")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
     async def test_static_files_served(self, client: httpx.AsyncClient) -> None:
-        for filename in ("htmx.min.js", "idiomorph-ext.min.js", "sse.js", "style.css"):
+        for filename, media_type in (
+            ("htmx.min.js", "application/javascript"),
+            ("idiomorph-ext.min.js", "application/javascript"),
+            ("sse.js", "application/javascript"),
+            ("style.css", "text/css"),
+        ):
             response = await client.get(f"/static/{filename}")
             assert response.status_code == 200
+            assert response.headers["content-type"].startswith(media_type)
 
     async def test_tracebacks_wrap_without_horizontal_scrolling(
         self, client: httpx.AsyncClient
@@ -266,15 +289,15 @@ class TestActions:
 
 class TestBasicAuth:
     def test_no_env_means_no_dependency(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv(USER_ENV, raising=False)
-        monkeypatch.delenv(PASSWORD_ENV, raising=False)
+        monkeypatch.delenv(user_env(), raising=False)
+        monkeypatch.delenv(password_env(), raising=False)
         assert create_basic_auth_dependency() is None
 
     async def test_auth_matrix(
         self, monkeypatch: pytest.MonkeyPatch, queries: InMemoryQueries
     ) -> None:
-        monkeypatch.setenv(USER_ENV, "admin")
-        monkeypatch.setenv(PASSWORD_ENV, "hunter2")
+        monkeypatch.setenv(user_env(), "admin")
+        monkeypatch.setenv(password_env(), "hunter2")
         auth = create_basic_auth_dependency()
         assert auth is not None
 
@@ -295,8 +318,8 @@ class TestBasicAuth:
     ) -> None:
         from pgqueuer.adapters.web.app import create_web_app
 
-        monkeypatch.setenv(USER_ENV, "admin")
-        monkeypatch.setenv(PASSWORD_ENV, "hunter2")
+        monkeypatch.setenv(user_env(), "admin")
+        monkeypatch.setenv(password_env(), "hunter2")
         app = create_web_app()
         app.state.pgq_queries = queries
         transport = httpx.ASGITransport(app=app)
@@ -313,8 +336,8 @@ class TestCreateWebApp:
     ) -> None:
         from pgqueuer.adapters.web.app import create_web_app
 
-        monkeypatch.delenv(USER_ENV, raising=False)
-        monkeypatch.delenv(PASSWORD_ENV, raising=False)
+        monkeypatch.delenv(user_env(), raising=False)
+        monkeypatch.delenv(password_env(), raising=False)
         with caplog.at_level("WARNING", logger="pgqueuer"):
             create_web_app()
         assert any("WITHOUT authentication" in r.getMessage() for r in caplog.records)
@@ -324,8 +347,8 @@ class TestCreateWebApp:
     ) -> None:
         from pgqueuer.adapters.web.app import create_web_app
 
-        monkeypatch.setenv(USER_ENV, "admin")
-        monkeypatch.setenv(PASSWORD_ENV, "hunter2")
+        monkeypatch.setenv(user_env(), "admin")
+        monkeypatch.setenv(password_env(), "hunter2")
         with caplog.at_level("WARNING", logger="pgqueuer"):
             create_web_app()
         assert not any("WITHOUT authentication" in r.getMessage() for r in caplog.records)
@@ -510,6 +533,17 @@ class TestOverviewChart:
         assert '<svg class="tchart"' in response.text
         assert "successful 1" in response.text
 
+    async def test_overview_shows_recent_held_failures(
+        self, client: httpx.AsyncClient, queries: InMemoryQueries
+    ) -> None:
+        await queries.enqueue("ep", None)
+        (job,) = await dequeue_all(queries, "ep")
+        await queries.log_jobs([(job, "failed", None)])
+        response = await client.get("/")
+        card = re.search(r'<div class="card alert">.{0,60}failed \(1h\)', response.text)
+        assert card is not None
+        assert '<span class="value">1</span>' in card.group()
+
     async def test_overview_empty_chart_message(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/")
         assert "No jobs finished in the last hour." in response.text
@@ -555,7 +589,7 @@ class TestJobsPagination:
     async def test_first_page_links_forward_only(
         self, client: httpx.AsyncClient, queries: InMemoryQueries
     ) -> None:
-        await self.fill(queries, PAGE_SIZE + 1)
+        await self.fill(queries, page_size() + 1)
         response = await client.get("/partials/jobs")
         assert response.status_code == 200
         assert "older »" in response.text
@@ -565,7 +599,7 @@ class TestJobsPagination:
     async def test_second_page_links_back(
         self, client: httpx.AsyncClient, queries: InMemoryQueries
     ) -> None:
-        await self.fill(queries, PAGE_SIZE + 1)
+        await self.fill(queries, page_size() + 1)
         response = await client.get("/partials/jobs", params={"page": 2})
         assert response.status_code == 200
         assert "« newer" in response.text

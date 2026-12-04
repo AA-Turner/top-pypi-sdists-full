@@ -496,8 +496,9 @@ class PlaystoreSearchItem(BaseModel):
         default=None,
         description="Install count bracket as Google Play shows it (e.g. 1,000,000+). Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
-    price: float = Field(
-        description="Price to install in the country's currency; 0 for a free app."
+    price: float | None = Field(
+        default=None,
+        description="Price to install in the country's currency; 0 for a free app; absent for an app with no listed price, such as a pre-registration game.",
     )
     rating: float | None = Field(
         default=None,

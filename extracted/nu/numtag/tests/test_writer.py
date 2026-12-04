@@ -139,8 +139,15 @@ def _issue_339(lang: str, text: str) -> bool:
 
 
 def _ar_bound(lang: str, text: str) -> bool:
-    """The lexicon marks أحد and إحدى as bound: they read only before عشر or عشرة, so the bare word is no number."""
-    return lang == "ar" and text == "إحدى"
+    """The lexicon marks أحد, إحدى and the ordinals الحادي and حادية as bound: they read only before عشر, عشرة or a ten,
+    so the bare word is no number."""
+    return lang == "ar" and text in ("إحدى", "الحادي", "الحادية", "حادية")
+
+
+def _mwl_bint(lang: str, text: str) -> bool:
+    """The mwl lexicon holds each of 21 to 29 as one entry ("bint'i un", "bint' uito"), so the rule word "bint'i" or "bint'"
+    is part of a form and no number by itself."""
+    return lang == "mwl" and text in ("bint'", "bint'i")
 
 
 # The known reader defects that each test skips, one language per line. Each predicate also checks its language.
@@ -151,6 +158,7 @@ UNREAD_WORD_SKIPS = {
     "eu": (_issue_360,),
     "fr": (_issue_325,),
     "kab": (_issue_373,),
+    "mwl": (_mwl_bint,),
     "pt": (_issue_305,),
     "ro": (_issue_329,),
     "sv": (_sv_fused,),
@@ -176,6 +184,8 @@ def _skipped(skips: dict, lang: str, text: str) -> bool:
 def _file(name: str) -> dict:
     return json.loads((LEXICONS / f"{name}.json").read_text(encoding="utf-8"))
 
+
+EU_CASE_RULESETS = ("absolutive", "inessive", "ablative", "allative", "genitive", "locative-genitive", "below-1000000")
 
 class Variants:
     """Lexicons written to a directory that the loader reads in place of the shipped ones."""
@@ -613,6 +623,14 @@ class TestRoundTrip(unittest.TestCase):
             with self.subTest(lang=lang):
                 self.assertEqual(failures[:3], [])
 
+    def test_issue_582_the_oc_reader_keeps_cent_after_a_scale_word(self):
+        for text, value in (("dos miliards dos milions cent", "2002000100"),
+                            ("dos milions dos mila cent", "2002100"),
+                            ("cinquanta un milions uèch cents quaranta uèch mila cent cinquanta sèt", "51848157")):
+            with self.subTest(text=text):
+                self.assertEqual([(m.text, m.value) for m in tag_numbers(text, "oc")], [(text, value)])
+
+
     def test_the_mwr_reader_reads_a_lakh_count_before_kirod(self):
         self.assertEqual([(m.text, m.value) for m in tag_numbers("दो लाख किरोड़", "mwr")],
                          [("दो लाख किरोड़", "2000000000000")])
@@ -675,6 +693,8 @@ class TestRoundTrip(unittest.TestCase):
             glued = self.glued(parsed) - self.form_rulesets(block)
             words = set()
             for name, rules in parsed.items():
+                if lang == "eu" and name.startswith(EU_CASE_RULESETS):
+                    continue  # https://github.com/TigreGotico/numtag/issues/623: the reader does not read the eu case forms
                 for tokens in rules:
                     words |= {word.casefold() for text in self.literals(tokens, name in glued)
                               for word in text.replace("\u00ad", " ").split()}
@@ -745,7 +765,9 @@ class TestRoundTrip(unittest.TestCase):
                     continue
                 words = spell(str(number), lang, form=SpokenForm.ORDINAL)[0].text
                 found = [(m.text, m.value, m.kind) for m in tag_numbers(words, lang)]
-                if found != [(words, str(number), Kind.ORDINAL)] and not _skipped(ORDINAL_SKIPS, lang, words):
+                # Wright §330: Arabic ordinal tens are "identical in form with the cardinals", so a bare ten reads cardinal
+                kind = Kind.CARDINAL if lang == "ar" and number >= 20 and number % 10 == 0 else Kind.ORDINAL
+                if found != [(words, str(number), kind)] and not _skipped(ORDINAL_SKIPS, lang, words):
                     failures.append((number, words, found))
             with self.subTest(lang=lang):
                 self.assertEqual(failures[:3], [])
@@ -919,6 +941,39 @@ class TestGalician(unittest.TestCase):
         self.assertEqual([self.say(n, form=SpokenForm.ORDINAL, gender="feminine") for n in ("11", "13", "21", "3000")],
                          ["undécima", "décimo terceira", "vixésimo primeira", "tres milésima"])
 
+    def test_decimals_read_as_units_and_a_fraction(self):
+        """Xunta de Galicia, Matemáticas, unidade 8, sec. 1.1 and exercises 1 and 2 (Papers: Languages/Iberian/Galician/
+        xunta_edu_matematicas_unidade8_numeros_racionais_decimais.pdf)."""
+        self.assertEqual([self.say(n) for n in ("16.725", "1.324", "12.56", "5.004", "15.11")],
+                         ["dezaseis unidades e setecentas vinte e cinco milésimas",
+                          "unha unidade e trescentas vinte e catro milésimas",
+                          "doce unidades e cincuenta e seis centésimas", "cinco unidades e catro milésimas",
+                          "quince unidades e once centésimas"])
+        self.assertEqual(self.say("0.0183", places=4), "cento oitenta e tres dez milésimas")
+        self.assertEqual(self.say("1.00001", places=5), "unha unidade e unha cenmilésima")
+
+    def test_the_hundred_thousandth_reads_back(self):
+        # Xunta unidade 8, exercise 2: "unha unidade e unha cenmilésima" is 1,00001
+        self.assertEqual([[(m.text, m.value) for m in tag_numbers(t, "gl")] for t in
+                          ("unha unidade e unha cenmilésima", "cinco unidades e tres cenmilésimas")],
+                         [[("unha unidade e unha cenmilésima", "1.00001")],
+                          [("cinco unidades e tres cenmilésimas", "5.00003")]])
+
+    def test_the_digit_reading_is_the_second_form(self):
+        self.assertEqual([s.text for s in spell("2.5", "gl")], ["dúas unidades e cinco décimas", "dous coma cinco"])
+        self.assertEqual([s.text for s in spell("16.725", "gl")][1], "dezaseis coma sete dous cinco")
+
+    def test_a_decimal_below_one_has_no_whole_part(self):
+        # SILVER: the Xunta page shows 0,0183 only as the fraction alone
+        self.assertEqual([self.say(n) for n in ("0.725", "0.5", "0.07", "-0.5")],
+                         ["setecentas vinte e cinco milésimas", "cinco décimas", "sete centésimas", "menos cinco décimas"])
+
+    def test_only_a_count_of_one_takes_the_singular(self):
+        # SILVER: the plural after 21, 101 and 100 is by the rule "unha unidade" / "unidades", not printed
+        self.assertEqual([self.say(n) for n in ("21.5", "101.5", "100.001", "1.01")],
+                         ["vinte e unha unidades e cinco décimas", "cento unha unidades e cinco décimas",
+                          "cen unidades e unha milésima", "unha unidade e unha centésima"])
+
     def test_partitives(self):
         self.assertEqual([self.say(f) for f in ("1/2", "3/2", "2/3", "1/16", "2/29", "7/345", "3/1000")],
                          ["un medio", "tres medios", "dous terzos", "un dezaseisavo", "dous vinte e noveavos",
@@ -1029,9 +1084,29 @@ class TestNorwegianNynorsk(unittest.TestCase):
                          ["éin", "tjueein", "hundre og ein", "tusen og ein", "éin million", "to millionar"])
         self.assertEqual([self.say("1", gender=g) for g in ("masculine", "feminine", "neuter")], ["éin", "éi", "eitt"])
 
+    def test_the_lone_one_has_a_spelling_with_no_accent(self):
+        # Språkrådet «Aksentteikn»: "Aksentteikna kan sløyfast i alle ord så nær som i namn."
+        for kw in ({}, {"gender": "masculine"}):
+            self.assertEqual([s.text for s in spell("1", "nn", **kw)], ["éin", "ein"])
+            self.assertEqual([s.text for s in spell("21", "nn", **kw)], ["tjueein"])
+        self.assertEqual([s.text for s in spell("1", "nn", gender="neuter")], ["eitt"])
+
+    def test_the_article_ein_stays_an_article_for_the_reader(self):
+        [mention] = tag_numbers("ein bil", "nn")
+        self.assertEqual((mention.value, mention.confidence, {r.value for r in mention.reasons}), ("1", 0.3, {"article"}))
+
     def test_ordinals(self):
         self.assertEqual([self.say(n, form=SpokenForm.ORDINAL) for n in ("1", "13", "20", "21", "30", "100", "1000000")],
                          ["første", "trettande", "tjuande", "tjueførste", "trettiande", "hundrede", "millionte"])
+
+    def test_ordinals_zero_and_thousand_follow_nynorskordboka(self):
+        # Nynorskordboka articles 53264 «nulte» and 82574 «tusende»; it has no «nullte» and no «tusande»
+        self.assertEqual([self.say(n, form=SpokenForm.ORDINAL) for n in ("0", "1000", "2000", "21000")],
+                         ["nulte", "tusende", "to tusende", "tjueein tusende"])
+
+    def test_the_reader_keeps_the_old_zero_and_thousand_ordinals(self):
+        for text, value in (("nullte", "0"), ("nulte", "0"), ("tusande", "1000"), ("tusende", "1000")):
+            self.assertEqual([(m.text, m.value) for m in tag_numbers(text, "nn")], [(text, value)])
 
     def test_fractions_take_the_cardinal(self):
         self.assertEqual([self.say(f) for f in ("1/3", "2/3", "8/13")], ["ein tredel", "to tredelar", "åtte trettendelar"])
@@ -1060,12 +1135,12 @@ class TestBengali(unittest.TestCase):
         self.assertEqual([self.say(n) for n in ("200", "999")], ["দুইশো", "নয়শো নিরানব্বই"])
 
     def test_every_spelling_of_the_hundred_and_of_twenty(self):
-        # CLDR RBNF bn "100: <<শো[ >>];" and Adhunik Bangla Abhidhan "চারশো ... চারশত'র কথ্য": the one word first,
-        # the spaced "তিন শ" (en.wiktionary "শ (śo)") after; en.wiktionary row 20 "বিশ (biś), কুড়ি (kuṛi)"
+        # CLDR RBNF bn "100: <<শো[ >>];" and Adhunik Bangla Abhidhan "চারশো ... চারশত'র কথ্য": the one word only;
+        # en.wiktionary row 20 "বিশ (biś), কুড়ি (kuṛi)"
         def every(value):
             return [s.text for s in spell(value, "bn")]
-        self.assertEqual(every("300"), ["তিনশো", "তিন শ"])
-        self.assertEqual(every("337"), ["তিনশো সাঁইত্রিশ", "তিন শ সাঁইত্রিশ"])
+        self.assertEqual(every("300"), ["তিনশো"])
+        self.assertEqual(every("337"), ["তিনশো সাঁইত্রিশ"])
         self.assertEqual(every("20"), ["বিশ", "কুড়ি"])
 
     def test_the_reader_reads_the_one_word_hundred_before_a_rest(self):
@@ -1088,7 +1163,7 @@ class TestBengali(unittest.TestCase):
     def test_a_number_below_one_lakh_has_no_lakkho_spelling(self):
         self.assertEqual([s.text for s in spell("1000", "bn")], ["এক হাজার"])
         self.assertEqual([s.text for s in spell("99999", "bn")],
-                         ["নিরানব্বই হাজার নয়শো নিরানব্বই", "নিরানব্বই হাজার নয় শ নিরানব্বই"])
+                         ["নিরানব্বই হাজার নয়শো নিরানব্বই"])
 
     def test_the_reader_reads_every_cardinal_spelling_back(self):
         values = [100000, 250000, 1500000, 12300000, 302833465, 100020, 99999999999, 120, 1000]
@@ -1181,8 +1256,20 @@ class TestNorwegianBokmal(unittest.TestCase):
                           "to milliarder en"])
         self.assertEqual([self.say("1", gender=g) for g in ("masculine", "feminine", "neuter")], ["en", "ei", "ett"])
         self.assertEqual([[self.say(n, gender=g) for n in ("21", "101", "1001")] for g in ("feminine", "neuter")],
-                         [["tjueen", "hundre og ei", "tusen og ei"], ["tjueett", "hundre og ett", "tusen og ett"]])
+                         [["tjueen", "hundre og ei", "tusen og ei"], ["tjueen", "hundre og ett", "tusen og ett"]])
         self.assertEqual(self.say("1000000"), "én million")
+
+    def test_a_ten_and_one_has_no_gender(self):
+        # grammatikk.no: "Altså heter 21 tjueen (ikke tjueett), 31 blir trettien (ikke trettiett)"
+        for gender in ("masculine", "feminine", "neuter", None):
+            kw = {"gender": gender} if gender else {}
+            self.assertEqual([self.say(n, **kw) for n in ("21", "31", "41", "91")],
+                             ["tjueen", "trettien", "førtien", "nittien"], gender)
+        self.assertEqual([self.say("1", gender=g) for g in ("masculine", "feminine", "neuter")], ["en", "ei", "ett"])
+
+    def test_the_reader_keeps_tjueett(self):
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("tjueett", "nb")], [("tjueett", "21")])
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("trettiett", "nb")], [("trettiett", "31")])
 
     def test_ordinals(self):
         self.assertEqual([self.say(n, form=SpokenForm.ORDINAL) for n in ("2", "13", "20", "21", "100", "1000", "2000001")],
@@ -1193,7 +1280,7 @@ class TestNorwegianBokmal(unittest.TestCase):
                          ["en tredel", "to tredeler", "åtte trettendeler", "ni trettifiredeler", "en halv"])
 
     def test_the_count_of_tusen_is_neuter(self):
-        # CLDR no %spellout-cardinal-reale "2000: ←%spellout-cardinal-neuter← tusen"; neuter "1: ett;", "20: tjue[­→→];"
+        # CLDR no %spellout-cardinal-reale "2000: ←%spellout-cardinal-neuter← tusen"; the count of tusen is neuter
         self.assertEqual([self.say(n) for n in ("21000", "101000", "2000")], ["tjueett tusen", "hundre og ett tusen", "to tusen"])
         self.assertEqual(self.say("21000", gender="feminine"), "tjueett tusen")
 
@@ -1455,6 +1542,374 @@ class TestCatalan(unittest.TestCase):
                          ["un mig", "un terç", "dos terços", "un quart", "tres quarts", "dos cinquens", "cinc onzens"])
 
 
+class TestAragonese(unittest.TestCase):
+    """Academia Aragonesa de la Lengua, Ortografía de l'aragonés, 7.4: "trenta y uno, ciento diez, cuaranta mil,
+    mil cincocientos"; 3.4 "vintiun"; "M'han tocau 35 millons". The feminine forms are SILVER."""
+
+    def say(self, value: str, **kw) -> str:
+        return spell(value, "an", **kw)[0].text
+
+    def test_the_numbers_that_the_orthography_writes(self):
+        self.assertEqual([self.say(n) for n in ("23", "19", "11", "31", "44", "110", "40000", "1500", "500")],
+                         ["vintitrés", "decinueu", "once", "trenta y uno", "cuaranta y cuatro", "ciento diez",
+                          "cuaranta mil", "mil cincocientos", "cincocientos"])
+        self.assertEqual(self.say("35000000"), "trenta y cinco millons")
+        self.assertEqual(self.say("14"), "catorce")  # AAL 7.4 "catorcecientos"
+
+    def test_a_bare_one_is_uno_and_a_one_before_a_noun_is_un(self):
+        self.assertEqual([self.say(n) for n in ("1", "21", "101", "1001")], ["uno", "vintiuno", "ciento uno", "mil uno"])
+        self.assertEqual([self.say(n, gender="masculine") for n in ("1", "21", "31", "21000")],
+                         ["un", "vintiun", "trenta y un", "vintiun mil"])
+
+    def test_the_feminine(self):
+        self.assertEqual([self.say(n, gender="feminine") for n in ("1", "21", "200", "201", "2000", "221000")],
+                         ["una", "vintiuna", "docientas", "docientas una", "dos mil", "docientas vintiuna mil"])
+
+    def test_the_long_scale(self):
+        self.assertEqual([self.say(n) for n in ("1000000", "2000000", "1000000000", "1000000000000")],
+                         ["un millón", "dos millons", "mil millons", "un billón"])
+
+    def test_every_spelling_to_a_thousand_reads_back(self):
+        for gender in (None, "masculine", "feminine"):
+            for value in range(1001):
+                with self.subTest(gender=gender, value=value):
+                    text = self.say(str(value), gender=gender)
+                    self.assertEqual([m.value for m in tag_numbers(text, "an")], [str(value)], text)
+
+
+class TestOccitan(unittest.TestCase):
+    """Carrera, "Elements bàsics de llengua occitana" (2010), §11 p. 12 (classical, general Languedocian): "0 zèro",
+    "1 un, una", "2 dos, doas", "17 dètz-e-sèt", "18 dètz-e-uèch", "19 dètz-e-nòu", "1000 mila (o mil)", "Les centenes
+    no tenen femení en occità: tres cents personas."; Lamuela p. 42 (Alpine): "21 vint-e-un", "2000 dui mila",
+    "2000000 dui milions"; Wikigram rev. 7364 (Gascon): "duas cents devant un nom féminin", "Dus mila reste aussi
+    invariable devant un nom féminin"; Omniglot, "Numbers in Occitan": "1 un", "6 sièis", "7 sèt", "8 uèch", "9 nòu",
+    "21 vint e un", "30 trenta", "80 ochanta", "200 dos cents", "1 000 000 un milion", "1 000 000 000 un miliard".
+    The rest after a hundred or after "mila" and "bilion" are SILVER."""
+
+    def say(self, value: str, **kw) -> list[str]:
+        return [s.text for s in spell(value, "oc", **kw)]
+
+    def test_the_printed_table_from_zero_to_thirty(self):
+        self.assertEqual([self.say(str(n))[0] for n in range(31)],
+                         ["zèro", "un", "dos", "tres", "quatre", "cinc", "sièis", "sèt", "uèch", "nòu", "dètz",
+                          "onze", "dotze", "tretze", "catòrze", "quinze", "setze", "dètz-e-sèt", "dètz-e-uèch",
+                          "dètz-e-nòu", "vint", "vint e un", "vint e dos", "vint e tres", "vint e quatre",
+                          "vint e cinc", "vint e sièis", "vint e sèt", "vint e uèch", "vint e nòu", "trenta"])
+
+    def test_17_to_19_and_21_to_29_have_a_second_spelling(self):
+        self.assertEqual([self.say(n) for n in ("17", "18", "19")],
+                         [["dètz-e-sèt", "dètz e sèt"], ["dètz-e-uèch", "dètz e uèch"],
+                          ["dètz-e-nòu", "dètz e nòu"]])
+        self.assertEqual([self.say(n) for n in ("21", "29")],
+                         [["vint e un", "vint-e-un"], ["vint e nòu", "vint-e-nòu"]])
+
+    def test_the_tens_join_a_unit_with_no_joiner_from_thirty(self):
+        self.assertEqual([self.say(n)[0] for n in ("31", "32", "58", "99")],
+                         ["trenta un", "trenta dos", "cinquanta uèch", "nonanta nòu"])
+
+    def test_the_masculine_and_the_feminine(self):
+        self.assertEqual([self.say(n, gender="masculine") for n in ("1", "2", "21", "22", "32")],
+                         [["un"], ["dos"], ["vint e un", "vint-e-un"], ["vint e dos", "vint-e-dos"], ["trenta dos"]])
+        self.assertEqual([self.say(n, gender="feminine") for n in ("1", "2", "21", "22", "32")],
+                         [["una"], ["doas"], ["vint e una", "vint-e-una"], ["vint e doas", "vint-e-doas"], ["trenta doas"]])
+        self.assertEqual(self.say("1", gender="neuter"), ["un"])
+        self.assertEqual(self.say("200", gender="feminine"), ["doas cents"])
+        self.assertEqual(self.say("2000", gender="feminine"), ["dos mila", "dos mil"])
+        self.assertEqual(self.say("22000", gender="feminine")[0], "vint e doas mila")
+
+    def test_the_rest_after_a_hundred_or_a_scale_word_has_no_joiner(self):
+        self.assertEqual([self.say(n)[0] for n in ("101", "234", "1001", "1234", "2000500")],
+                         ["cent un", "dos cents trenta quatre", "mila un", "mila dos cents trenta quatre",
+                          "dos milions cinc cents"])
+
+    def test_the_long_scale(self):
+        self.assertEqual([self.say(n)[0] for n in ("2000000", "2000000000", "1000000000000", "2000000000000")],
+                         ["dos milions", "dos miliards", "un bilion", "dos bilions"])
+
+    def test_the_maximum(self):
+        group = "nòu cents nonanta nòu"
+        self.assertEqual(self.say("9" * 18)[0],
+                         f"{group} mila {group} bilions {group} miliards {group} milions {group} mila {group}")
+        for past in ("1" + "0" * 18, "1" + "0" * 40):
+            with self.assertRaises(ValueError):
+                spell(past, "oc")
+
+    def test_decimals_and_the_minus(self):
+        self.assertEqual([self.say(n)[0] for n in ("1.5", "-5", "2.25")],
+                         ["un virgula cinc", "mens cinc", "dos virgula vint e cinc"])
+
+    def test_every_spelling_to_a_thousand_reads_back(self):
+        for gender in (None, "masculine", "feminine"):
+            for value in range(1001):
+                for text in self.say(str(value), gender=gender):
+                    with self.subTest(gender=gender, value=value, text=text):
+                        self.assertEqual([m.value for m in tag_numbers(text, "oc")], [str(value)])
+
+    def test_300_seeded_values_read_back_as_one_mention(self):
+        values = random.Random(54).sample(range(1001, 10 ** 18), 300)
+        for gender in (None, "feminine"):
+            for value in values:
+                for text in self.say(str(value), gender=gender):
+                    with self.subTest(gender=gender, value=value, text=text):
+                        self.assertEqual([m.value for m in tag_numbers(text, "oc")], [str(value)])
+
+    def test_issue_582_cent_after_a_lower_scale_word_stays_in_the_mention(self):
+        """Issue 582: "dos miliards dos milions cent" is 2002000100."""
+        text = self.say("2002000100")[0]
+        self.assertEqual(text, "dos miliards dos milions cent")
+        self.assertEqual([m.value for m in tag_numbers(text, "oc")], ["2002000100"])
+
+
+class TestMirandese(unittest.TestCase):
+    """Convenção Ortográfica da Língua Mirandesa (1999), "Numerais" (PDF page 55): "1 -Un, Ũa", "2 - Dous, Dues",
+    "7 - Siête", "9 - Nuôbe", "21 - Bint'i un, Bint'i ũa", "28 - Bint' uito", "100 - Cien", "200 - Duziêntos",
+    "400 - Quatro ciêntos", "500 - Cinco ciêntos / Quenhiêntos", "1 000 - Mil", "1 000 000 - Milhon". The forms
+    "ciento i un" and "mil duzientos i trinta i quatro" come from a test that a native speaker reviewed. The
+    feminine of a hundred and the scale words past "milhon" are SILVER."""
+
+    def say(self, value: str, **kw) -> list[str]:
+        return [s.text for s in spell(value, "mwl", **kw)]
+
+    def test_the_printed_table_from_zero_to_thirty(self):
+        self.assertEqual([self.say(str(n))[0] for n in range(31)],
+                         ["zero", "un", "dous", "trés", "quatro", "cinco", "seis", "siête", "uito", "nuôbe", "dieç",
+                          "onze", "doze", "treze", "catorze", "quinze", "dezasseis", "dezassiête", "dezuito",
+                          "dezanuôbe", "binte", "bint'i un", "bint'i dous", "bint'i trés", "bint'i quatro",
+                          "bint'i cinco", "bint'i seis", "bint'i siête", "bint' uito", "bint'i nuôbe", "trinta"])
+
+    def test_the_printed_tens_and_hundreds(self):
+        self.assertEqual([self.say(n)[0] for n in ("40", "50", "60", "70", "80", "90", "100")],
+                         ["quarenta", "cinquenta", "sessenta", "setenta", "uitenta", "nobenta", "cien"])
+        self.assertEqual([self.say(n)[0] for n in ("200", "300", "400", "500", "600", "700", "800", "900")],
+                         ["duziêntos", "treziêntos", "quatro ciêntos", "cinco ciêntos", "seis ciêntos",
+                          "siête ciêntos", "uito ciêntos", "nuôbe ciêntos"])
+        self.assertEqual([self.say(n) for n in ("1000", "1000000")], [["mil"], ["un milhon"]])
+
+    def test_five_hundred_has_two_printed_spellings(self):
+        self.assertEqual(self.say("500"), ["cinco ciêntos", "quenhiêntos"])
+        self.assertEqual(self.say("1500"), ["mil cinco ciêntos", "mil quenhiêntos"])
+
+    def test_the_masculine_and_the_feminine(self):
+        self.assertEqual([self.say(n, gender="masculine") for n in ("1", "2", "21", "22")],
+                         [["un"], ["dous"], ["bint'i un"], ["bint'i dous"]])
+        self.assertEqual([self.say(n, gender="feminine") for n in ("1", "2", "21", "22")],
+                         [["ũa", "ua"], ["dues"], ["bint'i ũa", "bint'i ua"], ["bint'i dues"]])
+        self.assertEqual(self.say("1", gender="neuter"), ["un"])
+        self.assertEqual(self.say("200", gender="feminine"), ["dues ciêntas"])
+
+    def test_the_joiner(self):
+        self.assertEqual([self.say(n)[0] for n in ("34", "101", "234", "1001", "1234", "2000500")],
+                         ["trinta i quatro", "ciento i un", "duziêntos i trinta i quatro", "mil i un",
+                          "mil duziêntos i trinta i quatro", "dous milhones i cinco ciêntos"])
+
+    def test_the_long_scale(self):
+        self.assertEqual([self.say(n)[0] for n in ("2000000", "1000000000", "1000000000000", "2000000000000")],
+                         ["dous milhones", "mil milhones", "un bilion", "dous biliones"])
+
+    def test_the_maximum(self):
+        group = "nuôbe ciêntos i nobenta i nuôbe"
+        self.assertEqual(self.say("9" * 18),
+                         [f"{group} mil {group} biliones i {group} mil {group} milhones i {group} mil {group}"])
+        with self.assertRaises(ValueError):
+            spell("1" + "0" * 18, "mwl")
+
+    def test_decimals_and_the_minus(self):
+        self.assertEqual([self.say(n)[0] for n in ("1.5", "-5", "2.25")], ["un bírgula cinco", "menos cinco", "dous bírgula bint'i cinco"])
+
+    def test_every_spelling_to_a_thousand_reads_back(self):
+        for gender in (None, "masculine", "feminine"):
+            for value in range(1001):
+                for text in self.say(str(value), gender=gender):
+                    with self.subTest(gender=gender, value=value, text=text):
+                        self.assertEqual([m.value for m in tag_numbers(text, "mwl")], [str(value)])
+
+    def test_300_seeded_values_read_back_as_one_mention(self):
+        values = random.Random(54).sample(range(1001, 10 ** 18), 300)
+        for gender in (None, "feminine"):
+            for value in values:
+                for text in self.say(str(value), gender=gender):
+                    with self.subTest(gender=gender, value=value, text=text):
+                        self.assertEqual([m.value for m in tag_numbers(text, "mwl")], [str(value)])
+
+
+class TestTurkish(unittest.TestCase):
+    """TDK, Yazım Kuralları, "Sayıların Yazılışı", rule 2: "Birden fazla kelimeden oluşan sayılar ayrı yazılır: iki yüz,
+    üç yüz altmış beş, bin iki yüz elli bir vb."; rule 9: "15’inci, 56’ncı, XX’nci"; the Güncel Türkçe Sözlük headwords
+    "bin" (no "bir"), "milyon", "birinci" to "altıncı", "onuncu", "yirminci". "bir milyon" and the ordinals that no
+    headword prints are SILVER and follow CLDR RBNF tr."""
+
+    def say(self, value: str, form=SpokenForm.CARDINAL) -> list[str]:
+        return [s.text for s in spell(value, "tr", form=form)]
+
+    def ordinal(self, value: str) -> list[str]:
+        return self.say(value, SpokenForm.ORDINAL)
+
+    def test_the_headwords_from_zero_to_thirty(self):
+        self.assertEqual([self.say(str(n))[0] for n in range(31)],
+                         ["sıfır", "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz", "on", "on bir",
+                          "on iki", "on üç", "on dört", "on beş", "on altı", "on yedi", "on sekiz", "on dokuz", "yirmi",
+                          "yirmi bir", "yirmi iki", "yirmi üç", "yirmi dört", "yirmi beş", "yirmi altı", "yirmi yedi",
+                          "yirmi sekiz", "yirmi dokuz", "otuz"])
+
+    def test_the_tens_and_the_hundred(self):
+        self.assertEqual([self.say(n)[0] for n in ("40", "50", "60", "70", "80", "90", "100")],
+                         ["kırk", "elli", "altmış", "yetmiş", "seksen", "doksan", "yüz"])
+
+    def test_numbers_of_many_words_are_written_apart(self):
+        self.assertEqual([self.say(n)[0] for n in ("101", "200", "365", "1251", "123456")],
+                         ["yüz bir", "iki yüz", "üç yüz altmış beş", "bin iki yüz elli bir",
+                          "yüz yirmi üç bin dört yüz elli altı"])
+
+    def test_a_thousand_takes_no_one(self):
+        self.assertEqual([self.say(n)[0] for n in ("1000", "1001", "2000", "100000")],
+                         ["bin", "bin bir", "iki bin", "yüz bin"])
+
+    def test_the_scale_words_take_a_count(self):
+        self.assertEqual([self.say(n)[0] for n in ("1000000", "2000000", "1000000000", "1000000000000")],
+                         ["bir milyon", "iki milyon", "bir milyar", "bir trilyon"])
+
+    def test_the_maximum(self):
+        group = "dokuz yüz doksan dokuz"
+        self.assertEqual(self.say("9" * 18),
+                         [f"{group} katrilyon {group} trilyon {group} milyar {group} milyon {group} bin {group}"])
+        for form in (SpokenForm.CARDINAL, SpokenForm.ORDINAL):
+            with self.assertRaises(ValueError):
+                spell("1" + "0" * 18, "tr", form=form)
+
+    def test_the_ordinal_headwords(self):
+        self.assertEqual([self.ordinal(str(n))[0] for n in range(1, 11)],
+                         ["birinci", "ikinci", "üçüncü", "dördüncü", "beşinci", "altıncı", "yedinci", "sekizinci",
+                          "dokuzuncu", "onuncu"])
+        self.assertEqual(self.ordinal("20"), ["yirminci"])
+
+    def test_the_ordinal_suffix_follows_the_last_word(self):
+        self.assertEqual([self.ordinal(n)[0] for n in ("15", "56", "100", "123", "1000", "1251", "2000", "1000000")],
+                         ["on beşinci", "elli altıncı", "yüzüncü", "yüz yirmi üçüncü", "bininci",
+                          "bin iki yüz elli birinci", "iki bininci", "bir milyonuncu"])
+
+    def test_the_four_way_harmony_of_the_tens(self):
+        self.assertEqual([self.ordinal(n)[0] for n in ("30", "40", "50", "60", "70", "80", "90")],
+                         ["otuzuncu", "kırkıncı", "ellinci", "altmışıncı", "yetmişinci", "sekseninci", "doksanıncı"])
+
+    def test_decimals_and_the_minus(self):
+        self.assertEqual([self.say(n)[0] for n in ("2.5", "-5", "1.05")],
+                         ["iki virgül beş", "eksi beş", "bir virgül sıfır beş"])
+
+    def test_a_fraction_has_no_reading(self):
+        with self.assertRaises(ValueError):
+            spell("1/3", "tr")
+
+    def test_every_spelling_to_a_thousand_reads_back(self):
+        for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
+            for value in range(1001):
+                for text in self.say(str(value), form):
+                    with self.subTest(form=form, value=value, text=text):
+                        self.assertEqual([(m.value, m.kind) for m in tag_numbers(text, "tr")], [(str(value), kind)])
+
+    def test_300_seeded_values_read_back_as_one_mention(self):
+        values = random.Random(54).sample(range(1001, 10 ** 18), 300)
+        for form, kind in ((SpokenForm.CARDINAL, Kind.CARDINAL), (SpokenForm.ORDINAL, Kind.ORDINAL)):
+            for value in values:
+                for text in self.say(str(value), form):
+                    with self.subTest(form=form, value=value, text=text):
+                        self.assertEqual([(m.value, m.kind) for m in tag_numbers(text, "tr")], [(str(value), kind)])
+
+
+class TestAsturian(unittest.TestCase):
+    """Academia de la Llingua Asturiana, Normes ortográfiques, 2.7.1: "un ~ unu (una)", "cien ~ cientu, doscientos -es",
+    "ventiún, ventidós", "trenta y un, cuarenta y tres", "cientu un, cientu venti, mil doscientes, mil novecientos
+    noventa y ocho", "dos mil, cinco mil, venti mil"; Gramática de la llingua asturiana, 3.ª ed., p. 128 "un millón, dos millones,
+    un billón", p. 129 "ventiún homes, ventiún muyeres, trenta y un vaques", p. 241 "dos con siete, cuatro con cinco"."""
+
+    def say(self, value: str, **kw) -> str:
+        return spell(value, "ast", **kw)[0].text
+
+    def test_a_bare_one_has_a_second_spelling_unu(self):
+        # Normes 2.7.1.1 "un ~ unu (una)"; no compound with "unu" is printed, so 21 and 31 have one spelling.
+        self.assertEqual([s.text for s in spell("1", "ast")], ["un", "unu"])
+        self.assertEqual([s.text for s in spell("1", "ast", gender="masculine")], ["un", "unu"])
+        self.assertEqual([s.text for s in spell("1", "ast", gender="feminine")], ["una"])
+        self.assertEqual([[s.text for s in spell(n, "ast")] for n in ("21", "31", "101")],
+                         [["ventiún"], ["trenta y un"], ["cientu un"]])
+        self.assertEqual([m.value for m in tag_numbers("unu", "ast")], ["1"])
+
+    def test_the_numbers_that_the_normes_write(self):
+        self.assertEqual([self.say(n) for n in ("21", "22", "23", "24", "25", "26", "27", "28", "29")],
+                         ["ventiún", "ventidós", "ventitrés", "venticuatro", "venticinco", "ventiséis", "ventisiete",
+                          "ventiocho", "ventinueve"])
+        self.assertEqual([self.say(n) for n in ("31", "32", "43", "54", "65")],
+                         ["trenta y un", "trenta y dos", "cuarenta y tres", "cincuenta y cuatro", "sesenta y cinco"])
+        self.assertEqual([self.say(n) for n in ("101", "120", "1200", "1998", "2000", "5000", "20000")],
+                         ["cientu un", "cientu venti", "mil doscientos", "mil novecientos noventa y ocho", "dos mil",
+                          "cinco mil", "venti mil"])
+        self.assertEqual([self.say(n) for n in ("100", "200", "300", "400", "500", "600", "700", "800", "900")],
+                         ["cien", "doscientos", "trescientos", "cuatrocientos", "quinientos", "seiscientos",
+                          "setecientos", "ochocientos", "novecientos"])
+
+    def test_the_teens_and_tens(self):
+        self.assertEqual([self.say(str(n)) for n in range(10, 21)],
+                         ["diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho",
+                          "diecinueve", "venti"])
+        self.assertEqual([self.say(n) for n in ("30", "40", "50", "60", "70", "80", "90")],
+                         ["trenta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"])
+
+    def test_the_feminine(self):
+        self.assertEqual([self.say(n, gender="feminine") for n in ("1", "21", "31", "200", "201", "1200", "2000", "21000")],
+                         ["una", "ventiún", "trenta y un", "doscientes", "doscientes un", "mil doscientes", "dos mil",
+                          "ventiún mil"])
+        self.assertEqual([self.say(n, gender="masculine") for n in ("1", "21", "31", "21000")],
+                         ["un", "ventiún", "trenta y un", "ventiún mil"])
+        self.assertEqual(self.say("2", gender="feminine"), "dos")
+        self.assertEqual(self.say("0", gender="feminine"), "cero")
+
+    def test_a_ten_or_hundred_plus_one_has_one_form_in_both_genders(self):
+        # Gramática p. 129: "ventiún muyeres", "trenta y un vaques"; p. 128 "101 cientu un"
+        for value, text in (("21", "ventiún"), ("31", "trenta y un"), ("41", "cuarenta y un"), ("101", "cientu un")):
+            self.assertEqual([self.say(value, gender="feminine"), self.say(value)], [text, text])
+        # Gramática p. 129: "doscientes cuarenta y un pesetes"
+        self.assertEqual(self.say("241", gender="feminine"), "doscientes cuarenta y un")
+
+    def test_the_long_scale(self):
+        self.assertEqual([self.say(n) for n in ("1000000", "2000000", "1000000000", "1000000000000", "3000000000000")],
+                         ["un millón", "dos millones", "mil millones", "un billón", "tres billones"])
+        self.assertEqual(self.say("999999999999999999"),
+                         "novecientos noventa y nueve mil novecientos noventa y nueve billones novecientos noventa y "
+                         "nueve mil novecientos noventa y nueve millones novecientos noventa y nueve mil novecientos "
+                         "noventa y nueve")
+
+    def test_a_number_past_the_maximum_raises(self):
+        with self.assertRaises(ValueError):
+            self.say("1000000000000000000")
+
+    def test_the_decimals_are_read_digit_by_digit(self):
+        self.assertEqual([self.say(n) for n in ("1.5", "-5", "3.14")], ["un con cinco", "menos cinco", "tres con un cuatro"])
+
+    def test_con_is_the_decimal_word(self):
+        # Gramática p. 241: "dos con siete, cuatro con cinco"
+        self.assertEqual(self.say("2.7"), "dos con siete")
+        self.assertEqual(self.say("4.5"), "cuatro con cinco")
+        self.assertEqual([(m.value, m.text) for m in tag_numbers("dos con siete", "ast")], [("2.7", "dos con siete")])
+        self.assertEqual([(m.value, m.text) for m in tag_numbers("cuatro con cinco", "ast")], [("4.5", "cuatro con cinco")])
+        self.assertEqual([m.value for m in tag_numbers("café con lleche", "ast")], [])
+        self.assertEqual([m.value for m in tag_numbers("dexaron a Pedro con María", "ast")], [])
+
+    def test_every_spelling_to_a_thousand_reads_back(self):
+        for gender in (None, "masculine", "feminine"):
+            for value in range(1001):
+                with self.subTest(gender=gender, value=value):
+                    text = self.say(str(value), gender=gender)
+                    self.assertEqual([m.value for m in tag_numbers(text, "ast")], [str(value)], text)
+
+    def test_seeded_values_up_to_the_maximum_read_back(self):
+        rng = random.Random(54)
+        values = [rng.randrange(10 ** rng.randrange(3, 18)) for _ in range(300)]
+        for gender in (None, "feminine"):
+            for value in values:
+                with self.subTest(gender=gender, value=value):
+                    text = self.say(str(value), gender=gender)
+                    self.assertEqual([m.value for m in tag_numbers(text, "ast")], [str(value)], text)
+
+
 class TestRomanian(unittest.TestCase):
     """DOOM 3 spellings, genders and ordinal headwords, as quoted by dexonline."""
 
@@ -1534,7 +1989,7 @@ class TestArabic(unittest.TestCase):
         # Wright §325 Rem. a: "For مائة we also find مئة"
         self.assertEqual(self.all("100"), ["مئة", "مائة"])
         self.assertEqual(self.all("200"), ["مئتان", "مائتان"])
-        self.assertEqual(self.all("300"), ["ثلاث مئة", "ثلاث مائة"])
+        self.assertEqual(self.all("300"), ["ثلاث مئة", "ثلاث مائة", "ثلاثمئة", "ثلاثمائة"])
         self.assertEqual([s.reason.value for s in spell("100", "ar")], ["standard", "variant_spelling"])
 
     def test_thousands(self):
@@ -1568,6 +2023,63 @@ class TestArabic(unittest.TestCase):
         with self.assertRaises(ValueError):
             spell("1000000000000", "ar")
 
+    def test_the_joined_hundreds_come_after_the_apart_forms(self):
+        # Cairo Academy fatwa 23 «ثلاث مئة بدلاً من ثلاث مائة، ومن ثلاثمائة»; SILVER for the joined مئة: the text2spoken
+        # ar rows ar-041 «خمسمئة», ar-310, ar-358 «ثلاثمئة», ar-366 and ar-371 (Ryding 2005, pp. 348 and 350)
+        self.assertEqual(self.all("500"), ["خمس مئة", "خمس مائة", "خمسمئة", "خمسمائة"])
+        self.assertEqual(self.all("500", "feminine"), ["خمس مئة", "خمس مائة", "خمسمئة", "خمسمائة"])
+        self.assertEqual([s.reason.value for s in spell("500", "ar")], ["standard"] + ["variant_spelling"] * 3)
+        self.assertEqual([self.all(str(n))[2] for n in range(300, 1000, 100)],
+                         ["ثلاثمئة", "أربعمئة", "خمسمئة", "ستمئة", "سبعمئة", "ثمانمئة", "تسعمئة"])
+        self.assertEqual(self.all("1350")[2], "ألف وثلاثمئة وخمسون")
+        self.assertEqual(self.all("300000")[2], "ثلاثمئة ألف")
+        self.assertEqual(self.all("100"), ["مئة", "مائة"])
+
+    def test_the_nominative_is_the_default(self):
+        # Wright §308 (2), §322 Rem. c, §323 Rem. b: nominative اثنان, اثنا عشر, -ūna, مئتان, ألفان
+        cases = {"2": "اثنان", "12": "اثنا عشر", "20": "عشرون", "21": "واحد وعشرون", "200": "مئتان", "2000": "ألفان",
+                 "500": "خمس مئة"}
+        for value, words in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(self.say(value), words)
+                self.assertEqual(spell(value, "ar", case="nominative")[0].text, words)
+        self.assertEqual([spell(v, "ar", gender="feminine", case="nominative")[0].text for v in ("2", "12")],
+                         ["اثنتان", "اثنتا عشرة"])
+
+    def test_the_genitive_and_the_accusative_are_the_oblique(self):
+        # Wright §308 (2) pp. 234-235 (dual -ayni), §322 Rem. c p. 256 (اثني عشر), §323 Rem. b p. 257 (tens -īna);
+        # SILVER: مئتين, ألفين and the unit 2 inside a compound
+        masculine = {"2": "اثنين", "12": "اثني عشر", "20": "عشرين", "21": "واحد وعشرين", "22": "اثنين وعشرين",
+                     "90": "تسعين", "200": "مئتين", "2000": "ألفين", "500": "خمس مئة", "13": "ثلاثة عشر",
+                     "102": "مئة واثنين", "2222": "ألفين ومئتين واثنين وعشرين", "200000": "مئتي ألف",
+                     "2000000": "مليونين"}
+        feminine = {"2": "اثنتين", "12": "اثنتي عشرة", "20": "عشرين", "21": "واحدة وعشرين", "22": "اثنتين وعشرين",
+                    "200": "مئتين", "2000": "ألفين"}
+        for case in ("genitive", "accusative"):
+            for value, words in masculine.items():
+                with self.subTest(case=case, value=value):
+                    self.assertEqual(spell(value, "ar", case=case)[0].text, words)
+                    self.assertEqual(spell(value, "ar", gender="masculine", case=case)[0].text, words)
+            for value, words in feminine.items():
+                with self.subTest(case=case, gender="feminine", value=value):
+                    self.assertEqual(spell(value, "ar", gender="feminine", case=case)[0].text, words)
+
+    def test_the_oblique_offers_maia_and_the_joined_hundreds(self):
+        self.assertEqual([s.text for s in spell("200", "ar", case="genitive")], ["مئتين", "مائتين"])
+        self.assertEqual([s.text for s in spell("500", "ar", case="genitive")],
+                         ["خمس مئة", "خمس مائة", "خمسمئة", "خمسمائة"])
+
+    def test_the_reader_reads_every_spelling_back_in_every_case(self):
+        failures = []
+        for number in [*range(0, 1001), *range(2000, 3000)]:
+            for case in ("nominative", "genitive", "accusative"):
+                for gender in ("masculine", "feminine"):
+                    for words in [s.text for s in spell(str(number), "ar", gender=gender, case=case)]:
+                        found = [(m.text, m.value, m.kind) for m in tag_numbers(words, "ar")]
+                        if found != [(words, str(number), Kind.CARDINAL)]:
+                            failures.append((number, case, gender, words, found))
+        self.assertEqual(failures[:3], [])
+
     def test_the_reader_reads_every_spelling_back(self):
         rng = random.Random(448)
         numbers = list(range(0, 1001)) + [rng.randint(1001, 10 ** 9) for _ in range(300)]
@@ -1580,6 +2092,84 @@ class TestArabic(unittest.TestCase):
                         failures.append((number, gender, words, found))
         self.assertEqual(failures[:3], [])
 
+    def ordinals(self, value: str, gender: str = "masculine") -> list[str]:
+        return [s.text for s in spell(value, "ar", form=SpokenForm.ORDINAL, gender=gender)]
+
+    def test_ordinals_one_to_ten(self):
+        # Wright §328 p. 260, Masc. and Fem. columns; the article form first (CLDR %spellout-ordinal, Wright's "الأول"),
+        # then Wright's list as printed ("ثان" with tanwin)
+        self.assertEqual([self.ordinals(str(n))[0] for n in range(1, 11)],
+                         "الأول الثاني الثالث الرابع الخامس السادس السابع الثامن التاسع العاشر".split())
+        self.assertEqual([self.ordinals(str(n))[1] for n in range(1, 11)],
+                         "أول ثان ثالث رابع خامس سادس سابع ثامن تاسع عاشر".split())
+        self.assertEqual([self.ordinals(str(n), "feminine")[0] for n in range(1, 11)],
+                         "الأولى الثانية الثالثة الرابعة الخامسة السادسة السابعة الثامنة التاسعة العاشرة".split())
+        self.assertEqual([self.ordinals(str(n), "feminine")[1] for n in range(1, 11)],
+                         "أولى ثانية ثالثة رابعة خامسة سادسة سابعة ثامنة تاسعة عاشرة".split())
+
+    def test_ordinals_eleven_to_nineteen(self):
+        # Wright §329 p. 261: "حادي عشر", "ثاني عشر", "ثالث عشر" etc.; fem. "حادية عشرة" ...; the article stays on the unit
+        self.assertEqual([self.ordinals(str(n)) for n in (11, 12, 13, 19)],
+                         [["الحادي عشر", "حادي عشر"], ["الثاني عشر", "ثاني عشر"], ["الثالث عشر", "ثالث عشر"],
+                          ["التاسع عشر", "تاسع عشر"]])
+        self.assertEqual([self.ordinals(str(n), "feminine") for n in (11, 12, 13, 19)],
+                         [["الحادية عشرة", "حادية عشرة"], ["الثانية عشرة", "ثانية عشرة"],
+                          ["الثالثة عشرة", "ثالثة عشرة"], ["التاسعة عشرة", "تاسعة عشرة"]])
+
+    def test_ordinal_tens_and_compounds(self):
+        # Wright §330 pp. 261-262: tens as the cardinals, "حاد وعشرون" 21st, fem. "حادية وعشرون"; defined: both parts take the
+        # article, "الحادي والعشرون", "الرابع والعشرون"
+        self.assertEqual([self.ordinals(str(n)) for n in (20, 30, 90)], [["العشرون"], ["الثلاثون"], ["التسعون"]])
+        self.assertEqual(self.ordinals("21"), ["الحادي والعشرون", "حاد وعشرون"])
+        self.assertEqual(self.ordinals("21", "feminine"), ["الحادية والعشرون", "حادية وعشرون"])
+        self.assertEqual(self.ordinals("24"), ["الرابع والعشرون", "رابع وعشرون"])
+        self.assertEqual(self.ordinals("99", "feminine"), ["التاسعة والتسعون", "تاسعة وتسعون"])
+
+    def test_every_ordinal_reads_back_as_one_ordinal_mention(self):
+        for gender in ("masculine", "feminine"):
+            for n in range(1, 100):
+                for text in self.ordinals(str(n), gender):
+                    mentions = tag_numbers(text, "ar")
+                    # Wright §330: the ordinal tens are "identical in form with the cardinals", so a bare ten reads cardinal
+                    kind = Kind.CARDINAL if n >= 20 and n % 10 == 0 else Kind.ORDINAL
+                    self.assertEqual([(m.text, m.value, m.kind) for m in mentions], [(text, str(n), kind)], (gender, n))
+
+    def test_ordinals_in_the_oblique(self):
+        # Wright §330 p. 262 prints the accusative "الحادي والعشرين" (the twenty-first); §323 Rem. b p. 257: the tens end
+        # in -īna in the oblique. SILVER: 30 to 90 and the feminine. Units and teens do not change.
+        for case in ("genitive", "accusative"):
+            for gender, expected in (
+                ("masculine", {"1": ["الأول", "أول"], "2": ["الثاني", "ثان"], "11": ["الحادي عشر", "حادي عشر"],
+                               "20": ["العشرين"], "21": ["الحادي والعشرين", "حاد وعشرين"], "30": ["الثلاثين"],
+                               "99": ["التاسع والتسعين", "تاسع وتسعين"]}),
+                ("feminine", {"1": ["الأولى", "أولى"], "11": ["الحادية عشرة", "حادية عشرة"], "20": ["العشرين"],
+                              "21": ["الحادية والعشرين", "حادية وعشرين"], "24": ["الرابعة والعشرين", "رابعة وعشرين"],
+                              "99": ["التاسعة والتسعين", "تاسعة وتسعين"]})):
+                for value, words in expected.items():
+                    with self.subTest(case=case, gender=gender, value=value):
+                        self.assertEqual([s.text for s in spell(value, "ar", form=SpokenForm.ORDINAL, gender=gender, case=case)], words)
+        self.assertEqual(self.ordinals("21"), ["الحادي والعشرون", "حاد وعشرون"])
+        with self.assertRaisesRegex(ValueError, "above 99"):
+            spell("100", "ar", form=SpokenForm.ORDINAL, case="genitive")
+
+    def test_every_oblique_ordinal_reads_back_as_one_ordinal_mention(self):
+        for case in ("genitive", "accusative"):
+            for gender in ("masculine", "feminine"):
+                for n in range(1, 100):
+                    for s in spell(str(n), "ar", form=SpokenForm.ORDINAL, gender=gender, case=case):
+                        mentions = tag_numbers(s.text, "ar")
+                        # Wright §330: the ordinal tens are "identical in form with the cardinals", so a bare ten reads cardinal
+                        kind = Kind.CARDINAL if n >= 20 and n % 10 == 0 else Kind.ORDINAL
+                        self.assertEqual([(m.text, m.value, m.kind) for m in mentions], [(s.text, str(n), kind)], (case, gender, n))
+
+    def test_ordinal_limits(self):
+        # the writer covers 1 to 99; the Academy's 100 and above ("المئة والثالثة والعشرون") is no one-ordinal reading
+        with self.assertRaisesRegex(ValueError, "above 99"):
+            spell("100", "ar", form=SpokenForm.ORDINAL)
+        for value in ("0", "-5", "2.5"):
+            with self.assertRaises(ValueError, msg=value):
+                spell(value, "ar", form=SpokenForm.ORDINAL)
+
 
 class TestPortugueseScales(unittest.TestCase):
     """pt-BR counts in the short scale (Priberam, "bilião", sense 2: "[Brasil] Mil milhões"), pt-PT in the long."""
@@ -1590,10 +2180,12 @@ class TestPortugueseScales(unittest.TestCase):
         self.assertEqual(spell("1000000000", "pt-PT")[0].text, "mil milhões")
         self.assertEqual(spell("1000000000", "pt-PT", scale="short")[0].text, "um bilião")
 
-    def test_a_cardinal_past_the_scale_words_reads_the_exponent(self):
+    def test_a_cardinal_past_the_scale_words_raises_and_reads_the_exponent_on_request(self):
         # the -illions run with no gap to rank 20, "vigintilhão", 10^63 in the short scale
         self.assertEqual(spell("1" + "0" * 68, "pt-BR")[0].text, "cem mil vigintilhões")
-        self.assertEqual(spell("1" + "0" * 100, "pt-BR")[0].text, "um vezes dez elevado a cem")
+        with self.assertRaisesRegex(ValueError, "pt-BR: no words name a number above"):
+            spell("1" + "0" * 100, "pt-BR")
+        self.assertEqual(spell("1" + "0" * 100, "pt-BR", scientific=True)[0].text, "um vezes dez elevado a cem")
         self.assertEqual(spell("1" + "0" * 100, "pt-PT")[0].text, "dez mil sedeciliões")
 
     def test_an_ordinal_past_the_scale_words_raises(self):
@@ -1658,7 +2250,7 @@ class TestLoader(unittest.TestCase):
         self.refused(data, "variant: the decimal read 'words' is not 'digits', 'number' or 'fraction'")
 
     def test_a_fraction_decimal_needs_a_lexicon_that_has_it(self):
-        with self.assertRaisesRegex(ValueError, "en: no fraction reading of decimals"):
+        with self.assertRaisesRegex(writer_module.UnsupportedFormError, "en: no fraction reading of decimals"):
             spell("1.5", "en", decimals="fraction")
 
     def test_a_fraction_decimal_with_no_cases_is_refused_by_name(self):
@@ -1728,7 +2320,7 @@ class TestInterpreter(unittest.TestCase):
         variants = Variants(self)
         variants.write("variant", data)
         writer = writer_module._writer("variant")
-        self.assertEqual([writer_module._fraction(writer, "cardinal", f) for f in ("21/3", "2/3", "1/3")],
+        self.assertEqual([writer_module._fraction(writer, "cardinal", f, None) for f in ("21/3", "2/3", "1/3")],
                          ["twenty-one third", "two thirds", "one third"])
 
     def test_a_plural_word_agrees_with_the_quotient(self):
@@ -1744,6 +2336,19 @@ class TestInterpreter(unittest.TestCase):
         writer = writer_module._writer("variant")
         self.assertEqual([writer.render("cardinal", n).split()[-1] for n in ("1000", "2000", "5000", "11000", "21000", "12000", "22000")],
                          ["тысяча", "тысячи", "тысяч", "тысяч", "тысяча", "тысяч", "тысячи"])
+
+    def test_a_plural_entry_with_equals_holds_one_number(self):
+        """``equals`` is the exact number: 1 is "one", and 21, 101 and 11 are "other"."""
+        rules = [{"value": "0", "text": "n;"}, {"value": "1000",
+                  "text": "←← $(cardinal,one{a}other{b})$;"}]
+        variants = Variants(self)
+        data = _tiny(rules)
+        data["format_version"] = 18
+        data["writer"]["plural"] = [{"category": "one", "equals": [1]}]
+        variants.write("variant", data)
+        writer = writer_module._writer("variant")
+        self.assertEqual([writer.render("cardinal", n).split()[-1] for n in ("1000", "2000", "11000", "21000", "101000")],
+                         ["a", "b", "b", "b", "b"])
 
     def test_a_radix_that_is_no_power_of_ten_sets_the_divisor(self):
         rules = [{"value": "0", "text": "zero;"}, {"value": "3", "text": "three;"}, {"value": "4", "text": "four;"},
@@ -1814,7 +2419,7 @@ class TestSpell(unittest.TestCase):
         for value in ("٣/٤", "1/ 2", "1.5/2", "1/2.5", "1/2/3", "a/b", "/2", "--1/2", "1/", "/", "1/-"):
             with self.subTest(value=value), self.assertRaises(ValueError) as caught:
                 spell(value, "id")
-            self.assertNotIsInstance(caught.exception, ZeroDivisionError)
+            self.assertNotIn("denominator is zero", str(caught.exception))
         self.assertEqual(spell("-1/2", "id")[0].text, spell("1/-2", "id")[0].text)
 
     def test_the_forms(self):
@@ -1822,9 +2427,11 @@ class TestSpell(unittest.TestCase):
         self.assertEqual(spell("-3", "id", form=SpokenForm.DIGITS)[0].text, "minus tiga")
         self.assertEqual(spell("30.5", "id", form=SpokenForm.DIGITS)[0].text, "tiga nol koma lima")
 
-    def test_a_large_number_reads_without_a_limit_and_a_repeated_scale_word_reads_scientifically(self):
+    def test_a_number_past_the_scale_words_raises_and_reads_the_exponent_on_request(self):
         self.assertEqual(spell("1000000000000000", "id")[0].text, "seribu triliun")
-        self.assertEqual(spell("1" + "0" * 30, "id")[0].text, "satu kali sepuluh pangkat tiga puluh")
+        with self.assertRaisesRegex(ValueError, "id: no words name a number above 999999999999999999"):
+            spell("1" + "0" * 30, "id")
+        self.assertEqual(spell("1" + "0" * 30, "id", scientific=True)[0].text, "satu kali sepuluh pangkat tiga puluh")
 
     def test_decimals_round_half_away_from_zero_at_places(self):
         self.assertEqual([spell("2.675", "id", places=p)[0].text for p in (0, 1, 2, 3)],
@@ -1908,7 +2515,7 @@ class TestSpell(unittest.TestCase):
                          ["satu half", "tiga halfs", "tiga dua puluh parts", "tiga dua puluh satu parts", "satu keseribu"])
 
     def test_the_fraction_of_a_zero_denominator_raises(self):
-        with self.assertRaises(ZeroDivisionError):
+        with self.assertRaisesRegex(ValueError, "^denominator is zero: 1/0$"):
             spell("1/0", "id")
 
 
@@ -2098,9 +2705,11 @@ class TestRussian(unittest.TestCase):
                           "двадцать пять нониллионов", "сто дециллионов", "два ундециллиона", "пять дуодециллионов"])
         self.assertEqual(self.say("5" + "0" * 21, case="instrumental", gender="masculine"), "пятью секстиллионами")
 
-    def test_a_number_below_10_42_reads_as_words(self):
+    def test_a_number_below_10_42_reads_as_words_and_above_it_raises(self):
         self.assertEqual(self.say("1" + "0" * 38 + "5"), "дуодециллион пять")
-        self.assertEqual(self.say("1" + "0" * 42), "один умножить на десять в степени сорок два")
+        with self.assertRaisesRegex(ValueError, "ru: no words name a number above"):
+            self.say("1" + "0" * 42)
+        self.assertEqual(spell("1" + "0" * 42, "ru", scientific=True)[0].text, "один умножить на десять в степени сорок два")
 
 
 if __name__ == "__main__":

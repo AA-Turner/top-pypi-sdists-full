@@ -91,7 +91,8 @@ def sync_detailed(
     """ResumeJob
 
     Resumes a paused job, so the scheduler starts it again. The first run after resuming covers
-    the whole period the job was paused for. Idempotent.
+    the whole period the job was paused for. An externally controlled job answers 409 with
+    `externally_controlled`. Idempotent.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -127,7 +128,8 @@ def sync(
     """ResumeJob
 
     Resumes a paused job, so the scheduler starts it again. The first run after resuming covers
-    the whole period the job was paused for. Idempotent.
+    the whole period the job was paused for. An externally controlled job answers 409 with
+    `externally_controlled`. Idempotent.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -158,7 +160,8 @@ async def asyncio_detailed(
     """ResumeJob
 
     Resumes a paused job, so the scheduler starts it again. The first run after resuming covers
-    the whole period the job was paused for. Idempotent.
+    the whole period the job was paused for. An externally controlled job answers 409 with
+    `externally_controlled`. Idempotent.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -192,7 +195,8 @@ async def asyncio(
     """ResumeJob
 
     Resumes a paused job, so the scheduler starts it again. The first run after resuming covers
-    the whole period the job was paused for. Idempotent.
+    the whole period the job was paused for. An externally controlled job answers 409 with
+    `externally_controlled`. Idempotent.
 
     Requires the developer role (or higher) in the workspace.
 

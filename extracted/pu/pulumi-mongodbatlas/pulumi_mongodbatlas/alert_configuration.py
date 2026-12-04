@@ -493,11 +493,13 @@ class AlertConfiguration(pulumi.CustomResource):
 
         ## Import
 
-        Alert Configuration can be imported using the `project_id-alert_configuration_id`, e.g.
+        Alert Configuration can be imported using project ID and alert configuration ID, in the format `{project_id}/{alert_configuration_id}`.
 
         ```sh
-        $ pulumi import mongodbatlas:index/alertConfiguration:AlertConfiguration test 5d0f1f74cf09a29120e123cd-5d0f1f74cf09a29120e1fscg
+        $ pulumi import mongodbatlas:index/alertConfiguration:AlertConfiguration test 5d0f1f74cf09a29120e123cd/5d0f1f74cf09a29120e1fscg
         ```
+
+        The legacy `{project_id}-{alert_configuration_id}` format is still accepted but deprecated.
 
         **NOTE**: Third-party notifications will not contain their respective credentials as these are sensitive attributes. If you wish to perform updates on these notifications without providing the original credentials, the corresponding `notifier_id` attribute must be provided instead.
 
@@ -678,11 +680,13 @@ class AlertConfiguration(pulumi.CustomResource):
 
         ## Import
 
-        Alert Configuration can be imported using the `project_id-alert_configuration_id`, e.g.
+        Alert Configuration can be imported using project ID and alert configuration ID, in the format `{project_id}/{alert_configuration_id}`.
 
         ```sh
-        $ pulumi import mongodbatlas:index/alertConfiguration:AlertConfiguration test 5d0f1f74cf09a29120e123cd-5d0f1f74cf09a29120e1fscg
+        $ pulumi import mongodbatlas:index/alertConfiguration:AlertConfiguration test 5d0f1f74cf09a29120e123cd/5d0f1f74cf09a29120e1fscg
         ```
+
+        The legacy `{project_id}-{alert_configuration_id}` format is still accepted but deprecated.
 
         **NOTE**: Third-party notifications will not contain their respective credentials as these are sensitive attributes. If you wish to perform updates on these notifications without providing the original credentials, the corresponding `notifier_id` attribute must be provided instead.
 
@@ -794,6 +798,34 @@ class AlertConfiguration(pulumi.CustomResource):
         __props__.__dict__["threshold_config"] = threshold_config
         __props__.__dict__["updated"] = updated
         return AlertConfiguration(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            alert_configuration_id: pulumi.Input[Optional[_builtins.str]] = None,
+            created: pulumi.Input[Optional[_builtins.str]] = None,
+            enabled: pulumi.Input[Optional[_builtins.bool]] = None,
+            event_type: pulumi.Input[Optional[_builtins.str]] = None,
+            matchers: pulumi.Input[Optional[Sequence[pulumi.Input[Union['AlertConfigurationMatcherArgs', 'AlertConfigurationMatcherArgsDict', 'outputs.AlertConfigurationMatcher']]]]] = None,
+            metric_threshold_config: pulumi.Input[Optional[Union['AlertConfigurationMetricThresholdConfigArgs', 'AlertConfigurationMetricThresholdConfigArgsDict', 'outputs.AlertConfigurationMetricThresholdConfig']]] = None,
+            notifications: pulumi.Input[Optional[Sequence[pulumi.Input[Union['AlertConfigurationNotificationArgs', 'AlertConfigurationNotificationArgsDict', 'outputs.AlertConfigurationNotification']]]]] = None,
+            project_id: pulumi.Input[Optional[_builtins.str]] = None,
+            severity_override: pulumi.Input[Optional[_builtins.str]] = None,
+            threshold_config: pulumi.Input[Optional[Union['AlertConfigurationThresholdConfigArgs', 'AlertConfigurationThresholdConfigArgsDict', 'outputs.AlertConfigurationThresholdConfig']]] = None,
+            updated: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["alertConfigurationId"] = alert_configuration_id
+        __props__["created"] = created
+        __props__["enabled"] = enabled
+        __props__["eventType"] = event_type
+        __props__["matchers"] = matchers
+        __props__["metricThresholdConfig"] = metric_threshold_config
+        __props__["notifications"] = notifications
+        __props__["projectId"] = project_id
+        __props__["severityOverride"] = severity_override
+        __props__["thresholdConfig"] = threshold_config
+        __props__["updated"] = updated
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/alertConfiguration:AlertConfiguration', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="alertConfigurationId")

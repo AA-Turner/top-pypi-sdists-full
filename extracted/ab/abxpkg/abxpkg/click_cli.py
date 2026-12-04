@@ -3,26 +3,26 @@ from __future__ import annotations
 import json
 import logging as py_logging
 import os
-import platform
 import re
 import shlex
 import shutil
 import sys
-import tomllib
 from contextlib import contextmanager
 from dataclasses import dataclass, fields, replace
-from importlib import metadata
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import rich_click as click
+# The options use Click's standard parsing behavior. Keep Rich on the command
+# renderer without constructing its unused per-option presentation metadata.
+import click
+from rich_click import RichGroup
 from rich.highlighter import ReprHighlighter
 from rich.logging import RichHandler
 from rich.text import Text
 from rich.theme import Theme
 
-from .base_types import DEFAULT_ABXPKG_LIB_DIR
+from .config import default_abxpkg_lib_dir
 from .exceptions import ABXPkgError, BinProviderUnavailableError
 from .logging import (
     RICH_INSTALLED,
@@ -54,6 +54,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 _INITIAL_ENV = dict(os.environ)
+# Keep the existing CLI constant, using the same platform-directory resolver
+# as base_types without importing its Pydantic validators for help alone.
+DEFAULT_ABXPKG_LIB_DIR = default_abxpkg_lib_dir()
 
 
 @dataclass(slots=True)
@@ -213,9 +216,16 @@ def parse_script_metadata(
 
 
 def get_package_version() -> str:
+    # Distribution discovery is only needed for the version report; importing
+    # it for every install also loads email and archive readers before any work.
+    from importlib import metadata
+
     try:
         return metadata.version("abxpkg")
     except metadata.PackageNotFoundError:
+        # TOML parsing is only needed for an unpackaged source checkout.
+        import tomllib
+
         pyproject_path = Path(__file__).resolve().parent.parent / "pyproject.toml"
         with pyproject_path.open("rb") as pyproject_file:
             project = tomllib.load(pyproject_file)
@@ -777,6 +787,8 @@ def list_cached_binaries(
 
 
 def version_report(options: CliOptions):
+    import platform
+
     from . import ALL_PROVIDER_NAMES, EnvProvider
     from .binprovider import DEFAULT_ENV_PATH, BinProvider
 
@@ -1818,6 +1830,7 @@ def clear_lib_dir(lib_dir: Path) -> None:
 
 
 @click.group(
+    cls=RichGroup,
     context_settings={"help_option_names": ["-h", "--help"]},
     invoke_without_command=True,
 )

@@ -31,6 +31,7 @@ from typing import (
     cast,
     get_args,
     overload,
+    override,
 )
 
 import numpy as np
@@ -58,11 +59,6 @@ from pymatgen.core.units import Length, Mass
 from pymatgen.util.coord import all_distances, get_angle, lattice_points_in_supercell
 from pymatgen.util.due import Doi, due
 from pymatgen.util.misc import is_np_dict_equal
-
-try:
-    from typing import override  # Python 3.12+
-except ImportError:
-    from typing_extensions import override  # Python 3.11
 
 if TYPE_CHECKING:
     import moyopy
@@ -95,34 +91,26 @@ FileFormats: TypeAlias = Literal[
 ]
 
 
-def _all_sites_in(sites: Sequence[Site], others: Sequence[Site]) -> bool:
-    """Equivalent to ``all(site in others for site in sites)``, but in O(N log N) instead of O(N^2).
+def _candidate_matches(sites: Sequence[Site], others: Sequence[Site]) -> list[list[int]] | None:
+    """For each site, the indices of the sites in others that could be equal to it, or None if the coordinates
+    can't be used to narrow them down.
 
-    Site equality requires np.allclose Cartesian coords, so each site is only compared (with ==, as
-    ``in`` does) against the sites of ``others`` found within a generous coordinate tolerance by a cKDTree.
-
-    Args:
-        sites: Sites that must all be present in others.
-        others: Sites to search.
-
-    Returns:
-        bool: True if every site in sites is equal to (or is) some site in others.
+    Site equality requires np.allclose Cartesian coords, so only the sites of ``others`` found within a
+    generous coordinate tolerance by a cKDTree can be equal. Sites at (nearly) the same position are all
+    candidates for each other, so with many of them the search tends towards O(N^2) again.
     """
-    # Brute force is faster for a few sites
-    if len(sites) <= 4:
-        return all(site in others for site in sites)
     try:
         coords = np.array([site.coords for site in sites], dtype=np.float64)
         other_coords = np.array([site.coords for site in others], dtype=np.float64)
     except (AttributeError, TypeError, ValueError):
-        coords = other_coords = np.empty(0)
+        return None
     if (
         len(others) == 0
         or coords.shape != (len(sites), 3)
         or other_coords.shape != (len(others), 3)
         or not (np.isfinite(coords).all() and np.isfinite(other_coords).all())
     ):
-        return all(site in others for site in sites)
+        return None
 
     from scipy.spatial import cKDTree
 
@@ -132,11 +120,49 @@ def _all_sites_in(sites: Sequence[Site], others: Sequence[Site]) -> bool:
         getattr(cls, "position_atol", Site.position_atol) for cls in {Site, *map(type, sites), *map(type, others)}
     )
     radii = 2 * (atol + 1e-5 * np.abs(coords).max(axis=1))
-    candidates = cKDTree(other_coords).query_ball_point(coords, radii, p=np.inf)
+    return cKDTree(other_coords).query_ball_point(coords, radii, p=np.inf)
+
+
+def _all_sites_in(sites: Sequence[Site], others: Sequence[Site]) -> bool:
+    """Equivalent to ``all(site in others for site in sites)``, but in O(N log N) instead of O(N^2).
+
+    Each site is only compared (with ==, as ``in`` does) against the sites of ``others`` that
+    _candidate_matches finds for it (so it is O(N^2) again if most sites coincide).
+
+    Args:
+        sites: Sites that must all be present in others.
+        others: Sites to search.
+
+    Returns:
+        bool: True if every site in sites is equal to (or is) some site in others.
+    """
+    # Brute force is faster for a few sites
+    if len(sites) <= 4 or (candidates := _candidate_matches(sites, others)) is None:
+        return all(site in others for site in sites)
     return all(
         any(others[idx] is site or others[idx] == site for idx in cand)
         for site, cand in zip(sites, candidates, strict=True)
     )
+
+
+def _site_indices(sites: Sequence[Site], others: Sequence[Site]) -> list[int]:
+    """Equivalent to ``[others.index(site) for site in sites]``, but in O(N log N) instead of O(N^2)
+    (unless most sites coincide, see _candidate_matches).
+
+    Raises:
+        ValueError: If a site is not in others.
+    """
+    # Brute force is faster for a few sites
+    if len(sites) <= 4 or (candidates := _candidate_matches(sites, others)) is None:
+        return [others.index(site) for site in sites]
+    indices = []
+    for site, cand in zip(sites, candidates, strict=True):
+        # The first equal site, as index() gives
+        idx = next((idx for idx in sorted(cand) if others[idx] is site or others[idx] == site), None)
+        if idx is None:
+            raise ValueError(f"{site!r} is not in others")
+        indices.append(idx)
+    return indices
 
 
 class Neighbor(Site):
@@ -3283,10 +3309,16 @@ class IStructure(SiteCollection[PeriodicSite], MSONable):
             symprec (float): Tolerance for symmetry determination. Defaults to 0.01 A.
             **kwargs: Additional arguments passed to the respective backend's constructor.
                 For spglib, these are passed to SpacegroupAnalyzer (e.g. symprec, angle_tolerance).
-                For moyopy, these are passed to MoyoDataset constructor.
+                For moyopy, these are passed to MoyoDataset constructor. The setting defaults to
+                moyopy.Setting.spglib() so that both backends choose the same Hall setting; pass
+                setting=moyopy.Setting.standard() for the ITA standard setting.
 
         Returns:
-            MoyoDataset | SpglibDataset: Symmetry dataset from the chosen backend.
+            dict | MoyoDataset | SpglibDataset: The raw symmetry dataset from the chosen backend if
+                return_raw_dataset, else a dict with the keys "hall_number", "number", "international" (short
+                Hermann-Mauguin symbol), "site_symmetry_symbols", "wyckoffs", "orbits" and "std_origin_shift". All
+                but "std_origin_shift" agree between backends; the origin of the standardized cell is only unique up
+                to the symmetry-equivalent choices, and the backends may pick different ones.
 
         Raises:
             ImportError: If the requested backend is not installed.
@@ -3305,6 +3337,7 @@ class IStructure(SiteCollection[PeriodicSite], MSONable):
 
             # Convert structure to MoyoDataset format
             moyo_cell = moyopy.interface.MoyoAdapter.from_structure(cast("Structure", self))
+            kwargs.setdefault("setting", moyopy.Setting.spglib())
             dataset = moyopy.MoyoDataset(cell=moyo_cell, symprec=symprec, **kwargs)
 
         else:
@@ -3323,9 +3356,10 @@ class IStructure(SiteCollection[PeriodicSite], MSONable):
             dictdata["orbits"] = dataset.crystallographic_orbits
             dictdata["std_origin_shift"] = dataset.origin_shift
         else:
-            from pymatgen.symmetry.groups import SpaceGroup
+            from moyopy import HallSymbolEntry
 
-            dictdata["international"] = SpaceGroup.from_int_number(dataset.number).symbol
+            # Short HM symbol of the Hall setting, in spglib's spelling ("P 2_1/c" -> "P2_1/c")
+            dictdata["international"] = HallSymbolEntry(dataset.hall_number).hm_short.replace(" ", "")
             dictdata["orbits"] = dataset.orbits
             dictdata["std_origin_shift"] = dataset.std_origin_shift
 

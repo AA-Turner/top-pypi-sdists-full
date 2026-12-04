@@ -15,6 +15,15 @@ class PermissionsApiMock:
         self.mock_list_resource_permissions = MagicMock()
         self.mock_list_resource_roles = MagicMock()
         self.mock_list_resource_roles_for_type = MagicMock()
+        self.mock_patch_elevated_user_role = MagicMock()
+        self.mock_patch_elevated_user_role_merge = MagicMock()
+        self.mock_patch_elevated_user_role_json = MagicMock()
+        self.mock_patch_resource_permission = MagicMock()
+        self.mock_patch_resource_permission_merge = MagicMock()
+        self.mock_patch_resource_permission_json = MagicMock()
+        self.mock_patch_resource_role = MagicMock()
+        self.mock_patch_resource_role_merge = MagicMock()
+        self.mock_patch_resource_role_json = MagicMock()
         self.mock_replace_elevated_user_role = MagicMock()
         self.mock_replace_resource_permission = MagicMock()
         self.mock_replace_resource_role = MagicMock()
@@ -90,6 +99,60 @@ class PermissionsApiMock:
         This method mocks the original api PermissionsApi.list_resource_roles_for_type with MagicMock.
         """
         return self.mock_list_resource_roles_for_type(self, *args, **kwargs)
+
+    def patch_elevated_user_role(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_elevated_user_role with MagicMock.
+        """
+        return self.mock_patch_elevated_user_role(self, *args, **kwargs)
+
+    def patch_elevated_user_role_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_elevated_user_role_merge with MagicMock.
+        """
+        return self.mock_patch_elevated_user_role_merge(self, *args, **kwargs)
+
+    def patch_elevated_user_role_json(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_elevated_user_role_json with MagicMock.
+        """
+        return self.mock_patch_elevated_user_role_json(self, *args, **kwargs)
+
+    def patch_resource_permission(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_resource_permission with MagicMock.
+        """
+        return self.mock_patch_resource_permission(self, *args, **kwargs)
+
+    def patch_resource_permission_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_resource_permission_merge with MagicMock.
+        """
+        return self.mock_patch_resource_permission_merge(self, *args, **kwargs)
+
+    def patch_resource_permission_json(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_resource_permission_json with MagicMock.
+        """
+        return self.mock_patch_resource_permission_json(self, *args, **kwargs)
+
+    def patch_resource_role(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_resource_role with MagicMock.
+        """
+        return self.mock_patch_resource_role(self, *args, **kwargs)
+
+    def patch_resource_role_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_resource_role_merge with MagicMock.
+        """
+        return self.mock_patch_resource_role_merge(self, *args, **kwargs)
+
+    def patch_resource_role_json(self, *args, **kwargs):
+        """
+        This method mocks the original api PermissionsApi.patch_resource_role_json with MagicMock.
+        """
+        return self.mock_patch_resource_role_json(self, *args, **kwargs)
 
     def replace_elevated_user_role(self, *args, **kwargs):
         """

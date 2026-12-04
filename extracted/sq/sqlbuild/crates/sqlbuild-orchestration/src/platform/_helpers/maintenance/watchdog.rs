@@ -1,14 +1,17 @@
-//! Health scanning releases the writer lock between location and trigger pages.
+//! Health scanning releases the writer lock between location, stalled work and trigger pages.
 
 use chrono::TimeDelta;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::health::models::ServerHealth;
 use crate::platform::_helpers::health::observations::observe;
 use crate::platform::_helpers::health::problems::calendar_low;
 use crate::platform::_helpers::location::liveness::{
     observe_failing_locations, scan_location_page,
 };
+use crate::platform::constants::STALLED_WORK_PAGE;
+use crate::platform::main::work::fail_stalled_work::fail_stalled_work;
 use crate::platform::models::{InstallationHealth, PlatformEvent, WatchdogTrigger};
 use crate::store::errors::ControlError;
 use crate::store::main::begin::begin;
@@ -21,7 +24,7 @@ use crate::store::models::{
 
 pub(crate) async fn scan_health(
     store: &ControlStore,
-    replica_id: Uuid,
+    server: &ServerHealth,
     shutdown: &watch::Receiver<bool>,
 ) -> Result<(), ControlError> {
     let transaction = begin(store, TransactionMode::Write).await?;
@@ -56,6 +59,15 @@ pub(crate) async fn scan_health(
     if !*shutdown.borrow() {
         observe_failing_locations(store, health.installation_id).await?;
     }
+    while !*shutdown.borrow() {
+        let (transaction, failed) =
+            fail_stalled_work(begin(store, TransactionMode::Write).await?, None).await?;
+        commit(transaction).await?;
+        if i64::try_from(failed).unwrap_or(i64::MAX) < STALLED_WORK_PAGE {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
     let mut after = None;
     while !*shutdown.borrow() {
         after = scan_trigger_page(store, health.installation_id, after).await?;
@@ -67,6 +79,7 @@ pub(crate) async fn scan_health(
     if *shutdown.borrow() {
         return Ok(());
     }
+    let scheduler = server.state().scheduler.is_some();
     let transaction = begin(store, TransactionMode::Write).await?;
     let (transaction, store_bytes) = store_bytes(transaction).await?;
     commit(
@@ -75,8 +88,10 @@ pub(crate) async fn scan_health(
             health.installation_id,
             (
                 PlatformEvent::Heartbeat {
-                    replica_id,
+                    replica_id: server.server_id,
                     store_bytes,
+                    scheduler: Some(scheduler),
+                    version: Some(server.version.clone()),
                 },
                 None,
             ),

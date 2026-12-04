@@ -8,7 +8,9 @@ from .chat_client_preview import ChatClientPreview
 from .no_contactar import NoContactar  # noqa: F401
 from .marcas_de_meta import MarcaDeMeta
 from ..utils.types.serializer_type import SerializerType
+from ..utils.types.identifier import StrObjectId
 from ..whatsapp.portfolio_bsuid import PortfolioBsuid
+from ..instagram.identity import InstagramIdentity
 
 
 class Client(CompanyAssetModel):
@@ -31,6 +33,7 @@ class Client(CompanyAssetModel):
     username: Optional[str] = Field(default=None, description="Username de WhatsApp — display-only, mutable; NUNCA se usa como clave")
     bsuids: List[PortfolioBsuid] = Field(default_factory=list, description="One BSUID per business portfolio (multi-account). `user_id` keeps the default account's one for older readers")
     parent_bsuids: List[str] = Field(default_factory=list, description="Parent BSUIDs of enrolled portfolios")
+    instagram: Optional[InstagramIdentity] = Field(default=None, description="Who the person is on Instagram (account + IGSID). None = not an Instagram contact. Never written as null")
     name: str
     country: Optional[str] = Field(default=None)
     email: Optional[str] = Field(default=None)
@@ -79,14 +82,25 @@ class Client(CompanyAssetModel):
             for name in ("bsuids", "parent_bsuids"):
                 if not getattr(self, name):
                     dump.pop(name, None)
+            # Instagram: the identity with its dates as dates; a WhatsApp contact's document stays as it was.
+            if self.instagram is None:
+                dump.pop("instagram", None)
+            else:
+                dump["instagram"] = self.instagram.to_document()
         return dump
 
     def get_waid(self) -> Optional[str]:
         return self.waid
 
     def get_identity(self) -> Optional[str]:
-        """Con qué se le escribe: el teléfono si lo hay, si no el BSUID."""
+        """Con qué se le escribe por WhatsApp: el teléfono si lo hay, si no el BSUID."""
         return self.waid or self.user_id
+
+    def instagram_identity_for(self, account_id: StrObjectId) -> Optional[InstagramIdentity]:
+        """The person's identity on that Instagram account (the IGSID is scoped to the account)."""
+        if self.instagram is not None and self.instagram.account_id == account_id:
+            return self.instagram
+        return None
 
     def get_user_id(self) -> Optional[str]:
         return self.user_id

@@ -52,6 +52,19 @@ class ExposedPort:
 
 
 @dataclass
+class SharedFilesystemMount:
+    """A workspace shared filesystem mounted in a sandbox.
+
+    The first sandbox to use a name creates the filesystem; later sandboxes in
+    the workspace that use the same name share it. mount_path is an absolute
+    path in the sandbox, such as ``/data``.
+    """
+
+    name: str
+    mount_path: str
+
+
+@dataclass
 class Sandbox:
     """A sandbox as returned by create, from_id, and list."""
 
@@ -70,6 +83,7 @@ class Sandbox:
     # The ports reachable from the internet. list does not return them, so a
     # sandbox from list always has an empty list.
     exposed_ports: list[ExposedPort] = field(default_factory=list)
+    shared_filesystems: list[SharedFilesystemMount] = field(default_factory=list)
 
 
 @dataclass
@@ -79,7 +93,8 @@ class SandboxWaitOptions:
     timeout_seconds bounds the whole wait, including status checks. None uses
     the default: 60 seconds for a sandbox, 5 minutes for a snapshot.
     interval_seconds is the first delay between checks. It doubles after each
-    check, up to 2 seconds or interval_seconds, whichever is longer.
+    check, up to 2 seconds or interval_seconds, whichever is longer. A sandbox
+    wait keeps it fixed for the first 2 seconds before doubling.
     """
 
     timeout_seconds: float | None = None

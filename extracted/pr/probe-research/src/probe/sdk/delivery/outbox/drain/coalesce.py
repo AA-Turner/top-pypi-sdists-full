@@ -469,7 +469,9 @@ def _send_samples(client, items) -> None:
         unstorable.validate_nuls(op.get("body"), path=op.get("path", ""), method="POST")
     head = items[0][1]
     body = gate_samples_body(client, "POST", head["path"], merge_sample_bodies([op["body"] for _, op in items]))
-    client.transport.request("POST", head["path"], json_body=body, **build_async_ack_kwargs(client))
+    attempts = max(_attempts(op) for _, op in items)  # one past its resends goes without the ask, so all of them do
+    kwargs = build_samples_kwargs(client, "POST", head["path"], attempts, build_async_ack_kwargs(client))
+    client.transport.request("POST", head["path"], json_body=body, **kwargs)
 
 
 def _send_merged(client, items):
@@ -490,5 +492,5 @@ from probe.sdk.delivery.ops.ignored_points import record_ignored  # noqa: E402 -
 from probe.sdk.delivery.ops.ingest_queue import build_async_ack_kwargs  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _execute  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.op_handler import gate_samples_body  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.op_handler import build_samples_kwargs, gate_samples_body  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _attempts, _is_uuid, _queued_bucket  # noqa: E402 -- pieces need each other; the front door loads this one first

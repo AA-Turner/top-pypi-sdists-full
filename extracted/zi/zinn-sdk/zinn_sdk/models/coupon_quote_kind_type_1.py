@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class CouponQuoteKindType1(StrEnum):
+    BONUS = "bonus"
     FIXED = "fixed"
     PERCENT = "percent"
 

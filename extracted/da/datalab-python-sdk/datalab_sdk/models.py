@@ -10,6 +10,7 @@ import base64
 import warnings
 
 from datalab_sdk._output_names import output_file
+from datalab_sdk._result_dict import _ResultDict
 
 
 @dataclass
@@ -332,8 +333,11 @@ class AgentOptions:
 
 
 @dataclass
-class ConversionResult:
+class ConversionResult(_ResultDict):
     """Result from document conversion"""
+
+    _BASE64_FIELDS = ("images",)
+    _BLOCK_TREE_FIELDS = ("json", "chunks")
 
     success: bool
     output_format: str
@@ -434,7 +438,7 @@ class UploadedFileMetadata:
 
 
 @dataclass
-class OCRResult:
+class OCRResult(_ResultDict):
     """Result from OCR processing"""
 
     success: bool
@@ -489,12 +493,14 @@ class OCRResult:
 
 
 @dataclass
-class RedactResult:
+class RedactResult(_ResultDict):
     """Redacted PDF and verification report.
 
     A completed request can return success=False and an available PDF.
     Inspect verdict and failing_checks before using or sharing the PDF.
     """
+
+    _BASE64_FIELDS = ("output_base64",)
 
     status: str
     success: Optional[bool] = None
@@ -527,8 +533,10 @@ class RedactResult:
 
 
 @dataclass
-class FormFillingResult:
+class FormFillingResult(_ResultDict):
     """Result from form filling"""
+
+    _BASE64_FIELDS = ("output_base64",)
 
     status: str
     success: Optional[bool] = None
@@ -592,8 +600,10 @@ class FormFillingResult:
 
 
 @dataclass
-class CreateDocumentResult:
+class CreateDocumentResult(_ResultDict):
     """Result from document creation (/create-document endpoint)"""
+
+    _BASE64_FIELDS = ("output_base64",)
 
     status: str
     success: Optional[bool] = None
@@ -623,8 +633,11 @@ class CreateDocumentResult:
 
 
 @dataclass
-class AgentResult:
+class AgentResult(_ResultDict):
     """Result from an open-beta published agent processor run (/agent endpoint)"""
+
+    _BASE64_FIELDS = ("images", "accessible_pdf")
+    _BLOCK_TREE_FIELDS = ("json", "chunks")
 
     status: str
     success: Optional[bool] = None
@@ -691,7 +704,7 @@ class AgentResult:
 
 
 @dataclass
-class FormFieldsResult:
+class FormFieldsResult(_ResultDict):
     """Result from fillable field detection (/form-fields endpoint)
 
     Each page is a dict with 'page', 'fields' and 'error' keys. Each field
@@ -705,6 +718,8 @@ class FormFieldsResult:
     of each block that holds a field. 'text_error' is set when the page text
     could not be read; the fields are still returned.
     """
+
+    _BLOCK_TREE_FIELDS = ("json",)
 
     status: str
     success: Optional[bool] = None
@@ -758,7 +773,7 @@ class ExtractionSchemaSuggestions:
 
 
 @dataclass
-class FileResult:
+class FileResult(_ResultDict):
     """Lightweight result returned when stream_response_to is used.
     The full JSON response is written directly to disk at output_path, and
     the parsed result is never built in memory. While a poll response
@@ -785,6 +800,61 @@ class FileResult:
     versions: Optional[Union[Dict[str, Any], str]] = None
     runtime: Optional[float] = None
     cost_breakdown: Optional[Dict[str, Any]] = None
+
+
+@dataclass
+class SubmittedRequest:
+    """A document request the API accepted, returned by the submit_* methods.
+
+    The request runs on the server and is charged. Pass check_url to
+    check_status() to see whether it has finished, then to get_result() to
+    download the result. All fields are plain values, so the object can be
+    stored or sent to another process with dataclasses.asdict().
+
+    Attributes:
+        request_id: The request's ID.
+        check_url: The URL that returns the request's status and result.
+        checkpoint_reused: True when the API reused a checkpoint from an
+            earlier run of the same file. Only the submission response says
+            this, so get_result() results do not.
+    """
+
+    request_id: str
+    check_url: str
+    checkpoint_reused: Optional[bool] = None
+
+
+@dataclass
+class RequestStatus:
+    """The state of a document request at one check, from check_status().
+
+    It never holds the result: call get_result() once done is True.
+
+    Attributes:
+        request_id: The request's ID.
+        check_url: The URL that was checked.
+        status: The status the API reported, for example "processing" or
+            "complete".
+        success: Once done, whether the request succeeded. The API reports
+            most processing failures as a finished request with
+            success=False. None while the request runs, and None when an
+            API version without status-only responses sent a large result
+            first; then check result.success after get_result().
+        error: Once done, the error message of a request that failed.
+        progress_percent: The estimated progress (0-100), when the API sends it.
+    """
+
+    request_id: str
+    check_url: str
+    status: str
+    success: Optional[bool] = None
+    error: Optional[str] = None
+    progress_percent: Optional[int] = None
+
+    @property
+    def done(self) -> bool:
+        """True once the request has finished, whether or not it succeeded."""
+        return self.status == "complete"
 
 
 # --- Extraction Schema models ---
@@ -859,7 +929,7 @@ class PipelineVersion:
 
 
 @dataclass
-class PipelineExecutionStepResult:
+class PipelineExecutionStepResult(_ResultDict):
     """Status of a single step within a pipeline execution"""
 
     step_index: int
@@ -877,7 +947,7 @@ class PipelineExecutionStepResult:
 
 
 @dataclass
-class PipelineExecution:
+class PipelineExecution(_ResultDict):
     """Result from pipeline execution"""
 
     execution_id: str  # pex_XXXXX
@@ -951,7 +1021,7 @@ class ComparisonVariant:
 
 
 @dataclass
-class ComparisonDocumentResult:
+class ComparisonDocumentResult(_ResultDict):
     """One document's result for one variant of a comparison (open beta).
 
     `share` is this variant's share of the decided places (won / decided) on
@@ -971,7 +1041,7 @@ class ComparisonDocumentResult:
 
 
 @dataclass
-class ComparisonFile:
+class ComparisonFile(_ResultDict):
     """One file of a comparison, with its comparison status (open beta)."""
 
     file_id: int
@@ -983,7 +1053,7 @@ class ComparisonFile:
 
 
 @dataclass
-class ComparisonVariantResult:
+class ComparisonVariantResult(_ResultDict):
     """One variant's settings and result in a comparison (open beta; the API may change).
 
     `share` is this variant's share of the decided places (won / decided)
@@ -1019,7 +1089,7 @@ class ComparisonVariantResult:
 
 
 @dataclass
-class Comparison:
+class Comparison(_ResultDict):
     """Status and results of a comparison of pipeline variants (open beta; the API may change)."""
 
     comparison_id: int
@@ -1043,7 +1113,7 @@ class Comparison:
 
 
 @dataclass
-class ComparisonList:
+class ComparisonList(_ResultDict):
     """A page of the team's comparisons, newest first (open beta; the API may change)."""
 
     comparisons: List[Comparison] = field(default_factory=list)
@@ -1056,7 +1126,7 @@ class ComparisonList:
 
 
 @dataclass
-class ComparisonDifference:
+class ComparisonDifference(_ResultDict):
     """One place where a comparison's variants read a document differently (open beta).
 
     `verdict` is "decided", "none", "unclear" or "ignored". `decided_by` is
@@ -1080,7 +1150,7 @@ class ComparisonDifference:
 
 
 @dataclass
-class ComparisonField:
+class ComparisonField(_ResultDict):
     """A comparison of Extract: one compared field and each variant's value, equal or not (open beta).
 
     `values` follows ComparisonDifferences.variant_names. An empty string means no value.
@@ -1092,7 +1162,7 @@ class ComparisonField:
 
 
 @dataclass
-class ComparisonDifferences:
+class ComparisonDifferences(_ResultDict):
     """Where a comparison's variants read one document differently (open beta; the API may change)."""
 
     file_id: int

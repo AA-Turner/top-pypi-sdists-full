@@ -20,6 +20,7 @@ from probe.sdk.run.samples.points import (
     get_optimizer_step, to_float,
 )
 
+from ..._rl_owner import flush_worker_points
 from .loss import ROW_FIELD, ReductionWatch, get_own_mask, get_row_shares
 from .plan import MEGATRON_CRITIC_REASON
 from .training import (
@@ -200,6 +201,7 @@ class SkyrlCriticTraining:
                                            reported_loss=to_float((getattr(output, "metrics", None) or {})
                                                                   .get("critic_loss")))  # fmt: skip
         self.sender.send(opened.log.place.step, opened.log.place.update, rows, records)
+        flush_worker_points(self.sender)  # on disk before Ray can stop this worker (D30)
 
 
 def get_critic_unsupported_reason(worker: Any) -> str | None:

@@ -48,14 +48,17 @@ class FrameRange:
 
 def frame_align(kept: list[Span], fps: int, total_frames: int) -> list[FrameRange]:
     """Kept ranges on the frame grid: start rounded down, end rounded up,
-    clamped to the recording, overlaps merged, empty ranges dropped."""
+    clamped to the recording, overlaps merged, empty ranges dropped. The list
+    order is the OUTPUT order (VID1-15: passages may play out of the
+    recording's order), so a range is merged into the one before it only
+    when it also starts inside or right after it in the recording."""
     out: list[FrameRange] = []
     for span in kept:
         first = max(0, math.floor(span.start_ms * fps / 1000))
         end = min(total_frames, math.ceil(span.end_ms * fps / 1000))
         if end <= first:
             continue
-        if out and first <= out[-1].end:
+        if out and out[-1].first <= first <= out[-1].end:
             out[-1] = FrameRange(out[-1].first, max(out[-1].end, end))
         else:
             out.append(FrameRange(first, end))
@@ -213,20 +216,46 @@ def effect_parts(src: str, effects: list[dict[str, Any]], size: tuple[int, int],
     return parts, cur
 
 
+def vertical_crop(out_frame: tuple[int, int]) -> str:
+    """A centred crop of the finished picture to ``out_frame``'s aspect, then
+    a scale to it (VID1-06: the 9:16 version). Overlays are drawn before the
+    crop, so one placed near a side edge can fall outside a narrow frame."""
+    w, h = int(out_frame[0]), int(out_frame[1])
+    return (f"crop=w='min(iw,ih*{w}/{h})':h='min(ih,iw*{h}/{w})':x='(iw-ow)/2':y='(ih-oh)/2',"
+            f"scale={w}:{h},setsar=1")
+
+
+def overlay_placement(transform: dict[str, float] | None, width: int, height: int) -> tuple[int, int, int, int]:
+    """Where an overlay clip goes (VID1-15 spec 5): its size and top-left
+    corner. The clip is the composition drawn on the whole canvas; ``scale``
+    resizes it around the canvas centre and ``x``/``y`` move it by fractions
+    of the canvas. No transform: the whole canvas at 0, 0."""
+    if not transform:
+        return width, height, 0, 0
+    s = float(transform.get("scale", 1.0))
+    tw, th = _even(width * s), _even(height * s)
+    x = int(round((width - tw) / 2 + float(transform.get("x", 0.0)) * width))
+    y = int(round((height - th) / 2 + float(transform.get("y", 0.0)) * height))
+    return tw, th, x, y
+
+
 def build_filter(*, layout: str, ranges: list[FrameRange], fps: int, crossfade_ms: int,
                  sync_offset_ms: int = 0, screen_size: tuple[int, int] | None = None,
                  camera_box: dict[str, float] | None = None, corner_radius_ratio: float = 0.12,
-                 video: bool = True, loudnorm: str | None = None,
-                 overlays: list[tuple[int, int]] | None = None, out_size: tuple[int, int] | None = None,
+                 video: bool = True, loudnorm: str | None = None, voice_filter: str | None = None,
+                 overlays: list[tuple[Any, ...]] | None = None, out_size: tuple[int, int] | None = None,
                  effects: list[dict[str, Any]] | None = None, camera_full: list[tuple[float, float]] | None = None,
-                 effect_style: dict[str, Any] | None = None) -> str:
+                 effect_style: dict[str, Any] | None = None, out_frame: tuple[int, int] | None = None,
+                 bed: dict[str, Any] | None = None) -> str:
     """The ``-filter_complex`` graph. Outputs ``[vout]`` (when ``video``) and
     ``[aout]``. Input 0 is the screen (two files) or the recording (one file);
     input 1 is the camera (two files).
 
     ``overlays`` (VID1-03) lists ``(input index, output start ms)`` for each
     transparent overlay clip: each is shifted to its start and laid over the
-    joined picture, scaled to ``out_size``, in list order (later on top).
+    joined picture, scaled to ``out_size``, in list order (later on top). A
+    third item, the overlay's transform (VID1-15), moves and resizes it
+    (:func:`overlay_placement`).
 
     ``effects`` (VID1-16) are footage effects on the screen picture, each with
     its window ``a``/``b`` in source seconds; ``camera_full`` lists source
@@ -301,7 +330,10 @@ def build_filter(*, layout: str, ranges: list[FrameRange], fps: int, crossfade_m
                 parts.append("[s0]format=yuv420p[base]")
         parts.append(f"[base]split={n}" + "".join(f"[b{i}]" for i in range(n)))
 
-    parts.append(f"[{speech}:a]aresample={AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo[ab]")
+    # VID1-18: the voice cleanup chain (checked in ``video.voice``) runs on the
+    # speech track before everything else, so loudness measures cleaned sound.
+    cleanup = f"{voice_filter}," if voice_filter else ""
+    parts.append(f"[{speech}:a]{cleanup}aresample={AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo[ab]")
     parts.append(f"[ab]asplit={n}" + "".join(f"[c{i}]" for i in range(n)))
 
     fade = max(0, int(crossfade_ms)) / 1000
@@ -325,18 +357,61 @@ def build_filter(*, layout: str, ranges: list[FrameRange], fps: int, crossfade_m
         if overlays:
             ow, oh = out_size or screen_size or (1920, 1080)
             ow, oh = int(ow) - int(ow) % 2, int(oh) - int(oh) % 2
-            for k, (index, start_ms) in enumerate(overlays):
-                parts.append(f"[{int(index)}:v]format=rgba,scale={ow}:{oh},"
+            for k, spec in enumerate(overlays):
+                index, start_ms = spec[0], spec[1]
+                tw, th, tx, ty = overlay_placement(spec[2] if len(spec) > 2 else None, ow, oh)
+                parts.append(f"[{int(index)}:v]format=rgba,scale={tw}:{th},"
                              f"setpts=PTS-STARTPTS+{int(start_ms) / 1000:.3f}/TB[ov{k}]")
-                parts.append(f"[{current}][ov{k}]overlay=0:0:eof_action=pass:format=auto[vo{k}]")
+                parts.append(f"[{current}][ov{k}]overlay={tx}:{ty}:eof_action=pass:format=auto[vo{k}]")
                 current = f"vo{k}"
+            if out_frame:
+                parts.append(f"[{current}]{vertical_crop(out_frame)}[vfr]")
+                current = "vfr"
             parts.append(f"[{current}]format=yuv420p[vout]")
+        elif out_frame:
+            parts.append(f"[vc]{vertical_crop(out_frame)},format=yuv420p[vout]")
         else:
             parts.append("[vc]null[vout]")
     else:
         parts.append("".join(joins) + f"concat=n={n}:v=0:a=1[ac]")
-    parts.append(f"[ac]{loudnorm or 'anull'}[aout]")
+    # The loudness filter in its linear mode works in 100 ms blocks and can
+    # leave the sound's timestamps running up to a block past the picture
+    # (measured: 3.233 s of picture, 3.300 s of sound, after a join of ranges
+    # whose length is not a whole number of blocks). Restamp the samples in
+    # order and trim them to the exact length of the kept frames.
+    total = sum(_samples(r.end, fps) - _samples(r.first, fps) for r in ranges)
+    mixed = _sound_bed(parts, bed, total) if bed else "ac"
+    parts.append(f"[{mixed}]{loudnorm or 'anull'},asetpts=N/SR/TB,atrim=end_sample={total}[aout]")
     return ";".join(parts)
+
+
+def _sound_bed(parts: list[str], bed: dict[str, Any], total: int) -> str:
+    """VID1-11: music under the voice, ducked by it, and the sound effects,
+    mixed before loudness. ``bed`` = ``{"music": (input, gain_db) | None,
+    "duck": {threshold, ratio, attack_ms, release_ms}, "sfx": [(input,
+    start_ms, gain_db)]}``. Returns the label of the mixed sound."""
+    music, sfx = bed.get("music"), list(bed.get("sfx") or [])
+    if not music and not sfx:
+        return "ac"
+    fmt = f"aresample={AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo"
+    inputs = ["[voice]"]
+    if music:
+        duck = bed.get("duck") or {}
+        parts.append("[ac]asplit=2[voice][key]")
+        parts.append(f"[{int(music[0])}:a]{fmt},volume={float(music[1]):.1f}dB,atrim=end_sample={total},"
+                     f"asetpts=N/SR/TB[mus]")
+        parts.append(f"[mus][key]sidechaincompress=threshold={float(duck.get('threshold', 0.03))}:"
+                     f"ratio={float(duck.get('ratio', 8))}:attack={float(duck.get('attack_ms', 20))}:"
+                     f"release={float(duck.get('release_ms', 400))}[duck]")
+        inputs.append("[duck]")
+    else:
+        parts.append("[ac]anull[voice]")
+    for k, (index, start_ms, gain) in enumerate(sfx):
+        ms = max(0, int(start_ms))
+        parts.append(f"[{int(index)}:a]{fmt},volume={float(gain):.1f}dB,adelay={ms}|{ms}[sx{k}]")
+        inputs.append(f"[sx{k}]")
+    parts.append("".join(inputs) + f"amix=inputs={len(inputs)}:duration=first:normalize=0[mixed]")
+    return "mixed"
 
 
 def _fx_style(style: dict[str, Any]) -> dict[str, Any]:

@@ -18,7 +18,11 @@ class CertificatesApiMock:
         self.mock_list_csr = MagicMock()
         self.mock_list_root_certs = MagicMock()
         self.mock_patch_cert_tracker = MagicMock()
+        self.mock_patch_cert_tracker_merge = MagicMock()
+        self.mock_patch_cert_tracker_json = MagicMock()
         self.mock_patch_csr = MagicMock()
+        self.mock_patch_csr_merge = MagicMock()
+        self.mock_patch_csr_json = MagicMock()
         self.mock_reissue_cert_for_csr = MagicMock()
         self.mock_replace_cert_tracker = MagicMock()
         self.mock_replace_csr = MagicMock()
@@ -113,11 +117,35 @@ class CertificatesApiMock:
         """
         return self.mock_patch_cert_tracker(self, *args, **kwargs)
 
+    def patch_cert_tracker_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api CertificatesApi.patch_cert_tracker_merge with MagicMock.
+        """
+        return self.mock_patch_cert_tracker_merge(self, *args, **kwargs)
+
+    def patch_cert_tracker_json(self, *args, **kwargs):
+        """
+        This method mocks the original api CertificatesApi.patch_cert_tracker_json with MagicMock.
+        """
+        return self.mock_patch_cert_tracker_json(self, *args, **kwargs)
+
     def patch_csr(self, *args, **kwargs):
         """
         This method mocks the original api CertificatesApi.patch_csr with MagicMock.
         """
         return self.mock_patch_csr(self, *args, **kwargs)
+
+    def patch_csr_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api CertificatesApi.patch_csr_merge with MagicMock.
+        """
+        return self.mock_patch_csr_merge(self, *args, **kwargs)
+
+    def patch_csr_json(self, *args, **kwargs):
+        """
+        This method mocks the original api CertificatesApi.patch_csr_json with MagicMock.
+        """
+        return self.mock_patch_csr_json(self, *args, **kwargs)
 
     def reissue_cert_for_csr(self, *args, **kwargs):
         """

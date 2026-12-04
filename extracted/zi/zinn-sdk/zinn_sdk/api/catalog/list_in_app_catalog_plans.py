@@ -14,6 +14,7 @@ def _get_kwargs(
     *,
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -21,6 +22,8 @@ def _get_kwargs(
     params["product_line"] = product_line
 
     params["currency"] = currency
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -78,6 +81,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[CatalogPlanList | Error]:
     """List the plans a signed-in customer may buy, including unadvertised ones.
 
@@ -112,6 +116,7 @@ def sync_detailed(
     Args:
         product_line (str | Unset):
         currency (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -124,6 +129,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         product_line=product_line,
         currency=currency,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -138,6 +144,7 @@ def sync(
     client: AuthenticatedClient | Client,
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> CatalogPlanList | Error | None:
     """List the plans a signed-in customer may buy, including unadvertised ones.
 
@@ -172,6 +179,7 @@ def sync(
     Args:
         product_line (str | Unset):
         currency (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -185,6 +193,7 @@ def sync(
         client=client,
         product_line=product_line,
         currency=currency,
+        locale=locale,
     ).parsed
 
 
@@ -193,6 +202,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[CatalogPlanList | Error]:
     """List the plans a signed-in customer may buy, including unadvertised ones.
 
@@ -227,6 +237,7 @@ async def asyncio_detailed(
     Args:
         product_line (str | Unset):
         currency (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -239,6 +250,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         product_line=product_line,
         currency=currency,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -251,6 +263,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> CatalogPlanList | Error | None:
     """List the plans a signed-in customer may buy, including unadvertised ones.
 
@@ -285,6 +298,7 @@ async def asyncio(
     Args:
         product_line (str | Unset):
         currency (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -299,5 +313,6 @@ async def asyncio(
             client=client,
             product_line=product_line,
             currency=currency,
+            locale=locale,
         )
     ).parsed

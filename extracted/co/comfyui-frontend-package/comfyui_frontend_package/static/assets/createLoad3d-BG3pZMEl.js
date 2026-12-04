@@ -1,1 +1,0 @@
-import{t as e}from"./createLoad3d-BM6NsW0G.js";export{e as createLoad3d};

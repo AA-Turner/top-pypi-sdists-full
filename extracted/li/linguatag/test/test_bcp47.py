@@ -152,9 +152,16 @@ def test_a_region_that_split_takes_the_likely_one_of_the_language(tag, expected)
     ("cmn", "zh-Hans-CN"),
     # A full tag is returned as it is (section 4.3 step 1.4).
     ("sr-Cyrl-ME", "sr-Cyrl-ME"),
+    # CLDR 49 likelySubtags.json: "aa": "aa-Latn-ET".
+    ("aa", "aa-Latn-ET"),
 ])
 def test_maximize_fills_the_likely_subtags(tag, expected):
     assert str(maximize(tag)) == expected
+
+
+def test_an_overlong_language_subtag_takes_its_cldr_replacement():
+    # CLDR 49 aliases.json: "aar": {"_reason": "overlong", "_replacement": "aa"}.
+    assert standardize("aar") == "aa"
 
 
 # UTS #35 section 4.3: "An implementation may choose to exclude language tags
@@ -230,3 +237,17 @@ def test_the_output_is_the_same_without_langcodes():
 ])
 def test_language_scope_reads_the_iana_registry(tag, scope):
     assert language_scope(tag) == scope
+
+
+# RFC 5646 section 3.1.7 Preferred-Value: art-lojban is jbo, i-klingon is tlh, zh-cmn is cmn;
+# the IANA registry gives each of jbo, tlh and cmn no Scope, which is "language".
+@pytest.mark.parametrize("tag", ["art-lojban", "i-klingon", "zh-cmn", "I-Klingon"])
+def test_language_scope_of_a_whole_tag_is_that_of_its_preferred_value(tag):
+    assert language_scope(tag) == "language"
+
+
+# RFC 5646 section 2.2.5: "The same variant subtag MUST NOT be used more than once within a language tag."
+@pytest.mark.parametrize("tag", ["de-1996-1996", "sl-rozaj-biske-rozaj", "DE-1996-1996"])
+def test_a_repeated_variant_raises(tag):
+    with pytest.raises(LanguageTagError):
+        parse(tag)

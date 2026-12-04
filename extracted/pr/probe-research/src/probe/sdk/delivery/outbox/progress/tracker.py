@@ -160,9 +160,10 @@ class ProgressTracker:
         return max(0.05, min(left)) if left else None
 
     # -- reports to the server (D5) ----------------------------------------------------------
-    def queue_report(self, ref: str | None, cause: str, error: str | None) -> None:
-        """Owe the server one report of ``cause`` for ``ref``, unless it already took one."""
-        if ref is None or cause in self._run(ref).reported:
+    def queue_report(self, ref: str | None, cause: str, error: str | None, *, is_news: bool = False) -> None:
+        """Owe the server one report of ``cause`` for ``ref``, unless it already took one; ``is_news``: owed again
+        (more of the run's writes were refused, B-7)."""
+        if ref is None or (cause in self._run(ref).reported and not is_news):
             return
         self._unsent.setdefault((ref, str(cause)), error)
 

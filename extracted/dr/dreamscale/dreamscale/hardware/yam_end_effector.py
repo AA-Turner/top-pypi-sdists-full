@@ -583,11 +583,11 @@ class YamEndEffectorAdapter:
         if not isinstance(model_id, str) or not model_id.strip():
             raise YamHardwareError("A connected pose policy must identify its model.")
         self.require_policy(model_id)
-        wrapped = _JointExecutionPolicy(
+        wrapped = JointExecutionPolicy(
             policy, rig, self, getattr(policy, "runtime_contract", None), on_conversion,
         )
         # `dreamscale run` connects while the arms are still closed; their bounds
-        # are bound before the first conversion then (`_JointExecutionPolicy`).
+        # are bound before the first conversion then (`JointExecutionPolicy`).
         if isinstance(getattr(rig, "limits", None), dict) and rig.limits:
             wrapped.bind_limits()
         return wrapped
@@ -611,7 +611,7 @@ class YamEndEffectorAdapter:
                 self.kinematics[side].set_joint_limits(bounds[side][:6].copy())
 
 
-class _JointExecutionPolicy:
+class JointExecutionPolicy:
     """Preserve the remote pose contract; adapt predictions before joint smoothing."""
 
     def __init__(self, policy, rig, adapter, policy_contract, on_conversion=None):

@@ -18,6 +18,7 @@
 #include "alb/score/score_calculator.hpp"
 #include "alb/solver.hpp"
 #include "optimaru/python/constraint_binding.hpp"
+#include "optimaru/python/placement_binding.hpp"
 #include "optimaru/python/score_binding.hpp"
 #include "optimaru/python/names.hpp"
 
@@ -218,10 +219,28 @@ PYBIND11_MODULE(_core, m) {
                             ordered[item.first] = item.second;
                     }
                 }
+                // Picks outside the catalog order (disruption_cost) come last.
+                for (const auto& item : costs) {
+                    if (!ordered.contains(item.first)) ordered[item.first] = item.second;
+                }
                 return ordered;
             },
             py::arg("problem"), py::arg("constraints") = py::none(),
             "Raw per-unit cost of every constraint, before weight/exponent/offset/level.");
+
+    // recommend_placements() and explain_placements() on the objective of
+    // constraint_costs(). A value is a station index.
+    opy::PlacementNames<AssemblyLineBalancingProblem> names;
+    names.noun = "task";
+    names.element = [](const AssemblyLineBalancingProblem& problem, int i) {
+        return py::cast(problem.tasks[static_cast<std::size_t>(i)].id);
+    };
+    names.value = [](const AssemblyLineBalancingProblem&, int, int v) { return py::cast(v); };
+    opy::bind_placement_analysis<AssemblyLineBalancingProblem, Score>(
+            m, "problem",
+            opy::placement_objective<AssemblyLineBalancingProblem>(
+                    [] { return defaultConstraints(); }, &ScoreCalculator::prepare),
+            names);
 
     // The constraint names this domain scores, in catalog order — the same
     // strings a score breakdown reports.

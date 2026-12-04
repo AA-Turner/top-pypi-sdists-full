@@ -42,6 +42,7 @@ from montecarlodata.integrations.onboarding.fields import (
     EXPECTED_TEST_MSK_KAFKA_CONNECT_CRED_RESPONSE_FIELD,
     EXPECTED_TEST_MSK_KAFKA_CRED_RESPONSE_FIELD,
     EXPECTED_TEST_PINECONE_CREDENTIALS_RESPONSE_FIELD,
+    EXPECTED_TEST_REDSHIFT_V2_RESPONSE_FIELD,
     EXPECTED_TEST_SELF_HOSTED_KAFKA_CONNECT_CRED_RESPONSE_FIELD,
     EXPECTED_TEST_SELF_HOSTED_KAFKA_CRED_RESPONSE_FIELD,
     EXPECTED_TEST_TRANSACTIONAL_DB_CREDENTIALS_RESPONSE_FIELD,
@@ -56,6 +57,7 @@ from montecarlodata.integrations.onboarding.fields import (
     ORACLE_DB_TYPE,
     PINECONE_CONNECTION_TYPE,
     POSTGRES_DB_TYPE,
+    REDSHIFT_CONNECTION_TYPE,
     SALESFORCE_CRM_DATABASE_TYPE,
     SALESFORCE_DATA_CLOUD_DATABASE_TYPE,
     SAP_HANA_DATABASE_TYPE,
@@ -77,6 +79,7 @@ from montecarlodata.queries.onboarding import (
     TEST_MSK_KAFKA_CONNECT_CRED_MUTATION,
     TEST_MSK_KAFKA_CRED_MUTATION,
     TEST_PINECONE_CRED_MUTATION,
+    TEST_REDSHIFT_CRED_V2_MUTATION,
     TEST_SELF_HOSTED_KAFKA_CONNECT_CRED_MUTATION,
     TEST_SELF_HOSTED_KAFKA_CRED_MUTATION,
     TEST_TRANSACTIONAL_DB_CRED_MUTATION,
@@ -123,6 +126,9 @@ class CollectorValidationService:
         DATABRICKS_METASTORE_SQL_WAREHOUSE_CONNECTION_TYPE: (
             TEST_DATABRICKS_METASTORE_SQL_WAREHOUSE_CRED_V2_MUTATION
         ),
+        # Redshift password connections still validate through testDatabaseCredentials; only
+        # IAM authentication (add-redshift --auth-type iam/iam-assume-role) comes through here.
+        REDSHIFT_CONNECTION_TYPE: TEST_REDSHIFT_CRED_V2_MUTATION,
     }
 
     _CONNECTION_TYPES_TO_OPERATION_TYPE = {
@@ -160,6 +166,7 @@ class CollectorValidationService:
         DATABRICKS_METASTORE_SQL_WAREHOUSE_CONNECTION_TYPE: (
             EXPECTED_TEST_DATABRICKS_METASTORE_SQL_WAREHOUSE_V2_RESPONSE_FIELD
         ),
+        REDSHIFT_CONNECTION_TYPE: EXPECTED_TEST_REDSHIFT_V2_RESPONSE_FIELD,
     }
 
     # Transactional DB types that use the same update mutation
@@ -576,7 +583,7 @@ class CollectorValidationService:
             if not validation_result.success:
                 click.echo("creating credential key failed.")
                 click.echo(json.dumps(validation_result))
-                click.Abort()
+                raise click.Abort()
 
             return new_key_response.data.key  # type: ignore
         else:

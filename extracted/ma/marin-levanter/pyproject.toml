@@ -85,7 +85,7 @@ asyncio_default_fixture_loop_scope = "function"
 
 [project]
 name = "marin-levanter"
-version = "0.2.406.dev46993069697"
+version = "0.2.415.dev47281059191"
 description = "Scalable Training for Foundation Models with Named Tensors and JAX"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -99,14 +99,14 @@ classifiers = [
 ]
 dependencies = [
     "marin-finelog",
-    "marin-finestore==0.2.406.dev46993069697",
-    "marin-haliax==0.2.406.dev46993069697",
-    "marin-iris==0.2.406.dev46993069697",
+    "marin-finestore==0.2.415.dev47281059191",
+    "marin-haliax==0.2.415.dev47281059191",
+    "marin-iris==0.2.415.dev47281059191",
     "equinox>=0.11.7,!=0.12.0",
     "jax>=0.9.2,<0.13",
-    "marin-fray==0.2.406.dev46993069697",
-    "marin-rigging==0.2.406.dev46993069697",
-    "marin-zephyr==0.2.406.dev46993069697",
+    "marin-fray==0.2.415.dev47281059191",
+    "marin-rigging==0.2.415.dev47281059191",
+    "marin-zephyr==0.2.415.dev47281059191",
     "einops",
     "jaxtyping>=0.2.34",
     "tokenizers>=0.15.2",

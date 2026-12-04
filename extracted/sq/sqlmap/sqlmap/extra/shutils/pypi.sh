@@ -31,8 +31,8 @@ setup(
     description='Automatic SQL injection and database takeover tool',
     long_description=open('README.rst').read(),
     long_description_content_type='text/x-rst',
-    author='Bernardo Damele Assumpcao Guimaraes, Miroslav Stampar',
-    author_email='bernardo@sqlmap.org, miroslav@sqlmap.org',
+    author='Miroslav Stampar, Bernardo Damele Assumpcao Guimaraes',
+    author_email='miroslav@sqlmap.org, bernardo@sqlmap.org',
     url='https://sqlmap.org',
     project_urls={
         'Documentation': 'https://github.com/sqlmapproject/sqlmap/wiki',
@@ -153,6 +153,15 @@ get an overview of sqlmap capabilities, list of supported features and
 description of all options and switches, along with examples, you are
 advised to consult the `user's
 manual <https://github.com/sqlmapproject/sqlmap/wiki/Usage>`__.
+
+Authors
+-------
+
+-  Miroslav Stampar (`@stamparm <https://github.com/stamparm>`__) — co-author,
+   lead developer and maintainer
+-  Bernardo Damele Assumpcao Guimaraes
+   (`@inquisb <https://github.com/inquisb>`__) — co-author and early lead
+   developer
 
 Links
 -----

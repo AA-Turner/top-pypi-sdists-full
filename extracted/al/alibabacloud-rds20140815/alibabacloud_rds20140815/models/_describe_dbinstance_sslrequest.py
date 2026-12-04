@@ -13,7 +13,7 @@ class DescribeDBInstanceSSLRequest(DaraModel):
         resource_owner_account: str = None,
         resource_owner_id: int = None,
     ):
-        # Instance ID of the instance. You can call the DescribeDBInstances operation to obtain instance ID.
+        # The instance ID. You can call the DescribeDBInstances operation to obtain the ID.
         # 
         # This parameter is required.
         self.dbinstance_id = dbinstance_id

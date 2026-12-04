@@ -728,8 +728,8 @@ class EmailFindingNamespace:
         """Email Finding - Hunter Email Count
 
         Count how many contacts a company domain has, split by personal and generic
-        mailboxes and broken down by department and seniority. Scope a domain for $1
-        per 1,000 requests before paying per contact.
+        mailboxes and broken down by department and seniority. Scope a domain
+        cheaply before paying per contact.
 
         Price: $0.001 per request.
 
@@ -886,8 +886,8 @@ class AsyncEmailFindingNamespace:
         """Email Finding - Hunter Email Count
 
         Count how many contacts a company domain has, split by personal and generic
-        mailboxes and broken down by department and seniority. Scope a domain for $1
-        per 1,000 requests before paying per contact.
+        mailboxes and broken down by department and seniority. Scope a domain
+        cheaply before paying per contact.
 
         Price: $0.001 per request.
 

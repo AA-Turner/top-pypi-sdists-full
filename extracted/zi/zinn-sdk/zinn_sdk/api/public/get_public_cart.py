@@ -8,18 +8,27 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.public_cart import PublicCart
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     token: str,
+    *,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["locale"] = locale
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/public/cart/{token}".format(
             token=quote(str(token), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -65,6 +74,7 @@ def sync_detailed(
     token: str,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | PublicCart]:
     """Get an anonymous cart.
 
@@ -74,6 +84,7 @@ def sync_detailed(
 
     Args:
         token (str):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -85,6 +96,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         token=token,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -98,6 +110,7 @@ def sync(
     token: str,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | PublicCart | None:
     """Get an anonymous cart.
 
@@ -107,6 +120,7 @@ def sync(
 
     Args:
         token (str):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -119,6 +133,7 @@ def sync(
     return sync_detailed(
         token=token,
         client=client,
+        locale=locale,
     ).parsed
 
 
@@ -126,6 +141,7 @@ async def asyncio_detailed(
     token: str,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | PublicCart]:
     """Get an anonymous cart.
 
@@ -135,6 +151,7 @@ async def asyncio_detailed(
 
     Args:
         token (str):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -146,6 +163,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         token=token,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -157,6 +175,7 @@ async def asyncio(
     token: str,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | PublicCart | None:
     """Get an anonymous cart.
 
@@ -166,6 +185,7 @@ async def asyncio(
 
     Args:
         token (str):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -179,5 +199,6 @@ async def asyncio(
         await asyncio_detailed(
             token=token,
             client=client,
+            locale=locale,
         )
     ).parsed

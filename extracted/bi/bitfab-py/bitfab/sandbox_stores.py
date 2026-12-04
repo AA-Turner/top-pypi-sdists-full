@@ -33,14 +33,35 @@ class SandboxStore(TypedDict):
     updatedAt: str
 
 
+class ScenarioSandboxStore(TypedDict):
+    """One sandbox's starting state saved for one scenario.
+
+    A replay of that scenario starts the sandbox from it, ahead of any state
+    saved for the scenario's trace.
+
+    Attributes:
+        sandbox: The sandbox's name, such as ``"Gmail"``.
+        scenarioId: The scenario the state belongs to.
+        state: The sandbox's state, in the shape its ``start`` returns.
+        createdAt: When it was first saved (ISO 8601).
+        updatedAt: When it last changed (ISO 8601).
+    """
+
+    sandbox: str
+    scenarioId: str
+    state: Any
+    createdAt: str
+    updatedAt: str
+
+
 class SandboxStoresClient:
-    """Sandbox state saved per trace, one row per sandbox and trace.
+    """Sandbox state saved per trace or per scenario, one row per sandbox and owner.
 
     When a replay runs with a sandbox on, that sandbox starts from the state
-    saved for the replayed trace, or from the trace as usual when none is
-    saved, and its state is saved to the new replay trace after each write
-    and when the item finishes. Sandboxes that are off are neither read nor
-    saved.
+    saved for the replayed scenario, else the state saved for the replayed
+    trace, else from the trace as usual, and its state is saved to the new
+    replay trace after each write and when the item finishes. Sandboxes that
+    are off are neither read nor saved.
     """
 
     def __init__(self, http_client: HttpClient) -> None:
@@ -83,6 +104,51 @@ class SandboxStoresClient:
             )
         return written[0]
 
+    def seed_scenario(
+        self, sandbox: str, scenario_id: str, state: Any
+    ) -> ScenarioSandboxStore:
+        """Save the state one sandbox starts from when this scenario is replayed.
+
+        It wins over any state saved for the scenario's trace. Replaces any
+        state saved for that sandbox and scenario; other sandboxes' state for
+        the scenario is untouched.
+
+        Args:
+            sandbox: The sandbox's name, such as ``"Gmail"``.
+            scenario_id: The scenario whose replays start from it.
+            state: The starting state, in the shape that sandbox's ``start``
+                returns. It must be JSON.
+        """
+        written = write_scenario_sandbox_stores(
+            self._http_client, scenario_id, {sandbox: state}
+        )
+        if not written:
+            raise RuntimeError(
+                f"The server did not return the {sandbox} state it saved for "
+                f"scenario {scenario_id}."
+            )
+        return written[0]
+
+    def get_for_scenario(
+        self, sandbox: str, scenario_id: str
+    ) -> ScenarioSandboxStore | None:
+        """The state saved for one sandbox and scenario, or ``None`` when there is none.
+
+        Only state saved for the scenario itself is returned, not state saved
+        for its trace (read that with ``get``).
+
+        Args:
+            sandbox: The sandbox's name, such as ``"Gmail"``.
+            scenario_id: The scenario the state belongs to.
+        """
+        query = urlencode({"sandbox": sandbox, "scenarioId": scenario_id})
+        return self._http_client.get(f"{SANDBOX_STORES_PATH}?{query}")["sandboxStore"]
+
+    def list_for_scenario(self, scenario_id: str) -> list[ScenarioSandboxStore]:
+        """Every sandbox's state saved for a scenario, by sandbox name."""
+        query = urlencode({"scenarioId": scenario_id})
+        return self._http_client.get(f"{SANDBOX_STORES_PATH}?{query}")["sandboxStores"]
+
     def reset(self, sandbox: str, trace_id: str) -> bool:
         """Delete the state saved for one sandbox and trace.
 
@@ -94,14 +160,33 @@ class SandboxStoresClient:
             f"{SANDBOX_STORES_PATH}/reset", {"sandbox": sandbox, "traceId": trace_id}
         )["deleted"]
 
+    def reset_scenario(self, sandbox: str, scenario_id: str) -> bool:
+        """Delete the state saved for one sandbox and scenario.
+
+        A replay of the scenario then starts that sandbox from the state saved
+        for its trace, else from the trace. Returns whether there was state to
+        delete. Other sandboxes' state is untouched.
+        """
+        return self._http_client.request(
+            f"{SANDBOX_STORES_PATH}/reset",
+            {"sandbox": sandbox, "scenarioId": scenario_id},
+        )["deleted"]
+
 
 def read_sandbox_store_state(
     http_client: HttpClient,
     sandbox: str,
-    trace_id: str,
+    trace_id: str | None,
     wait_seconds: float = SAVING_WAIT_SECONDS,
+    *,
+    scenario_id: str | None = None,
 ) -> dict[str, Any] | None:
-    query = urlencode({"sandbox": sandbox, "traceId": trace_id})
+    params = {"sandbox": sandbox}
+    if scenario_id is not None:
+        params["scenarioId"] = scenario_id
+    if trace_id is not None:
+        params["traceId"] = trace_id
+    query = urlencode(params)
     deadline = time.monotonic() + wait_seconds
     poll = SAVING_POLL_FIRST_SECONDS
     while True:
@@ -126,4 +211,13 @@ def write_sandbox_stores(
 ) -> list[SandboxStore]:
     return http_client.request(
         f"{SANDBOX_STORES_PATH}/write", {"traceId": trace_id, "sandboxes": sandboxes}
+    ).get("sandboxStores", [])
+
+
+def write_scenario_sandbox_stores(
+    http_client: HttpClient, scenario_id: str, sandboxes: dict[str, Any]
+) -> list[ScenarioSandboxStore]:
+    return http_client.request(
+        f"{SANDBOX_STORES_PATH}/write",
+        {"scenarioId": scenario_id, "sandboxes": sandboxes},
     ).get("sandboxStores", [])

@@ -31,7 +31,7 @@ class DiscoveryScanTarget(BaseModel):
     engine_id: StrictStr = Field(description="ID of the engine (data plane).")
     engine_name: StrictStr = Field(description="Name of the engine.")
     workspace_id: StrictStr = Field(description="ID of the engine's workspace.")
-    discovery_source_config_ids: List[StrictStr] = Field(description="Enabled configs of enabled sources assigned to this engine. A scan of the engine enqueues one job for each.")
+    discovery_source_config_ids: List[StrictStr] = Field(description="Enabled configs of enabled sources assigned to this engine. A scan of the engine enqueues one job for each. Empty when it has none, in which case a scan only brings in the agents the engine knows from traces.")
     last_check_in_time: Optional[datetime]
     skip_reason: Optional[DiscoveryScanSkipReason]
     __properties: ClassVar[List[str]] = ["engine_id", "engine_name", "workspace_id", "discovery_source_config_ids", "last_check_in_time", "skip_reason"]

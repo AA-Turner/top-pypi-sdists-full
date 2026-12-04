@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django_pg_migration_tools
-Version: 0.2.0
+Version: 0.2.1
 Summary: Tools for making Django migrations safer and more scalable.
 License: BSD 3-Clause License
         

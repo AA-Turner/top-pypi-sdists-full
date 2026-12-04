@@ -1,6 +1,6 @@
 [project]
 name = "repo-standards"
-version = "8.23.0"
+version = "8.25.0"
 description = "Deterministic pull-request sizing and reviewed repository policy"
 license = "MIT"
 license-files = ["LICENSE"]

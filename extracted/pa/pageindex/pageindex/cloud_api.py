@@ -4,12 +4,17 @@ import requests
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Sequence, Union, Iterator
 import json
+import time
 import urllib.parse
 
 from .chat_stream import ChatObject
 from .errors import PageIndexAPIError
 from .naming import sanitize_filename, validate_folder_name
-from .retry import cloud_session
+from .retry import SDK_MAX_DELAY, SDK_RETRIES, cloud_session, delay
+
+# An upload has no time limit while its file is sent: requests sends the body in one write, which a
+# connect timeout would cap as a whole. Once it is sent, the answer is waited for at most 600 s.
+UPLOAD_TIMEOUT = (None, 600)
 
 
 def _enc(value: str) -> str:
@@ -124,7 +129,8 @@ class CloudAPI:
                 f"{self.BASE_URL}/doc/",
                 headers=self._headers(),
                 files={'file': (sanitize_filename(Path(file_path).name), f)},
-                data=data
+                data=data,
+                timeout=UPLOAD_TIMEOUT
             )
 
         if response.status_code == 409 and extract is not None:
@@ -692,6 +698,48 @@ class CloudAPI:
                 status_code=response.status_code)
         return response.json()
 
+    def _delete_counted(self, what: str, url: str, counted: Sequence[str]) -> Dict[str, Any]:
+        # A server error part-way leaves part deleted, and the server asks for the
+        # DELETE again: it is sent again here, its counts added up over the tries.
+        done = dict.fromkeys(counted, 0)
+        with cloud_session(server_errors=False) as http:
+            attempt = 0
+            while True:
+                response = http.delete(url, headers=self._headers(), timeout=600)
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = {}
+                counts = body if response.status_code == 200 else body.get("detail")
+                if isinstance(counts, dict):
+                    for key in counted:
+                        done[key] += counts.get(key) or 0
+                if response.status_code < 500 or attempt == SDK_RETRIES:
+                    break
+                time.sleep(delay(attempt, response.headers, SDK_MAX_DELAY))
+                attempt += 1
+        if response.status_code != 200:
+            over = f" Over {attempt + 1} tries: {done}." if attempt else ""
+            raise PageIndexAPIError(
+                f"Failed to delete {what}: {response.text}{over}",
+                status_code=response.status_code)
+        return {**body, **done}
+
+    def delete_folder(self, folder_id: str) -> Dict[str, Any]:
+        """
+        Delete a folder, with every document and subfolder in it.
+
+        Args:
+            folder_id (str): Folder ID.
+
+        Returns:
+            dict: {"folder_id": ..., "deleted": True, "deleted_documents": ...,
+                "deleted_folders": ..., "surviving_folders": ...}
+        """
+        return self._delete_counted(
+            "folder", f"{self.BASE_URL}/folder/{_enc(folder_id)}/",
+            ("deleted_documents", "deleted_folders"))
+
     # ---------- COLLECTION MANAGEMENT ----------
 
     def create_collection(self, name: str, description: Optional[str] = None) -> Dict[str, Any]:
@@ -752,16 +800,9 @@ class CloudAPI:
         Returns:
             dict: {"collection_id": ..., "deleted": True, "deleted_documents": ...}
         """
-        response = self._http.delete(
-            f"{self.BASE_URL}/collection/{_enc(collection_id)}/",
-            headers=self._headers(),
-            timeout=600
-        )
-        if response.status_code != 200:
-            raise PageIndexAPIError(
-                f"Failed to delete collection: {response.text}",
-                status_code=response.status_code)
-        return response.json()
+        return self._delete_counted(
+            "collection", f"{self.BASE_URL}/collection/{_enc(collection_id)}/",
+            ("deleted_documents",))
 
     # ---------- METADATA SCHEMAS ----------
 
@@ -1095,7 +1136,8 @@ class CloudAPI:
                     f"{self.BASE_URL}/classify/",
                     headers=self._headers(),
                     files={"file": (sanitize_filename(Path(file_path).name), f)},
-                    data=data
+                    data=data,
+                    timeout=UPLOAD_TIMEOUT
                 )
             if response.status_code == 409:
                 try:
@@ -1178,7 +1220,8 @@ class CloudAPI:
                     f"{self.BASE_URL}/split/",
                     headers=self._headers(),
                     files={"file": (sanitize_filename(Path(file_path).name), f)},
-                    data=data
+                    data=data,
+                    timeout=UPLOAD_TIMEOUT
                 )
             if response.status_code == 409:
                 try:

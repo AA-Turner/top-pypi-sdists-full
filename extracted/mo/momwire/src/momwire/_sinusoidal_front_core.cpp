@@ -13,6 +13,7 @@
 #include "_sinusoidal_nec4_core.h"
 #include "_fma_inline.h"
 #include "_somm_below_grid_core.h"
+#include "_soil_ends_inline.h"
 #include "xsf/cephes/j0.h"
 #include "xsf/cephes/j1.h"
 
@@ -610,6 +611,21 @@ const char *const kRefuseCrossing =
     "al screen under a base-fed vertical is served that way, momwire#553), or raise the whole wire "
     "clear of the interface";
 
+// `_medium_spec._REFUSE_ENDS_IN_PLANE`
+const char *const kRefuseEndsInPlane =
+    "wire {w} ends in the ground plane with no crossing junction there (polyline z runs {zmin:.6g} to {zmax:.6g} to"
+    " ground_z = {gz:g}): momwire serves wires wholly at or above the interface, wires strictly be"
+    "low it, and current CROSSING it only through a crossing junction (momwire#524 phase 2): split "
+    "the wire AT the interface into a below wire whose end stands in the plane and an above wire st"
+    "arting there, and declare the junction between them - that deck is served, with continuity of "
+    "current and the interface slope condition emerging from the fill itself. A single polyline wit"
+    "h points on both sides is not split for you here, because feeds, loads, junctions and per-wire"
+    " results are keyed on its wire index and a split would renumber them; the deck seams split a c"
+    "ard wire at the plane themselves and keep its addresses (the NEC-2 portal since momwire#667, t"
+    "he EZNEC seam since momwire#1281). Alternatively leave the buried part DETACHED (a buried radi"
+    "al screen under a base-fed vertical is served that way, momwire#553), or raise the whole wire "
+    "clear of the interface";
+
 // `_below_interface.BURIED_EXTENDED_KERNEL_REFUSAL`
 const char *const kBuriedExtendedKernelRefusal =
     "extended_kernel=True + a wire below the ground plane is not served: the extended kernel extend"
@@ -633,7 +649,7 @@ const char *const kBuriedGrazingRefusal =
 
 
 const double kCrossingTiltSumMaxDeg = 30.0;   // sinusoidal._CROSSING_TILT_SUM_MAX_DEG
-const double kMinCrossingNodeSeparationM = 1.0;  // _below_interface.MIN_CROSSING_NODE_SEPARATION_M
+const double kMinCrossingNodeSeparationM = 0.25;  // _below_interface.MIN_CROSSING_NODE_SEPARATION_M
 
 // Python's `format(x, ".Ng")` (and `"g"`, six digits) for a double
 std::string py_g(double x, int prec = 6) {
@@ -730,8 +746,10 @@ std::vector<bool> wire_media(const std::vector<std::vector<Point3>> &pls, double
                 if (pl[i][2] >= gz - tol) ok = false;
             if (ts && !crossing_ends.count({static_cast<ll>(w), true})) ok = false;
             if (te && !crossing_ends.count({static_cast<ll>(w), false})) ok = false;
+            const bool ends_in_plane = !(zmax > gz + tol) && (ts || te);
             if (!ok)
-                refuse_impl(py_fill(kRefuseCrossing, {{"w", std::to_string(w)},
+                refuse_impl(py_fill(ends_in_plane ? kRefuseEndsInPlane : kRefuseCrossing,
+                                    {{"w", std::to_string(w)},
                                                       {"zmin", py_g(zmin)},
                                                       {"zmax", py_g(zmax)},
                                                       {"gz", py_g(gz)}}));
@@ -806,7 +824,7 @@ std::vector<ll> crossing_junctions(const std::vector<bool> &below, const std::ve
                         " m apart: the crossing serve completes several crossing nodes per deck from " +
                         py_g(kMinCrossingNodeSeparationM) +
                         " m apart, the closest separation its two-node collapse was gated at (antennaknobs plan "
-                        "U9), and closer crossing nodes have no measured completion");
+                        "U9, momwire#2209), and closer crossing nodes have no measured completion");
     }
     for (ll j : crossing) {
         ll n_above = 0;
@@ -835,17 +853,33 @@ std::vector<ll> crossing_junctions(const std::vector<bool> &below, const std::ve
     if (rmax - rmin > 0.0) {
         // `crossing_side_radii(media, radii, crossing_above_member(...),
         // crossing_below_member(...))`: the below side's member only when
-        // the node has ONE below member (momwire#2192)
+        // the deck has ONE node with ONE below member (momwire#2192); the
+        // above side's with several nodes when every node's above member has
+        // one radius (momwire#2209), and several that disagree refuse
         ll above_member = -1, below_member = -1;
+        for (std::size_t c = 0; c < crossing.size(); c++) {
+            ll mine = -1;
+            for (const auto &m : groups[static_cast<std::size_t>(crossing[c])])
+                if (!below[static_cast<std::size_t>(m.first)]) {
+                    mine = m.first;
+                    break;
+                }
+            if (c == 0)
+                above_member = mine;
+            else if (mine < 0 || above_member < 0 ||
+                     radii[static_cast<std::size_t>(mine)] != radii[static_cast<std::size_t>(above_member)])
+                above_member = -1;
+        }
+        if (above_member < 0 && crossing.size() > 1)
+            refuse_ni("a TWO-RADIUS crossing deck with " + std::to_string(crossing.size()) +
+                        " crossing junctions whose above members differ in radius: the node's above radius a_above "
+                        "is one value per deck, measured with several crossing nodes only when every node's above "
+                        "member has one radius (momwire#2209); crossing nodes whose above members disagree have no "
+                        "measured completion");
         if (crossing.size() == 1) {
             ll n_below = 0;
-            for (const auto &m : groups[static_cast<std::size_t>(crossing[0])]) {
-                if (!below[static_cast<std::size_t>(m.first)]) {
-                    if (above_member < 0) above_member = m.first;
-                } else if (n_below++ == 0) {
-                    below_member = m.first;
-                }
-            }
+            for (const auto &m : groups[static_cast<std::size_t>(crossing[0])])
+                if (below[static_cast<std::size_t>(m.first)] && n_below++ == 0) below_member = m.first;
             if (n_below != 1) below_member = -1;
         }
         for (int side = 0; side < 2; side++) {
@@ -863,11 +897,6 @@ std::vector<ll> crossing_junctions(const std::vector<bool> &below, const std::ve
                             "point tests at the buried radius, antennaknobs plan U5); a spread within one side has "
                             "no measured node radius");
         }
-        if (crossing.size() > 1)
-            refuse_ni("a TWO-RADIUS crossing deck with " + std::to_string(crossing.size()) +
-                        " crossing junctions: the two-radius node (antennaknobs plan U5) and more than one crossing "
-                        "node (plan U9) were each measured alone, and a two-radius deck with several nodes has no "
-                        "measured completion");
     }
     return crossing;
 }
@@ -1729,6 +1758,18 @@ Front front(const nec4::SolverArgs &in, bool galerkin) {
     // momwire#1042: a wire listed twice is solved once; everything below
     // reads the solved wires
     f.dedup = drop_duplicated_wires(in, f.args, galerkin);
+    // momwire#2222: `_medium_spec.soil_free_ends`, as `__init__` applies it
+    // right after the dedup (the deck's plane is z = 0)
+    if (f.args.ground.kind != nec4::Ground::none) {
+        auto &wpl = f.args.wires;
+        std::vector<double> tol(wpl.size());
+        for (std::size_t w = 0; w < wpl.size(); w++) tol[w] = ground_touch_tol(wpl[w]);
+        mw::soil::move_free_ends(
+            static_cast<int64_t>(wpl.size()),
+            [&](int64_t w) { return static_cast<int64_t>(wpl[static_cast<std::size_t>(w)].size()); },
+            [&](int64_t w, int64_t i) { return wpl[static_cast<std::size_t>(w)][static_cast<std::size_t>(i)].data(); },
+            tol, 0.0);
+    }
     const nec4::SolverArgs &args = f.args;
     const auto &pls = args.wires;
     // momwire#282 stage 1: ground CONTACT under the reflection-coefficient
@@ -1878,15 +1919,17 @@ Front front(const nec4::SolverArgs &in, bool galerkin) {
             }
             if (rmax - rmin > 0.0) {
                 f.two_radius = true;
+                // the first node's above member stands for every node's: the
+                // scope above refused nodes whose members disagree (momwire#2209)
                 ll above_member = -1, below_member = -1, n_below = 0;
-                if (f.crossing_junctions.size() == 1)
-                    for (const auto &m : f.junctions[static_cast<std::size_t>(f.crossing_junctions[0])]) {
-                        if (!f.below_wire[static_cast<std::size_t>(m.first)]) {
-                            if (above_member < 0) above_member = m.first;
-                        } else if (n_below++ == 0) {
-                            below_member = m.first;
-                        }
+                for (const auto &m : f.junctions[static_cast<std::size_t>(f.crossing_junctions[0])])
+                    if (!f.below_wire[static_cast<std::size_t>(m.first)]) {
+                        above_member = m.first;
+                        break;
                     }
+                if (f.crossing_junctions.size() == 1)
+                    for (const auto &m : f.junctions[static_cast<std::size_t>(f.crossing_junctions[0])])
+                        if (f.below_wire[static_cast<std::size_t>(m.first)] && n_below++ == 0) below_member = m.first;
                 if (above_member < 0) decline("a two-radius crossing deck without one above member at its node");
                 f.a_above = f.radius_per_wire[static_cast<std::size_t>(above_member)];
                 // the node's one below member's radius (momwire#2192); with a

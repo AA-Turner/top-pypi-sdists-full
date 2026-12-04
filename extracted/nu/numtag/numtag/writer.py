@@ -18,8 +18,15 @@ from numtag.tagger import _PLACE_ROLES, lexicon_name
 
 SOFT_HYPHEN = "­"
 QUOTIENT, REMAINDER, CALL = "←", "→", "="
-# Past this many integer digits a reading that repeats a scale word is no reading.
-BIG = 15
+GENDERS = ("masculine", "feminine", "neuter", "plural")
+
+
+class NoWriterError(UnsupportedLanguageError):
+    """The language has a lexicon and no writer."""
+
+
+class UnsupportedFormError(UnsupportedLanguageError):
+    """The language has a writer and no writer for the form that the call asks for."""
 
 
 class SpokenForm(str, Enum):
@@ -34,9 +41,6 @@ class SpellingReason(str, Enum):
     """Why a spelling stands at its rank."""
     STANDARD = "standard"                  # the spelling the writer gives by default
     NO_CONJUNCTION = "no_conjunction"      # the same without the optional joiner
-    YEAR_PAIRS = "year_pairs"              # a year read in groups of two digits
-    PLAIN = "plain"                        # the cardinal reading of a form that has a special one
-    COUNTING = "counting"                  # the form that counts with no noun after it
     VARIANT_SPELLING = "variant_spelling"  # a second spelling of the same word
     STRONG = "strong"                      # the declension with no article before the number
 
@@ -55,6 +59,14 @@ class _Rule:
     divisor: str
     tokens: tuple
     round: tuple | None = None  # the tokens read when the remainder is 0 ("dwutysięczny" beside "dwa tysiące pierwszy")
+
+
+class NoRule(ValueError):
+    """A rule set has no rule for the number, or for a negative number."""
+
+    def __init__(self, ruleset: str, number: str, negative: bool = False):
+        super().__init__(f"rule set {ruleset!r} has no rule for " + ("negative numbers" if negative else number))
+        self.number, self.negative = number, negative
 
 
 class _Ruleset:
@@ -80,7 +92,7 @@ class _Ruleset:
                 break
             found = rule
         if found is None:
-            raise ValueError(f"rule set {self.name!r} has no rule for {number}")
+            raise NoRule(self.name, number)
         return found
 
 
@@ -199,7 +211,7 @@ class Writer:
         number = digits.normalise(number)
         if negative:
             if ruleset.negative is None:
-                raise ValueError(f"rule set {ruleset.name!r} has no rule for negative numbers")
+                raise NoRule(ruleset.name, number, negative=True)
             return self._fill(ruleset.negative, ruleset, number, "1", number)
         rule = ruleset.find(number)
         quotient, remainder = digits.divide_whole(number, rule.divisor)
@@ -226,10 +238,14 @@ class Writer:
 
     def plural_category(self, number: str) -> str:
         """The CLDR plural category of a whole number, from the ``plural`` list of the writer block: the
-        first entry whose ``mod10`` holds the last digit and whose ``not_mod100`` misses the last two."""
+        first entry whose ``equals`` holds the whole number, or whose ``mod10`` holds the last digit and whose
+        ``not_mod100`` misses the last two."""
         last, last_two = number[-1:], digits.normalise(number[-2:])
         for entry in self.block.get("plural", ()):
-            if last in map(str, entry["mod10"]) and last_two not in map(str, entry.get("not_mod100", ())):
+            if "equals" in entry:
+                if digits.normalise(number) in map(str, entry["equals"]):
+                    return entry["category"]
+            elif last in map(str, entry["mod10"]) and last_two not in map(str, entry.get("not_mod100", ())):
                 return entry["category"]
         return "other"
 
@@ -245,7 +261,7 @@ class Writer:
         if spec is None and form in (SpokenForm.YEAR, SpokenForm.DIGITS):
             spec = self.forms["cardinal"]
         if spec is None:
-            raise ValueError(f"{self.name}: no {form.value} form")
+            raise UnsupportedFormError(f"{self.name}: no {form.value} form")
         return spec.get("scale", {}).get(scale or self.scale, spec)
 
     def variants(self, form: SpokenForm, gender: str | None, case: str | None, scale: str | None = None) -> list[dict]:
@@ -256,6 +272,8 @@ class Writer:
             by_case = spec["case"][case]
             if isinstance(by_case, list):
                 return by_case
+            if gender not in by_case and "variants" in by_case:
+                return by_case["variants"]
             if gender not in by_case:
                 raise ValueError(f"{self.name}: case {case!r} needs a gender of {sorted(by_case)}, not {gender!r}")
             return by_case[gender]
@@ -266,7 +284,7 @@ class Writer:
 def _writer(name: str) -> Writer:
     block = writer_block(name)
     if block is None:
-        raise UnsupportedLanguageError(f"no writer for language {name!r}")
+        raise NoWriterError(f"no writer for language {name!r}")
     return Writer(name, block, load(name).scale.value)
 
 
@@ -314,37 +332,48 @@ def spell(value: str, lang: str, *, form: SpokenForm = SpokenForm.CARDINAL, gend
     """
     writer = _writer(lexicon_name(lang))
     form = SpokenForm(form)
+    if gender is not None and gender not in GENDERS:
+        raise ValueError(f"{writer.name}: no gender {gender!r}; use {', '.join(map(repr, GENDERS))}")
     if decimals not in (None, "digits", "number", "fraction"):
         raise ValueError(f"decimals is 'digits', 'number' or 'fraction', not {decimals!r}")
     if decimals == "fraction" and "by_case" not in writer.decimal:
-        raise ValueError(f"{writer.name}: no fraction reading of decimals")
+        raise UnsupportedFormError(f"{writer.name}: no fraction reading of decimals")
+    if scientific and "scientific" not in writer.block:
+        raise UnsupportedFormError(f"{writer.name}: no scientific form")
     scale = scale and Scale(scale).value
     spec = writer.spec(form, scale)
+    maximum = writer.spec(SpokenForm.CARDINAL, scale).get("maximum")
     spellings: list[Spelling] = []
+
+    def add(text: str, reason: str) -> None:
+        if all(text != seen.text for seen in spellings):
+            spellings.append(Spelling(text, SpellingReason(reason), len(spellings)))
+
     reads = [decimals] if decimals else [writer.decimal.get("read", "digits"), *writer.decimal.get("variant_read", [])]
     words = [writer.decimal["word"], *writer.decimal.get("variant_word", [])]
     for number, (word, read) in enumerate((word, read) for word in words for read in reads):
         for variant in writer.variants(form, gender, case, scale):
-            text = _speak(writer, variant["ruleset"], value, form, places, scientific, read, spec, word, case)
-            reason = variant["reason"] if number == 0 else "variant_spelling"
-            if all(text != seen.text for seen in spellings):
-                spellings.append(Spelling(text, SpellingReason(reason), len(spellings)))
+            try:
+                text = _speak(writer, variant["ruleset"], value, form, places, scientific, read, spec, word, case,
+                              maximum)
+            except NoRule as error:
+                if case is None:
+                    raise
+                raise ValueError(_case_range(writer, variant["ruleset"], case, value, error)) from None
+            add(text, variant["reason"] if number == 0 else "variant_spelling")
     if form is SpokenForm.CARDINAL and decimals is None and places is None and not scientific:
         ruleset = writer.variants(form, gender, case, scale)[0]["ruleset"]
         extra = _scale_fractions(writer, ruleset, value)
         for text in [*_fraction_words(writer, ruleset, value), *extra]:
-            if all(text != seen.text for seen in spellings):
-                spellings.append(Spelling(text, SpellingReason.VARIANT_SPELLING, len(spellings)))
+            add(text, "variant_spelling")
     if form is SpokenForm.CARDINAL and "/" in value:
         ruleset = writer.variants(form, gender, case, scale)[0]["ruleset"]
         for text in _fraction_variants(writer, ruleset, value):
-            if all(text != seen.text for seen in spellings):
-                spellings.append(Spelling(text, SpellingReason.VARIANT_SPELLING, len(spellings)))
+            add(text, "variant_spelling")
     if form is SpokenForm.CARDINAL:
         for spelling in list(spellings):
-            short = _abbreviated(writer.name, value, spelling.text)
-            if short and all(short != seen.text for seen in spellings):
-                spellings.append(Spelling(short, SpellingReason.VARIANT_SPELLING, len(spellings)))
+            if short := _abbreviated(writer.name, value, spelling.text):
+                add(short, "variant_spelling")
     return tuple(spellings)
 
 
@@ -477,10 +506,18 @@ def _abbreviated(name: str, value: str, text: str) -> str | None:
     return None
 
 
+def _case_range(writer: Writer, ruleset: str, case: str, value: str, error: NoRule) -> str:
+    """The message for a number that no rule set of a case names: below its first rule, or above its last."""
+    if error.negative or digits.normalise(error.number) == "0":
+        return f"{writer.name}: case {case!r} has no form for {value}"
+    last = writer.rulesets[ruleset].rules[-1].base
+    return f"{writer.name}: no words name a number above {digits.subtract(last, '1')}"
+
+
 def _speak(writer: Writer, ruleset: str, value: str, form: SpokenForm, places: int | None, scientific: bool,
-           decimals: str, spec: dict, word: str | None, case: str | None = None) -> str:
+           decimals: str, spec: dict, word: str | None, case: str | None, maximum: str | None) -> str:
     if "/" in value:
-        return _fraction(writer, ruleset, value)
+        return _fraction(writer, ruleset, value, maximum)
     negative, whole, fraction = _split(value, keep_zeros=decimals in ("number", "fraction"))
     pad = places if decimals == "fraction" else None
     places = writer.decimal["places"] if places is None else places
@@ -490,10 +527,7 @@ def _speak(writer: Writer, ruleset: str, value: str, form: SpokenForm, places: i
         return _each_digit(writer, ruleset, negative, whole, fraction, word)
     if scientific and (text := _exponent(writer, ruleset, negative, whole, fraction, places, decimals, word)):
         return text
-    if (maximum := spec.get("maximum")) and digits.compare(whole, maximum) > 0:
-        if text := _exponent(writer, ruleset, negative, whole, fraction, places, decimals, word):
-            return text
-        raise ValueError(f"{writer.name}: no words name a number above {maximum}")
+    _check_maximum(writer, whole, spec.get("maximum"))
     if fraction and places <= 0 and digits.compare(whole, "1") < 0 and fraction[0] < "5":
         negative, whole, fraction = False, "0", ""
     elif fraction and places > 0 and whole == "0" and _below_quantum(fraction, places):
@@ -504,10 +538,12 @@ def _speak(writer: Writer, ruleset: str, value: str, form: SpokenForm, places: i
         whole, fraction = _round(whole, fraction, max(places, 0))
     if fraction and pad:
         fraction = fraction.ljust(pad, "0")
-    text = _plain(writer, ruleset, negative, whole, fraction, places, decimals, word, case)
-    if not fraction and len(whole) > BIG and _padded(writer, ruleset, text):
-        return _exponent(writer, ruleset, negative, whole, fraction, places, decimals, word) or text
-    return text
+    return _plain(writer, ruleset, negative, whole, fraction, places, decimals, word, case)
+
+
+def _check_maximum(writer: Writer, number: str, maximum: str | None) -> None:
+    if maximum and digits.compare(number, maximum) > 0:
+        raise ValueError(f"{writer.name}: no words name a number above {maximum}")
 
 
 def _below_quantum(fraction: str, places: int) -> bool:
@@ -526,9 +562,14 @@ def _plain(writer: Writer, ruleset: str, negative: bool, whole: str, fraction: s
     if fraction and decimals == "fraction":
         fraction = fraction[:places]
         top, bottom = fraction.lstrip("0"), "1" + "0" * len(fraction)
-        spec = writer.decimal["by_case"][case or "nominative"]
-        return " ".join([writer.render(spec["numerator"], whole, negative), spec["whole"][_category(writer, spec["whole"], whole)],
-                         writer.render(spec["numerator"], top), writer.render(spec[_category(writer, spec, top)], bottom)])
+        by_case = writer.decimal["by_case"]
+        if (case or "nominative") not in by_case:
+            raise ValueError(f"{writer.name}: no case {case!r} for decimals; it has {sorted(by_case)}")
+        spec = by_case[case or "nominative"]
+        parts = [writer.render(spec["numerator"], top), writer.render(spec[_category(writer, spec, top)], bottom)]
+        if whole == "0" and spec["whole"].get("zero") == "":
+            return " ".join(([writer.minus(spec["numerator"])] if negative else []) + parts)
+        return " ".join([writer.render(spec["numerator"], whole, negative), spec["whole"][_category(writer, spec["whole"], whole)], *parts])
     if fraction:
         fraction = fraction[:places]
         if decimals == "number":
@@ -559,21 +600,12 @@ def _each_digit(writer: Writer, ruleset: str, negative: bool, whole: str, fracti
 
 def _ordinal(writer: Writer, ruleset: str, negative: bool, whole: str, fraction: str, spec: dict) -> str:
     minimum = spec.get("minimum", "0")
+    _check_maximum(writer, whole, spec.get("maximum"))
     if negative and writer.rulesets[ruleset].negative is not None and not fraction:
         return writer.render(ruleset, whole, negative=True)
     if negative or fraction or digits.compare(whole, minimum) < 0:
         raise ValueError(f"ordinals must be whole numbers from {minimum}")
-    maximum = spec.get("maximum")
-    if maximum and digits.compare(whole, maximum) > 0:
-        raise ValueError(f"{writer.name}: no ordinal words name a number above {maximum}")
     return writer.render(ruleset, whole)
-
-
-def _padded(writer: Writer, ruleset: str, text: str) -> bool:
-    """Whether a reading repeats a word that is no digit word: a rule table past its last scale word."""
-    digit_words = {writer.render(ruleset, d) for d in "0123456789"}
-    words = text.split()
-    return any(a == b and a not in digit_words for a, b in zip(words, words[1:]))
 
 
 def _exponent(writer: Writer, ruleset: str, negative: bool, whole: str, fraction: str, places: int,
@@ -616,9 +648,9 @@ def _fraction_variants(writer: Writer, ruleset: str, value: str) -> list[str]:
     return forms
 
 
-def _fraction(writer: Writer, ruleset: str, value: str) -> str:
+def _fraction(writer: Writer, ruleset: str, value: str, maximum: str | None) -> str:
     if "fraction" in writer.block and writer.block["fraction"] is None:
-        raise ValueError(f"{writer.name}: no fraction words; a fraction has no reading")
+        raise UnsupportedFormError(f"{writer.name}: no fraction form")
     spec = writer.block.get("fraction")
     top, _, bottom = value.partition("/")
     terms = top.removeprefix("-"), bottom.removeprefix("-")
@@ -628,7 +660,9 @@ def _fraction(writer: Writer, ruleset: str, value: str) -> str:
     top, bottom = map(digits.normalise, terms)
     negative = negative and top != "0"
     if bottom == "0":
-        raise ZeroDivisionError(f"denominator is zero: {value}")
+        raise ValueError(f"denominator is zero: {value}")
+    _check_maximum(writer, top, maximum)
+    _check_maximum(writer, bottom, maximum)
     whole, rest = digits.divide_whole(top, bottom)
     text = None
     if spec and spec.get("mixed") is False:
@@ -693,6 +727,8 @@ def _plural(word: str, plural: str | dict) -> str:
 
 
 def _ordinal_of(writer: Writer, number: str) -> str:
+    if "ordinal" not in writer.forms:
+        raise UnsupportedFormError(f"{writer.name}: no fraction form")
     return writer.render(writer.variants(SpokenForm.ORDINAL, None, None)[0]["ruleset"], number)
 
 

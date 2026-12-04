@@ -50,9 +50,13 @@ class EpisodesMixin:
         query = {key: value for key, value in values if value is not None}
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-tasks", params=query or None)
 
-    def get_episode_rewards(self, run_id: str, *, split: str | None = None, evidence_snapshot: str | None = None) -> dict:
-        """Recorded mean episode reward per step and how many episodes were graded."""
-        query = {k: v for k, v in (("split", split), ("evidence_snapshot", evidence_snapshot)) if v is not None}
+    def get_episode_rewards(self, run_id: str, *, split: str | None = None, evidence_snapshot: str | None = None,
+                            step_from: int | None = None, step_to: int | None = None) -> dict:
+        """Recorded mean episode reward per step and how many episodes were graded; `step_from`/`step_to`
+        (inclusive) read only those steps."""
+        pairs = (("split", split), ("evidence_snapshot", evidence_snapshot), ("step_from", step_from),
+                 ("step_to", step_to))
+        query = {k: v for k, v in pairs if v is not None}
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-rewards", params=query or None)
 
     def get_episode_task_history(self, run_id: str, task_key: str, *, evidence_snapshot: str | None = None) -> dict:
@@ -68,25 +72,29 @@ class EpisodesMixin:
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-task-coverage", params=query)
 
     def get_episode(self, run_id: str, episode_key: str, *, step: int | None = None,
-                    evidence_snapshot: str | None = None, text: int | None = None) -> dict:  # fmt: skip
+                    evidence_snapshot: str | None = None, text: int | None = None,
+                    epoch_of: str | None = None) -> dict:  # fmt: skip
         """`GET /v1/runs/{id}/episodes/{key}`: one episode whole, its rollouts, branches and turns (`EpisodeDetail`).
         ``step``, the list's step, numbers it as the list does. ``text``: the outline, every message's text cut to
-        that many characters (`text_chars` and `is_cut` mark a cut); read a turn whole with `get_branch_turns`."""
+        that many characters (`text_chars` and `is_cut` mark a cut); read a turn whole with `get_branch_turns`.
+        ``epoch_of``: a branch id; a resumed run can write the key at one step twice, and the read is that branch's."""
         if episode_key in (".", ".."):  # the client resolves a dot segment away: it would read another route
             raise errors.ValidationError(f"episode key {episode_key!r} cannot be read by key: read it by a branch")
-        values = (("step", step), ("evidence_snapshot", evidence_snapshot or None), ("text", text))
+        values = (("step", step), ("evidence_snapshot", evidence_snapshot or None), ("text", text),
+                  ("epoch_of", epoch_of))
         query: dict[str, Any] = {name: value for name, value in values if value is not None}
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes/{_quote(episode_key)}", params=query or None)
 
     def get_branch_episode(self, run_id: str, branch_id: str, *, step: int | None = None,
                            text: int | None = None, evidence_snapshot: str | None = None) -> dict:  # fmt: skip
         """The episode one of its branches (its `id`) belongs to, whole: `episodes/find`, then that episode at
-        ``step``, else the step the link names (`EpisodeDetail`), read at ``evidence_snapshot`` when given."""
+        ``step``, else the step the link names (`EpisodeDetail`), read at ``evidence_snapshot`` when given, in the
+        branch's own write epoch (a resumed run's other writing of the key at that step is another rollout)."""
         link = self.find_episode(run_id, sample_id=branch_id)
         if not link.get("episode_key"):
             raise errors.NotFoundError(f"no episode holds branch {branch_id}", status=404)
         return self.get_episode(run_id, link["episode_key"], step=link.get("step") if step is None else step,
-                                evidence_snapshot=evidence_snapshot, text=text)  # fmt: skip
+                                evidence_snapshot=evidence_snapshot, text=text, epoch_of=branch_id)  # fmt: skip
 
     def find_episode(self, run_id: str, *, sample_id: str | None = None, key: str | None = None,
                      span_id: str | None = None) -> dict:  # fmt: skip

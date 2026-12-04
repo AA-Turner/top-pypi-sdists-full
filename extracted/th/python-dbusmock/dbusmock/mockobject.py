@@ -8,7 +8,6 @@ __copyright__ = """
 (c) 2017 - 2022 Martin Pitt <martin@piware.de>
 """
 
-import copy
 import functools
 import importlib
 import importlib.util
@@ -24,7 +23,7 @@ import dbus
 import dbus.service
 
 # we do not use this ourselves, but mock methods often want to use this
-os  # pyflakes pylint: disable=pointless-statement  # noqa: B018
+os  # pyflakes pylint: disable=pointless-statement  # ruff: ignore[useless-expression]
 
 # global path -> DBusMockObject mapping
 objects: Dict[str, "DBusMockObject"] = {}
@@ -107,37 +106,27 @@ def _format_args(args):
     return s
 
 
-def _wrap_in_dbus_variant(value):
-    dbus_types = [
-        dbus.types.ByteArray,
-        dbus.types.Int16,
-        dbus.types.ObjectPath,
-        dbus.types.UInt64,
-        dbus.types.Boolean,
-        dbus.types.Int32,
-        dbus.types.Signature,
-        dbus.types.UInt16,
-        dbus.types.UnixFd,
-        dbus.types.Byte,
-        dbus.types.Double,
-        dbus.types.Int64,
-        dbus.types.String,
-        dbus.types.UInt32,
-    ]
-    container_types = [
-        dbus.types.Array,
-        dbus.types.Struct,
-        dbus.types.Dictionary,
-    ]
-    if isinstance(value, dbus.String):
-        return dbus.String(str(value), variant_level=1)
-    if type(value) in container_types:
+def _unwrap_variant(value: Any) -> Any:
+    """Return value with variant_level 1 reset to 0.
+
+    Values received from a "v" argument have variant_level 1. That does not
+    change marshalling into a "v" argument, but Message.guess_signature()
+    returns "v" for them instead of the actual type. Other values (including
+    plain Python types and nested variants) are returned as they are.
+    """
+    if getattr(value, "variant_level", 0) != 1:
         return value
-    if type(value) in dbus_types:
-        return type(value)(value.conjugate(), variant_level=1)
-    if isinstance(value, str):
-        return dbus.String(value, variant_level=1)
-    raise dbus.exceptions.DBusException(f"could not wrap type {type(value)}")
+    if isinstance(value, dbus.types.UnixFd):
+        # UnixFd can only be constructed from an int or fileno() object, and
+        # dups it; take() transfers ownership of the original fd to us
+        fd = value.take()
+        try:
+            return dbus.types.UnixFd(fd)
+        finally:
+            os.close(fd)
+    if isinstance(value, (dbus.Array, dbus.Dictionary, dbus.Struct)):
+        return type(value)(value, signature=value.signature)
+    return type(value)(value)
 
 
 def _convert_args(signature: str, args: Tuple[Any, ...]) -> List[Any]:
@@ -230,7 +219,7 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
         self._template_parameters: Optional[PropsType] = None
 
         # pylint: disable=consider-using-with
-        self.logfile = open(logfile, "wb") if logfile else None  # noqa: SIM115
+        self.logfile = open(logfile, "wb") if logfile else None  # ruff: ignore[open-file-with-context-handler]
         self.is_logfile_owner = True
         self.call_log: List[CallLogType] = []
         self.mock_data = mock_data
@@ -493,7 +482,7 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
         # because inspect cannot handle those, so pass on interface and method
         # name as first positional arguments
         # pylint: disable=unnecessary-lambda-assignment
-        method = lambda self, *args, **kwargs: DBusMockObject.mock_method(  # noqa: E731
+        method = lambda self, *args, **kwargs: DBusMockObject.mock_method(  # ruff: ignore[lambda-assignment]
             self, interface, name, in_sig, *args, **kwargs
         )
 
@@ -525,13 +514,9 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
             self.AddMethod(interface, *method)
 
     def _set_property(self, interface, name, value):
-        # copy.copy removes one level of variant-ness, which means that the
-        # types get exported in introspection data correctly, but we can't do
-        # this for container types.
-        if not isinstance(value, (dbus.Dictionary, dbus.Array)):
-            value = copy.copy(value)
-
-        self.props.setdefault(interface, {})[name] = value
+        # values received over D-Bus come out of a "v" argument; unwrap them so that
+        # introspection guesses the actual type
+        self.props.setdefault(interface, {})[name] = _unwrap_variant(value)
 
     @dbus.service.method(MOCK_IFACE, in_signature="sa{sv}", out_signature="")
     def UpdateProperties(self, interface: str, properties: PropsType) -> None:
@@ -551,7 +536,8 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
                 raise dbus.exceptions.DBusException(f"property {name} not found", name=interface + ".NoSuchProperty")
 
             self._set_property(interface, name, value)
-            changed_props[name] = _wrap_in_dbus_variant(value)
+            # not value itself: _set_property() may have consumed it (UnixFd)
+            changed_props[name] = self.props[interface][name]
 
         self.EmitSignal(dbus.PROPERTIES_IFACE, "PropertiesChanged", "sa{sv}as", [interface, changed_props, []])
 

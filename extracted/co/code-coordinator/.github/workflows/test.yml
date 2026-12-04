@@ -176,6 +176,31 @@ jobs:
       # into this job's ordinary pytest run.
       - run: pytest --ignore=tests/acceptance
 
+  # #4312: real macOS verification — the matrix `test` job above only ever
+  # runs `ubuntu-latest`, so a darwin-specific regression only ever
+  # surfaces on a live fleet dispatch, not here. `continue-on-error: true`,
+  # same posture as the `postgres` job below: the signal stays visible
+  # without blocking merges on a list of failures still being audited;
+  # flip this off once a real run against this branch is confirmed green
+  # end to end. The macOS-hosted GitHub runner is free for a public repo,
+  # same as `windows` above.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      # #2180: same split as the `test` job above — the sealed acceptance
+      # suite is gated separately through the #2164 CI wrapper.
+      # #4312 review: `-n auto`, matching the `test` job's own invocation
+      # shape above — a serial macOS run risks the 45-minute timeout on a
+      # GitHub-hosted runner slower than macmini's own ~16m.
+      - run: pytest -n auto --ignore=tests/acceptance --timeout=120 --timeout-method=thread
+
   # #1484: run the full suite with `gh` made unresolvable on PATH.
   #
   # Filed after the #1472 elitebook incident: a worker's systemd PATH excluded

@@ -15,6 +15,7 @@ def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    connection_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> dict[str, Any]:
@@ -30,6 +31,11 @@ def _get_kwargs(
     if not isinstance(site_id, Unset):
         json_site_id = str(site_id)
     params["site_id"] = json_site_id
+
+    json_connection_id: str | Unset = UNSET
+    if not isinstance(connection_id, Unset):
+        json_connection_id = str(connection_id)
+    params["connection_id"] = json_connection_id
 
     json_after: str | Unset = UNSET
     if not isinstance(after, Unset):
@@ -89,18 +95,20 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    connection_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[CampaignSiteSourcePage | Error]:
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site.
+    one site, `connection_id` to one external database. §14b.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
+        connection_id (UUID | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
 
@@ -115,6 +123,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         site_id=site_id,
+        connection_id=connection_id,
         after=after,
         limit=limit,
     )
@@ -131,18 +140,20 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    connection_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> CampaignSiteSourcePage | Error | None:
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site.
+    one site, `connection_id` to one external database. §14b.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
+        connection_id (UUID | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
 
@@ -158,6 +169,7 @@ def sync(
         client=client,
         org_id=org_id,
         site_id=site_id,
+        connection_id=connection_id,
         after=after,
         limit=limit,
     ).parsed
@@ -168,18 +180,20 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    connection_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[CampaignSiteSourcePage | Error]:
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site.
+    one site, `connection_id` to one external database. §14b.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
+        connection_id (UUID | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
 
@@ -194,6 +208,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         site_id=site_id,
+        connection_id=connection_id,
         after=after,
         limit=limit,
     )
@@ -208,18 +223,20 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    connection_id: UUID | Unset = UNSET,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> CampaignSiteSourcePage | Error | None:
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site.
+    one site, `connection_id` to one external database. §14b.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
+        connection_id (UUID | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
 
@@ -236,6 +253,7 @@ async def asyncio(
             client=client,
             org_id=org_id,
             site_id=site_id,
+            connection_id=connection_id,
             after=after,
             limit=limit,
         )

@@ -51,9 +51,11 @@ from dreamscale.policy import (
     aconnect,
     connect,
 )
+from dreamscale.robot import EncodedFrame
 
 __all__ = [
     "Error",
+    "EncodedFrame",
     "AuthError",
     "CreditsError",
     "NoCapacityError",

@@ -12,7 +12,7 @@ authors = [
 description = "Common operators and tasks for airflow"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-version = "0.7.12"
+version = "0.7.13"
 requires-python = ">=3.11"
 keywords = []
 
@@ -41,6 +41,7 @@ develop = [
     "codespell",
     "hatchling",
     "mdformat",
+    "mdformat-myst",
     "mdformat-tables>=1",
     "pytest",
     "pytest-cov",
@@ -58,7 +59,7 @@ airflow = [
     "apache-airflow-providers-standard",
 ]
 airflow3 = [
-    "apache-airflow>=3,<3.2",
+    "apache-airflow>=3,<3.5",
     "apache-airflow-providers-ssh",
     "apache-airflow-providers-standard",
 ]
@@ -70,7 +71,7 @@ Repository = "https://github.com/airflow-laminar/airflow-common"
 Homepage = "https://github.com/airflow-laminar/airflow-common"
 
 [tool.bumpversion]
-current_version = "0.7.12"
+current_version = "0.7.13"
 commit = true
 tag = true
 commit_args = "-s"
@@ -88,7 +89,7 @@ replace = 'version = "{new_version}"'
 [tool.coverage.run]
 branch = true
 omit = [
-    "airflow_common/tests/integration/",
+    "airflow_common/tests/integration/*",
 ]
 
 [tool.coverage.report]
@@ -122,6 +123,9 @@ addopts = [
     "--junitxml=junit.xml",
 ]
 testpaths = "airflow_common/tests"
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["airflow.**"]
 
 [tool.ruff]
 line-length = 150

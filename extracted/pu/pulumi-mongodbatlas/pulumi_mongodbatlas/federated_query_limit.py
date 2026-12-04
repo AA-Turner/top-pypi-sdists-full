@@ -339,12 +339,13 @@ class FederatedQueryLimit(pulumi.CustomResource):
 
         ## Import
 
-        The Federated Database Instance Query Limit can be imported using project ID, name of the instance and limit name, in the format:
-        `project_id`--`tenant_name`--`limit_name`, e.g.
+        The Federated Database Instance Query Limit can be imported using project ID, name of the instance and limit name, in the format `{project_id}/{tenant_name}/{limit_name}`.
 
         ```sh
-        $ pulumi import mongodbatlas:index/federatedQueryLimit:FederatedQueryLimit example 1112222b3bf99403840e8934--FederatedDatabaseInstance0--bytesProcessed.daily
+        $ pulumi import mongodbatlas:index/federatedQueryLimit:FederatedQueryLimit example 1112222b3bf99403840e8934/FederatedDatabaseInstance0/bytesProcessed.daily
         ```
+
+        The legacy `{project_id}--{tenant_name}--{limit_name}` format is still accepted but deprecated.
 
         See [MongoDB Atlas API](https://www.mongodb.com/docs/atlas/reference/api-resources-spec/#tag/Data-Federation/operation/createOneDataFederationQueryLimit) Documentation for more information.
 
@@ -393,12 +394,13 @@ class FederatedQueryLimit(pulumi.CustomResource):
 
         ## Import
 
-        The Federated Database Instance Query Limit can be imported using project ID, name of the instance and limit name, in the format:
-        `project_id`--`tenant_name`--`limit_name`, e.g.
+        The Federated Database Instance Query Limit can be imported using project ID, name of the instance and limit name, in the format `{project_id}/{tenant_name}/{limit_name}`.
 
         ```sh
-        $ pulumi import mongodbatlas:index/federatedQueryLimit:FederatedQueryLimit example 1112222b3bf99403840e8934--FederatedDatabaseInstance0--bytesProcessed.daily
+        $ pulumi import mongodbatlas:index/federatedQueryLimit:FederatedQueryLimit example 1112222b3bf99403840e8934/FederatedDatabaseInstance0/bytesProcessed.daily
         ```
+
+        The legacy `{project_id}--{tenant_name}--{limit_name}` format is still accepted but deprecated.
 
         See [MongoDB Atlas API](https://www.mongodb.com/docs/atlas/reference/api-resources-spec/#tag/Data-Federation/operation/createOneDataFederationQueryLimit) Documentation for more information.
 
@@ -507,6 +509,30 @@ class FederatedQueryLimit(pulumi.CustomResource):
         __props__.__dict__["tenant_name"] = tenant_name
         __props__.__dict__["value"] = value
         return FederatedQueryLimit(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            current_usage: pulumi.Input[Optional[_builtins.int]] = None,
+            default_limit: pulumi.Input[Optional[_builtins.int]] = None,
+            last_modified_date: pulumi.Input[Optional[_builtins.str]] = None,
+            limit_name: pulumi.Input[Optional[_builtins.str]] = None,
+            maximum_limit: pulumi.Input[Optional[_builtins.int]] = None,
+            overrun_policy: pulumi.Input[Optional[_builtins.str]] = None,
+            project_id: pulumi.Input[Optional[_builtins.str]] = None,
+            tenant_name: pulumi.Input[Optional[_builtins.str]] = None,
+            value: pulumi.Input[Optional[_builtins.int]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["currentUsage"] = current_usage
+        __props__["defaultLimit"] = default_limit
+        __props__["lastModifiedDate"] = last_modified_date
+        __props__["limitName"] = limit_name
+        __props__["maximumLimit"] = maximum_limit
+        __props__["overrunPolicy"] = overrun_policy
+        __props__["projectId"] = project_id
+        __props__["tenantName"] = tenant_name
+        __props__["value"] = value
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/federatedQueryLimit:FederatedQueryLimit', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="currentUsage")

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from probe.generated.samples import CaptureField
+from probe.sdk.run.losses import LossKind
 
 from ..recorder import Recorder
 from ..rollout_loop import ProbeRolloutLoop, take_rollout_key
@@ -38,6 +39,8 @@ UNSCORED = "reward_fn: no reward function scored this rollout"
 #: Kept samples waiting for their micro-batch: the batcher holds one micro-batch, so this never fills unless the
 #: collator stops being watched; past it the oldest is forgotten (it then reads `generated`, never consumed).
 MAX_WAITING = 10_000
+#: What a sample forgotten past `MAX_WAITING` loses (counted on `run.losses`).
+FORGOTTEN_SAMPLE = f"trainer parts not sent: over {MAX_WAITING} queued samples waited for their micro-batch"
 
 
 #: What AsyncGRPO cannot give a sample (`plan(unsupported=)`), and why.
@@ -243,8 +246,9 @@ class AsyncQueueRecorder(Recorder):
             return
         if self._is_collator_watched:
             self._kept[id(drained.sample.input_ids)] = drained
-            if len(self._kept) > MAX_WAITING:
+            if len(self._kept) > MAX_WAITING:  # A-aq: its trainer part (consumption) never goes
                 self._kept.pop(next(iter(self._kept)))
+                self.tracker.guard.losses.add(LossKind.SAMPLES, 1, FORGOTTEN_SAMPLE)
         self.tracker.send([part], step)
 
     def _record_batch(self, examples: Any) -> None:

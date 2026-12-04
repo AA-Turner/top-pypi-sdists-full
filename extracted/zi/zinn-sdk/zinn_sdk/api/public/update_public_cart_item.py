@@ -10,7 +10,7 @@ from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.public_cart import PublicCart
 from ...models.public_cart_item_update import PublicCartItemUpdate
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
@@ -18,8 +18,15 @@ def _get_kwargs(
     item_id: UUID,
     *,
     body: PublicCartItemUpdate,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    params["locale"] = locale
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "patch",
@@ -27,6 +34,7 @@ def _get_kwargs(
             token=quote(str(token), safe=""),
             item_id=quote(str(item_id), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -79,20 +87,25 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: PublicCartItemUpdate,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | PublicCart]:
-    """Change a line in an anonymous cart — a plan's data centre or a domain's term.
+    """Change a line in an anonymous cart — a plan's data centre, a domain's term or a marketplace brief.
 
      ⚖️ s1014 R37 (owner, 2026-10-18): the data centre is chosen on the buy button AND on the checkout
     page. `region` is a public city slug (or a placement code), checked against the plan's OWN product
     line exactly as `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the
     updated cart. A line that is not a hosting plan, or an item id from another cart, is `404`; a city
-    that line cannot use today is `422` and the stored choice is left as it was.
+    that line cannot use today is `422` and the stored choice is left as it was. P5-140 (g):
+    `requirements` answers a `marketplace_package` line's brief BEFORE payment, validated against the
+    package's questions (`422` naming the question in `details[].field`); checkout (`publicCheckout`)
+    refuses while a required answer is missing.
 
     Args:
         token (str):
         item_id (UUID):
-        body (PublicCartItemUpdate): Exactly one of `region` (a hosting plan line) or `years` (a
-            domain line).
+        locale (str | Unset):
+        body (PublicCartItemUpdate): Exactly one of `region` (a hosting plan line), `years` (a
+            domain line) or `requirements` (a marketplace line's brief).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -106,6 +119,7 @@ def sync_detailed(
         token=token,
         item_id=item_id,
         body=body,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -121,20 +135,25 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: PublicCartItemUpdate,
+    locale: str | Unset = UNSET,
 ) -> Error | PublicCart | None:
-    """Change a line in an anonymous cart — a plan's data centre or a domain's term.
+    """Change a line in an anonymous cart — a plan's data centre, a domain's term or a marketplace brief.
 
      ⚖️ s1014 R37 (owner, 2026-10-18): the data centre is chosen on the buy button AND on the checkout
     page. `region` is a public city slug (or a placement code), checked against the plan's OWN product
     line exactly as `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the
     updated cart. A line that is not a hosting plan, or an item id from another cart, is `404`; a city
-    that line cannot use today is `422` and the stored choice is left as it was.
+    that line cannot use today is `422` and the stored choice is left as it was. P5-140 (g):
+    `requirements` answers a `marketplace_package` line's brief BEFORE payment, validated against the
+    package's questions (`422` naming the question in `details[].field`); checkout (`publicCheckout`)
+    refuses while a required answer is missing.
 
     Args:
         token (str):
         item_id (UUID):
-        body (PublicCartItemUpdate): Exactly one of `region` (a hosting plan line) or `years` (a
-            domain line).
+        locale (str | Unset):
+        body (PublicCartItemUpdate): Exactly one of `region` (a hosting plan line), `years` (a
+            domain line) or `requirements` (a marketplace line's brief).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -149,6 +168,7 @@ def sync(
         item_id=item_id,
         client=client,
         body=body,
+        locale=locale,
     ).parsed
 
 
@@ -158,20 +178,25 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: PublicCartItemUpdate,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | PublicCart]:
-    """Change a line in an anonymous cart — a plan's data centre or a domain's term.
+    """Change a line in an anonymous cart — a plan's data centre, a domain's term or a marketplace brief.
 
      ⚖️ s1014 R37 (owner, 2026-10-18): the data centre is chosen on the buy button AND on the checkout
     page. `region` is a public city slug (or a placement code), checked against the plan's OWN product
     line exactly as `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the
     updated cart. A line that is not a hosting plan, or an item id from another cart, is `404`; a city
-    that line cannot use today is `422` and the stored choice is left as it was.
+    that line cannot use today is `422` and the stored choice is left as it was. P5-140 (g):
+    `requirements` answers a `marketplace_package` line's brief BEFORE payment, validated against the
+    package's questions (`422` naming the question in `details[].field`); checkout (`publicCheckout`)
+    refuses while a required answer is missing.
 
     Args:
         token (str):
         item_id (UUID):
-        body (PublicCartItemUpdate): Exactly one of `region` (a hosting plan line) or `years` (a
-            domain line).
+        locale (str | Unset):
+        body (PublicCartItemUpdate): Exactly one of `region` (a hosting plan line), `years` (a
+            domain line) or `requirements` (a marketplace line's brief).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -185,6 +210,7 @@ async def asyncio_detailed(
         token=token,
         item_id=item_id,
         body=body,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -198,20 +224,25 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: PublicCartItemUpdate,
+    locale: str | Unset = UNSET,
 ) -> Error | PublicCart | None:
-    """Change a line in an anonymous cart — a plan's data centre or a domain's term.
+    """Change a line in an anonymous cart — a plan's data centre, a domain's term or a marketplace brief.
 
      ⚖️ s1014 R37 (owner, 2026-10-18): the data centre is chosen on the buy button AND on the checkout
     page. `region` is a public city slug (or a placement code), checked against the plan's OWN product
     line exactly as `addPublicCartPlan` checks it; `""` clears the choice ("choose for me"). Returns the
     updated cart. A line that is not a hosting plan, or an item id from another cart, is `404`; a city
-    that line cannot use today is `422` and the stored choice is left as it was.
+    that line cannot use today is `422` and the stored choice is left as it was. P5-140 (g):
+    `requirements` answers a `marketplace_package` line's brief BEFORE payment, validated against the
+    package's questions (`422` naming the question in `details[].field`); checkout (`publicCheckout`)
+    refuses while a required answer is missing.
 
     Args:
         token (str):
         item_id (UUID):
-        body (PublicCartItemUpdate): Exactly one of `region` (a hosting plan line) or `years` (a
-            domain line).
+        locale (str | Unset):
+        body (PublicCartItemUpdate): Exactly one of `region` (a hosting plan line), `years` (a
+            domain line) or `requirements` (a marketplace line's brief).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -227,5 +258,6 @@ async def asyncio(
             item_id=item_id,
             client=client,
             body=body,
+            locale=locale,
         )
     ).parsed

@@ -31,6 +31,9 @@ _DESCRIBING_KWARGS = ("name", "question", "hypothesis")
 _IDENTITY_KWARGS = _CHOOSING_KWARGS + _DESCRIBING_KWARGS
 #: Kwargs an attach applies to the joined run (rank 0), so never named as ignored.
 _APPLIED_KWARGS = ("config", "run_type", "total_steps", "key_metrics")
+#: The run's flags (0586): set only by whoever CREATES the run, never on an attach. The attach path also reopens a
+#: dead run, so applying them here would undo a person's later `probe run set`. They get their own warning.
+_CREATOR_FLAG_KWARGS = ("hidden", "email_alerts")
 
 
 #: The PROBE_RUN_ID this process exported from a per-run token, so a later
@@ -141,9 +144,17 @@ def _attach_from_env(client: Client, kw: dict) -> "Run | None":
     names_run = name is not None and not same_name and data is not None and not data.get("name_customized")
     dropped = sorted(
         k for k, v in kw.items()
-        if v is not None and k not in _APPLIED_KWARGS and k not in agreed and not (k == "name" and (same_name or names_run))
+        if v is not None and k not in _APPLIED_KWARGS and k not in _CREATOR_FLAG_KWARGS and k not in agreed and not (k == "name" and (same_name or names_run))
         and not (k == "authored_by" and names_run)
     )
+    flags = [k for k in _CREATOR_FLAG_KWARGS if kw.get(k) is not None]
+    if flags:
+        warnings.warn(
+            f"probe.init() did not apply {', '.join(flags)} while attaching to PROBE_RUN_ID={run_id}: "
+            "the run's flags come from whoever creates it. Set them on the launcher (`probe exec --hidden "
+            "--no-email-alerts`).",
+            stacklevel=3,
+        )
     if unchecked:
         warnings.warn(
             f"probe.init() could not check {', '.join(unchecked)} against PROBE_RUN_ID={run_id} "

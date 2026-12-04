@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: extra-platforms
-Version: 14.0.1
+Version: 15.0.0
 Summary: 🔎 Detect architectures, platforms, shells, terminals, CI systems and agents, grouped by family
-Keywords: Agent detection,AIX,Alacritty,AlmaLinux,Almquist Shell,Alpine Linux,ALT Linux,Amazon Linux,Android,Apple Terminal,Arch Linux,Architecture detection,ARM (32-bit),ARM64 (AArch64),ARMv5TE (little-endian),ARMv6 (little-endian),ARMv7 (little-endian),ARMv8 (32-bit, little-endian),Artix Linux,AT&T System Five,Azure Pipelines,Bamboo,Bash,Bourne Shell,Buildkite,Buildroot,C shell,CachyOS,CentOS,ChromeOS,CI detection,Circle CI,Cirrus CI,Claude Code,Clear Linux OS,Cline,CloudLinux OS,CodeBuild,Command Prompt,Contour,CPU architecture,Crush,CRUX,Cursor,Cygwin,Dash,Debian,Distro detection,DragonFly BSD,EndeavourOS,Exherbo Linux,Fedora,Fish,foot,FreeBSD,Gemini CLI,Generic Linux,Gentoo Linux,Ghostty,GitHub Actions runner,GitHub Copilot CLI,GitLab CI,GNOME Terminal,GNU Screen,GNU/Hurd,Guix System,Haiku,Hardware detection,Hermetic Build,Heroku CI,Hurd,Hyper,IBM AIX,IBM i,IBM PowerKVM,IBM z/Architecture (s390x),illumos,Intel 80386 (i386),Intel Pentium (i586),Intel Pentium Pro (i686),iTerm2,Kali Linux,Kitty,Konsole,Korn shell,KVM for IBM z Systems,Linux distribution,Linux Mint,LoongArch (64-bit),macOS,Mageia,Mandriva Linux,Manjaro Linux,MidnightBSD,MIPS (32-bit, big-endian),MIPS (32-bit, little-endian),MIPS64 (big-endian),MIPS64 (little-endian),multiplatform,NetBSD,NixOS,Nobara,Nushell,NuTyX,OpenAI Codex,OpenBSD,openSUSE,OpenWrt,Oracle Linux,OS detection,OS info,Parallels,Pi,Pidora,PikaOS,Platform,Platform detection,PowerPC (32-bit),PowerPC 64-bit (big-endian),PowerPC 64-bit (little-endian),PowerShell,Pytest,Pytest fixtures,Pytest plugin,Raspbian,RedHat Enterprise Linux,Rio,RISC-V (32-bit),RISC-V (64-bit),Rocky Linux,Scientific Linux,Shell detection,Slackware,SliTaz GNU/Linux,Solaris,Solus,Source Mage GNU/Linux,SPARC (32-bit),SPARC (64-bit),SunOS,SUSE Linux Enterprise Server,sysinfo,System information,Tabby,tcsh,TeamCity,Terminal detection,Tilix,tmux,Travis CI,Tuxedo OS,Ubuntu,Ultramarine,Unix,Void Linux,VS Code Terminal,WebAssembly (32-bit),WebAssembly (64-bit),WezTerm,Windows,Windows Subsystem for Linux,Windows Terminal,x86-64 (AMD64),XenServer,Xonsh,xterm,Zellij,Zsh
+Keywords: Agent detection,AIX,Alacritty,AlmaLinux,Almquist Shell,Alpine Linux,ALT Linux,Amazon Linux,Android,Apple Terminal,Arch Linux,Architecture detection,ARM (32-bit),ARM64 (AArch64),ARMv5TE (little-endian),ARMv6 (little-endian),ARMv7 (little-endian),ARMv8 (32-bit, little-endian),Artix Linux,AT&T System Five,Azure Pipelines,Bamboo,Bash,Bourne Shell,Buildkite,Buildroot,C shell,CachyOS,CentOS,ChromeOS,CI detection,Circle CI,Cirrus CI,Claude Code,Clear Linux OS,Cline,CloudLinux OS,CodeBuild,Command Prompt,Contour,CPU architecture,Crush,CRUX,Cursor,Cygwin,Dash,Debian,Distro detection,DragonFly BSD,EndeavourOS,Exherbo Linux,Fedora,Fish,foot,FreeBSD,Gemini CLI,Generic Linux,Gentoo Linux,Ghostty,GitHub Actions runner,GitHub Copilot CLI,GitLab CI,GNOME Terminal,GNU Screen,GNU/Hurd,Guix System,Haiku,Hardware detection,Hermetic Build,Heroku CI,Hurd,Hyper,IBM AIX,IBM i,IBM PowerKVM,IBM z/Architecture (s390x),illumos,Intel 80386 (i386),Intel Pentium (i586),Intel Pentium Pro (i686),iTerm2,Kali Linux,Kitty,Konsole,Korn shell,KVM for IBM z Systems,Linux distribution,Linux Mint,LoongArch (64-bit),macOS,Mageia,Mandriva Linux,Manjaro Linux,MidnightBSD,MIPS (32-bit, big-endian),MIPS (32-bit, little-endian),MIPS64 (big-endian),MIPS64 (little-endian),multiplatform,NetBSD,NixOS,Nobara,Nushell,NuTyX,Omarchy,OpenAI Codex,OpenBSD,openSUSE,OpenWrt,Oracle Linux,OS detection,OS info,Parallels,Pi,Pidora,PikaOS,Platform,Platform detection,PowerPC (32-bit),PowerPC 64-bit (big-endian),PowerPC 64-bit (little-endian),PowerShell,Pytest,Pytest fixtures,Pytest plugin,Raspbian,RedHat Enterprise Linux,Rio,RISC-V (32-bit),RISC-V (64-bit),Rocky Linux,Scientific Linux,Shell detection,Slackware,SliTaz GNU/Linux,Solaris,Solus,Source Mage GNU/Linux,SPARC (32-bit),SPARC (64-bit),SunOS,SUSE Linux Enterprise Server,sysinfo,System information,Tabby,tcsh,TeamCity,Terminal detection,Tilix,tmux,Travis CI,Tuxedo OS,Ubuntu,Ultramarine,Unix,Void Linux,VS Code Terminal,WebAssembly (32-bit),WebAssembly (64-bit),webOS,WezTerm,Windows,Windows Subsystem for Linux,Windows Terminal,x86-64 (AMD64),XenServer,Xonsh,xterm,Zellij,Zsh
 Author: Kevin Deldycke
 Author-email: Kevin Deldycke <kevin@deldycke.com>
 License-Expression: Apache-2.0
@@ -75,11 +75,11 @@ Classifier: Topic :: System :: Operating System Kernels :: GNU Hurd
 Classifier: Topic :: System :: Operating System Kernels :: Linux
 Classifier: Topic :: Utilities
 Classifier: Typing :: Typed
-Requires-Dist: pytest>=8.4 ; extra == 'pytest'
+Requires-Dist: pytest>=7.3.2 ; extra == 'pytest'
 Requires-Python: >=3.11
 Project-URL: Changelog, https://github.com/kdeldycke/extra-platforms/blob/main/changelog.md
 Project-URL: Documentation, https://kdeldycke.github.io/extra-platforms
-Project-URL: Download, https://github.com/kdeldycke/extra-platforms/releases/tag/v14.0.1
+Project-URL: Download, https://github.com/kdeldycke/extra-platforms/releases/tag/v15.0.0
 Project-URL: Funding, https://github.com/sponsors/kdeldycke
 Project-URL: Homepage, https://github.com/kdeldycke/extra-platforms
 Project-URL: Issues, https://github.com/kdeldycke/extra-platforms/issues
@@ -93,7 +93,7 @@ Description-Content-Type: text/markdown
   </a>
 </p>
 
-[![Last release](https://img.shields.io/pypi/v/extra-platforms.svg)](https://pypi.python.org/pypi/extra-platforms) [![Python versions](https://img.shields.io/pypi/pyversions/extra-platforms.svg)](https://pypi.python.org/pypi/extra-platforms) [![Downloads](https://static.pepy.tech/badge/extra_platforms/month)](https://pepy.tech/project/extra_platforms) [![Unittests status](https://img.shields.io/github/actions/workflow/status/kdeldycke/extra-platforms/tests.yaml?branch=main&label=%F0%9F%94%AC%20Tests)](https://github.com/kdeldycke/extra-platforms/actions/workflows/tests.yaml?query=branch%3Amain) [![Documentation status](https://img.shields.io/github/actions/workflow/status/kdeldycke/extra-platforms/docs.yaml?branch=main&label=%F0%9F%93%9A%20Docs)](https://github.com/kdeldycke/extra-platforms/actions/workflows/docs.yaml?query=branch%3Amain) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.13341711.svg)](https://doi.org/10.5281/zenodo.13341711)
+[![Last release](https://img.shields.io/pypi/v/extra-platforms.svg)](https://pypi.org/project/extra-platforms/) [![Python versions](https://img.shields.io/pypi/pyversions/extra-platforms.svg)](https://pypi.org/project/extra-platforms/) [![Downloads](https://static.pepy.tech/badge/extra-platforms/month)](https://pepy.tech/projects/extra-platforms) [![Unittests status](https://img.shields.io/github/actions/workflow/status/kdeldycke/extra-platforms/tests.yaml?branch=main&label=%F0%9F%94%AC%20Tests)](https://github.com/kdeldycke/extra-platforms/actions/workflows/tests.yaml?query=branch%3Amain) [![Documentation status](https://img.shields.io/github/actions/workflow/status/kdeldycke/extra-platforms/docs.yaml?branch=main&label=%F0%9F%93%9A%20Docs)](https://github.com/kdeldycke/extra-platforms/actions/workflows/docs.yaml?query=branch%3Amain) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.13341711.svg)](https://doi.org/10.5281/zenodo.13341711)
 
 ## What is Extra Platforms?
 
@@ -112,9 +112,13 @@ Quickly inspect your current environment without installing anything, thanks to 
 
 ```shell-session
 $ uvx extra-platforms
-extra-platforms 13.13.0
+extra-platforms 14.0.1
 
 ── Architecture ── 📱 ARM64 (AArch64) ──[AARCH64]───────────
+            id: aarch64
+          (...)
+
+── Machine architecture ── 📱 ARM64 (AArch64) ──[AARCH64]───
             id: aarch64
           (...)
 
@@ -155,7 +159,7 @@ $ uvx --with extra-platforms python
 ```pycon
 >>> import extra_platforms
 >>> extra_platforms.__version__
-'13.13.0'
+'14.0.1'
 ```
 
 ## Examples
@@ -260,6 +264,7 @@ mappingproxy({
     'nixos': Platform(id='nixos', name='NixOS'),
     'nobara': Platform(id='nobara', name='Nobara'),
     'nutyx': Platform(id='nutyx', name='NuTyX'),
+    'omarchy': Platform(id='omarchy', name='Omarchy'),
     'opensuse': Platform(id='opensuse', name='openSUSE'),
     'openwrt': Platform(id='openwrt', name='OpenWrt'),
     'oracle': Platform(id='oracle', name='Oracle Linux'),
@@ -279,10 +284,11 @@ mappingproxy({
     'ubuntu': Platform(id='ubuntu', name='Ubuntu'),
     'ultramarine': Platform(id='ultramarine', name='Ultramarine'),
     'void': Platform(id='void', name='Void Linux'),
+    'webos': Platform(id='webos', name='webOS'),
     'xenserver': Platform(id='xenserver', name='XenServer'),
 })
 >>> LINUX.member_ids
-frozenset({'rocky', 'kvmibm', 'pidora', 'pikaos', 'sourcemage', 'sles', 'tuxedo', 'rhel', 'opensuse', 'android', 'ultramarine', 'fedora', 'ubuntu', 'nixos', 'generic_linux', 'oracle', 'buildroot', 'gentoo', 'void', 'chromeos', 'almalinux', 'alpine', 'slackware', 'arch', 'artix', 'centos', 'amzn', 'xenserver', 'nobara', 'cachyos', 'cloudlinux', 'crux', 'nutyx', 'ibm_powerkvm', 'kali', 'exherbo', 'mandriva', 'openwrt', 'raspbian', 'debian', 'endeavouros', 'altlinux', 'guix', 'slitaz', 'linuxmint', 'mageia', 'scientific', 'manjaro', 'parallels', 'clearlinux', 'solus'})
+frozenset({'rocky', 'kvmibm', 'pidora', 'pikaos', 'sourcemage', 'sles', 'tuxedo', 'rhel', 'opensuse', 'android', 'ultramarine', 'fedora', 'ubuntu', 'nixos', 'generic_linux', 'oracle', 'buildroot', 'gentoo', 'void', 'webos', 'chromeos', 'almalinux', 'alpine', 'slackware', 'arch', 'artix', 'centos', 'amzn', 'xenserver', 'nobara', 'cachyos', 'cloudlinux', 'crux', 'nutyx', 'omarchy', 'ibm_powerkvm', 'kali', 'exherbo', 'mandriva', 'openwrt', 'raspbian', 'debian', 'endeavouros', 'altlinux', 'guix', 'slitaz', 'linuxmint', 'mageia', 'scientific', 'manjaro', 'parallels', 'clearlinux', 'solus'})
 >>> print("\n".join([p.name for p in LINUX]))
 AlmaLinux
 Alpine Linux
@@ -315,6 +321,7 @@ Manjaro Linux
 NixOS
 Nobara
 NuTyX
+Omarchy
 openSUSE
 OpenWrt
 Oracle Linux
@@ -334,6 +341,7 @@ Tuxedo OS
 Ubuntu
 Ultramarine
 Void Linux
+webOS
 XenServer
 ```
 
@@ -468,6 +476,7 @@ mindmap
             (❄️ NIXOS)
             ( NOBARA)
             (🃏 NUTYX)
+            (⧈ OMARCHY)
             (🦎 OPENSUSE)
             (📶 OPENWRT)
             (🦴 ORACLE)
@@ -487,6 +496,7 @@ mindmap
             (🎯 UBUNTU)
             (🌊 ULTRAMARINE)
             (∅ VOID)
+            (🌴 WEBOS)
             (Ⓧ XENSERVER)
         )Ⓑ BSD(
             (🪰 DRAGONFLY_BSD)
@@ -654,4 +664,4 @@ Check these projects to get real-life examples of `extra-platforms` usage:
 - ![GitHub stars](https://img.shields.io/github/stars/kdeldycke/mail-deduplicate?label=%E2%AD%90&style=flat-square) [Mail Deduplicate](https://github.com/kdeldycke/mail-deduplicate) - Deduplicate emails in mail files and folders.
 - ![GitHub stars](https://img.shields.io/github/stars/kdeldycke/click-extra?label=%E2%AD%90&style=flat-square) [Click Extra](https://github.com/kdeldycke/click-extra) - Drop-in replacement for Click to make user-friendly and colorful CLI.
 
-Feel free to send a PR to add your project in this list if you are relying on Extra Platforms in any way.
+[Open an issue](https://github.com/kdeldycke/extra-platforms/issues/new) to add your project to this list if you rely on Extra Platforms.

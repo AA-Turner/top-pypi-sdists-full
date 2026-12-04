@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{P as e,_t as t}from"./vendor-vue-core-C8iMKLmT.js";function useAttrsClass(){let n=t();return{attrsClass:e(()=>n.class),attrsWithoutClass:e(()=>{let{class:e,...t}=n;return t})}}export{useAttrsClass as t};

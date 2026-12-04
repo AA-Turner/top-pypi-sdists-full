@@ -164,6 +164,7 @@ class Config(BaseSettings):
     databricks_client_secret: SecretStr | None = None
     databricks_profile: str | None = None
     databricks_auth_type: str | None = None
+    databricks_scopes: str | None = None
     # overrides for the contract's servers block
     databricks_catalog: str | None = None
     databricks_schema: str | None = None
@@ -331,6 +332,7 @@ class Config(BaseSettings):
     sqlserver_password: SecretStr | None = None
     sqlserver_client_id: str | None = None
     sqlserver_client_secret: SecretStr | None = None
+    sqlserver_token_file_path: str | None = None
     sqlserver_driver: str | None = None
     sqlserver_encrypted_connection: bool | None = None
     sqlserver_trust_server_certificate: bool | None = None
@@ -682,6 +684,10 @@ class Config(BaseSettings):
 
     def get_databricks_auth_type(self, required: bool = False) -> str | None:
         return self._str_option("databricks_auth_type", required)
+
+    def get_databricks_scopes(self) -> list[str] | None:
+        """The OAuth scopes to request, separated by spaces or commas."""
+        return (self._str_option("databricks_scopes") or "").replace(",", " ").split() or None
 
     def get_databricks_catalog(self, required: bool = False) -> str | None:
         return self._str_option("databricks_catalog", required)
@@ -1071,6 +1077,9 @@ class Config(BaseSettings):
 
     def get_sqlserver_client_secret(self, required: bool = False) -> str | None:
         return self._str_option("sqlserver_client_secret", required)
+
+    def get_sqlserver_token_file_path(self, required: bool = False) -> str | None:
+        return self._str_option("sqlserver_token_file_path", required)
 
     def get_sqlserver_driver(self, required: bool = False) -> str | None:
         return self._str_option("sqlserver_driver", required)

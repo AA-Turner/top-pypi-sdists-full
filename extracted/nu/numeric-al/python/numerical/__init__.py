@@ -97,7 +97,7 @@ def _beside(ours, theirs):
                 {"__module__": ours.__module__, "__doc__": ours.__doc__, "__reduce__": reduce})
 
 
-__version__ = "2026.11.24"
+__version__ = "2026.12.2"
 
 def set_num_threads(n):
     """Cap the threads a kernel uses at `n`, the caller's included; ``0`` lifts the cap. At ``1`` no thread is
@@ -279,6 +279,8 @@ def _nested(obj, depth=0):
         return [value for values, _ in parts for value in values], (len(parts),) + parts[0][1]
     if isinstance(obj, _numbers.Number):
         return [obj], ()
+    if isinstance(obj, Tensor):  # deeper in a list than asarray's own stacking looks: its values
+        return _nested(obj.tolist(), depth) if obj.shape else ([obj.item()], ())
     raise TypeError(f"asarray: a nested list holds numbers, not {type(obj).__name__}")
 
 
@@ -311,10 +313,12 @@ def _weak(value):
 
 def _beside_weak(dtype, value):
     """The dtype of a tensor of `dtype` beside the Python number `value`: its own, complex for a complex `value`; a
-    bool tensor's beside a bool, else the number's own (float64 for an int, as :func:`asarray` reads one); an int64
-    tensor's beside an int, float64 beside a float."""
+    bool tensor's beside a bool, else the number's own (int64 for an int, as :func:`asarray` reads one, float64 for a
+    float); an int64 tensor's beside an int, float64 beside a float."""
     if dtype == "bool":
-        return "bool" if isinstance(value, bool) else "complex128" if isinstance(value, complex) else "float64"
+        if isinstance(value, bool):
+            return "bool"
+        return "int64" if isinstance(value, int) else "complex128" if isinstance(value, complex) else "float64"
     if dtype == "int64" and not isinstance(value, int):
         return "complex128" if isinstance(value, complex) else "float64"
     if isinstance(value, complex) and not dtype.startswith("complex"):
@@ -322,16 +326,20 @@ def _beside_weak(dtype, value):
     return dtype
 
 
-def _linalg(native, arrays=None):
+def _linalg(native, arrays=None, integers=False):
     """`native` taking array-likes: every argument that is not a :class:`Tensor` or a string goes through
     :func:`asarray` (a NumPy array, a nested list, a number), or only the first `arrays` of them, the options after
-    passed as they are; the operands are brought to one dtype as NumPy promotes them (complex where one is, single
-    precision only where all are); and its failures are :class:`LinAlgError`."""
+    passed as they are; int64 operands in float64 (kept for a product of `integers`, as NumPy's products keep them; a
+    bool Tensor has no arithmetic and stays refused); the operands are brought to one dtype as NumPy promotes them
+    (complex where one is, single precision only where all are); and its failures are :class:`LinAlgError`."""
 
     @_functools.wraps(native)
     def call(*args):
         count = len(args) if arrays is None else arrays
         operands = [arg if isinstance(arg, (Tensor, str)) else _read(arg) for arg in args[:count]]
+        if not integers:  # integers in float64, as numpy.linalg and scipy.linalg compute on them
+            operands = [asarray(operand, "float64") if isinstance(operand, Tensor) and operand.dtype == "int64"
+                        else operand for operand in operands]
         tensors = [operand for operand in operands if isinstance(operand, Tensor)]
         if len({tensor.dtype for tensor in tensors}) > 1:
             dtype = _promoted([tensor.dtype for tensor in tensors])
@@ -699,33 +707,33 @@ def _matmul_shapes(a_shape, b_shape):
 
 def _matmul(self, other):
     """``a @ b`` as NumPy's matmul: vectors and matrices, and stacks of matrices along leading axes broadcast against
-    each other (a number for two vectors); the dtypes promoted as NumPy promotes them."""
+    each other (a rank-0 Tensor for two vectors); the dtypes promoted as NumPy promotes them."""
     other = _read_beside(other, self)
     _matmul_shapes(self.shape, other.shape)
     dtype = _promoted((self.dtype, other.dtype))
     a, b = (t if t.dtype == dtype else asarray(t, dtype=dtype) for t in (self, other))
     spec = _MATMUL.get((len(a.shape), len(b.shape)))
     if spec is None:
-        return _matmul_nd(a, b)
+        return _integer_matmul_nd(a, b) if dtype == "int64" else _matmul_nd(a, b)
     try:  # two Tensors of one dtype already: the extension itself, its failures LinAlgError as _einsum's
         product = _numerical.einsum(spec, a, b)
     except error as caught:
         raise LinAlgError(*caught.args) from None
-    return product[()] if not product.shape else product  # two vectors give a number, as NumPy's
+    return product  # two vectors give a rank-0 Tensor, the array API's (NumPy's a number)
 
 
 def matmul(x1, x2, /):
     """The matrix product of `x1` and `x2`, as ``numpy.matmul`` (and ``x1 @ x2``).
 
     Stacks of matrices along leading axes broadcast against each other, a vector a row first and a column second, two
-    vectors their dot product. The dtypes are promoted as NumPy promotes them; a bool operand is read as float64.
+    vectors their dot product. The dtypes are promoted as NumPy promotes them; integers stay int64, wrapped; a bool array-like is read as int64, a bool Tensor refused.
 
     Args:
         x1: The left operand, a Tensor or an array-like of rank 1 or more.
         x2: The right operand, a Tensor or an array-like of rank 1 or more.
 
     Returns:
-        Tensor | float | complex: The product; a number for two vectors.
+        Tensor: The product; of rank 0 for two vectors.
 
     Raises:
         LinAlgError: if an operand is of rank 0 or the inner dimensions differ (the message names both shapes).
@@ -734,10 +742,10 @@ def matmul(x1, x2, /):
     Examples:
         >>> import numerical
         >>> numerical.matmul([[1, 2], [3, 4]], [[5, 6], [7, 8]])
-        numerical.Tensor([[19.0, 22.0],
-                          [43.0, 50.0]], dtype=float64)
+        numerical.Tensor([[19, 22],
+                          [43, 50]], dtype=int64)
         >>> numerical.matmul([1, 2], [3, 4])
-        11.0
+        numerical.Tensor(11, dtype=int64)
         >>> numerical.matmul(numerical.zeros((3, 2, 2)), numerical.eye(2)).shape
         (3, 2, 2)
     """
@@ -883,7 +891,7 @@ _REPR_THRESHOLD = 1000  # a larger tensor is summarised, as NumPy's default
 def _summary(t, prefix, shape):
     """A nested list of t's elements with every long axis cut to its ends around an ``...``."""
     if not shape:
-        return t[prefix] if prefix else t[()]
+        return (t[prefix] if prefix else t).item()
     extent = shape[0]
     if extent > 2 * _REPR_EDGE:
         indices = list(range(_REPR_EDGE)) + [None] + list(range(extent - _REPR_EDGE, extent))
@@ -908,11 +916,11 @@ def _repr(self):
     return f"{head}{_format(values, len(head))}, dtype={self.dtype})"
 
 
-def array_equal(a, b, equal_nan=False):
-    """``True`` when `a` and `b` (Tensors or array-likes) have the same shape and equal elements, as
+def array_equal(a1, a2, equal_nan=False):
+    """``True`` when `a1` and `a2` (Tensors or array-likes) have the same shape and equal elements, as
     ``numpy.array_equal``: a NaN equals nothing, itself included, unless `equal_nan` (a complex one with a NaN part
     equal to any other)."""
-    a, b = _same_dtype(a, b)
+    a, b = _same_dtype(a1, a2)
     if a.shape != b.shape:
         return False
     if not equal_nan or a.dtype in ("int64", "bool"):
@@ -967,11 +975,53 @@ Tensor.__lshift__ = lambda self, other: left_shift(self, other)
 Tensor.__rlshift__ = lambda self, other: left_shift(other, self)
 Tensor.__rshift__ = lambda self, other: right_shift(self, other)
 Tensor.__rrshift__ = lambda self, other: right_shift(other, self)
-Tensor.__hash__ = None  # unhashable, as a NumPy array: equality is element-wise
+
+
+def _hash(self):
+    """A rank-0 Tensor's hash: its number's, so that one stands for the number in a set or a dict's keys as NumPy's
+    scalar does (the two compare equal, ``t == 2.0`` true); any other is unhashable, as a NumPy array (its equality is
+    element-wise)."""
+    if self.shape:
+        raise TypeError("unhashable type: 'numerical.Tensor' (only a rank-0 one hashes, as its number)")
+    return hash(self.item())
+
+
+def _format_spec(self, spec):
+    """A rank-0 Tensor formatted as its number (``f"{t.sum():.3f}"``); any other by ``str`` with an empty `spec`, and
+    refused with another, as a NumPy array."""
+    if not self.shape:
+        return format(self.item(), spec)
+    if spec:
+        raise TypeError("unsupported format string passed to numerical.Tensor.__format__")
+    return str(self)
+
+
+def _round(self, ndigits=None):
+    """``round(t)``: of a rank-0 Tensor without `ndigits`, the nearest int (half to even), as Python's ``round`` of
+    its number; otherwise :func:`round` of every element to `ndigits` decimals, a Tensor of its dtype."""
+    if ndigits is None and not self.shape:
+        return _builtins.round(self.item())
+    return around(self, 0 if ndigits is None else ndigits)
+
+
+def _real_number(self, name):
+    """The number of a rank-0 real Tensor (int64, float, bool), for the methods Python's float and int carry; a
+    TypeError for any other."""
+    if self.shape or self.dtype.startswith("complex"):
+        raise TypeError(f"{name}: a rank-0 real Tensor's method (this one is {self.dtype}{list(self.shape)})")
+    return self.item()
+
+
+# float's is_integer, which NumPy's scalars carry from the type they derive from
+Tensor.is_integer = lambda self: float(_real_number(self, "is_integer")).is_integer()
+Tensor.__hash__ = _hash
+Tensor.__str__ = lambda self: str(self.item()) if not self.shape else _repr(self)  # a rank-0 one prints its number
+Tensor.__format__ = _format_spec
+Tensor.__round__ = _round
 
 _cholesky = _linalg(_numerical.cholesky, arrays=1)
 _determinant = _linalg(_numerical.determinant)
-_einsum = _linalg(_numerical.einsum)
+_einsum = _linalg(_numerical.einsum, integers=True)
 _inverse = _linalg(_numerical.inverse)
 _lstsq = _linalg(_numerical.lstsq, arrays=2)
 _eigvalsh = _linalg(_numerical.eigvalsh, arrays=1)
@@ -992,7 +1042,7 @@ def einsum(subscripts, /, *operands, optimize=False):
 
     Without ``->`` the output takes the labels that appear once, in alphabetical order, as NumPy's; ``...`` stands for
     the axes no label names. The operands are brought to one dtype as NumPy promotes them (complex where one is,
-    single precision only where all are); a bool array-like is read as float64, a bool Tensor refused.
+    single precision only where all are); integers stay int64, wrapped; a bool array-like is read as int64, a bool Tensor refused.
 
     Args:
         subscripts: The labels of each operand's axes, comma-separated, then optionally ``->`` and the output's: at
@@ -1014,12 +1064,12 @@ def einsum(subscripts, /, *operands, optimize=False):
     Examples:
         >>> import numerical
         >>> numerical.einsum("ij,jk->ik", [[1, 0], [0, 2]], [[1, 2], [3, 4]])
-        numerical.Tensor([[1.0, 2.0],
-                          [6.0, 8.0]], dtype=float64)
+        numerical.Tensor([[1, 2],
+                          [6, 8]], dtype=int64)
         >>> numerical.einsum("i,i->", [1, 2, 3], [1, 2, 3])
-        numerical.Tensor(14.0, dtype=float64)
+        numerical.Tensor(14, dtype=int64)
         >>> numerical.einsum("ii->i", [[1, 2], [3, 4]])
-        numerical.Tensor([1.0, 4.0], dtype=float64)
+        numerical.Tensor([1, 4], dtype=int64)
     """
     if optimize is not False and not (isinstance(optimize, (bool, list, tuple)) or optimize in ("greedy", "optimal")):
         raise TypeError(f"einsum: optimize is a bool, 'greedy', 'optimal' or a contraction path, not {optimize!r}")
@@ -1154,7 +1204,7 @@ def _structured_solve(a, b, structure, lower, level):
         x = cho_solve(factor, b)
         return _conditioned(x, _factor_condition(factor.c, a, 0, bool(lower)), a.dtype, level + 1)
     if structure == "diagonal":
-        d = diagonal(a)
+        d = _linalg_diagonal(a)
         if not all(isfinite(a)):  # as every other route refuses it (a diagonal of 1, ∞, 3 answered 1, 0, 1/3)
             raise LinAlgError("solve: the matrix holds an infinite or NaN entry")
         if not all(isfinite(b)):
@@ -1169,7 +1219,7 @@ def _structured_solve(a, b, structure, lower, level):
         zero = zeros((1,), a.dtype)
         rows = []  # row above - k of LAPACK's band storage: the diagonal at offset k, shifted to its columns
         for k in range(above, -below - 1, -1):
-            band = diagonal(a, offset=k) if n > _builtins.abs(k) else zeros((0,), a.dtype)
+            band = _linalg_diagonal(a, offset=k) if n > _builtins.abs(k) else zeros((0,), a.dtype)
             pad = [zero] * _builtins.min(_builtins.abs(k), n)
             rows.append(concatenate(pad + [band] if k > 0 else [band] + pad) if k else band)
         x, rcond = _solve_banded_conditioned(stack(rows), b, below, above)
@@ -1177,7 +1227,7 @@ def _structured_solve(a, b, structure, lower, level):
     if structure in ("sym", "her"):  # the matrix of one triangle, its other the transpose (conjugate, Hermitian), a Hermitian diagonal real
         strict = tril(a, -1) if lower else triu(a, 1)
         mirror = strict.mT if structure == "sym" else conj(strict).mT
-        middle = diagonal(a) if structure == "sym" or a.dtype in ("float64", "float32") else asarray(real(diagonal(a)), a.dtype)
+        middle = _linalg_diagonal(a) if structure == "sym" or a.dtype in ("float64", "float32") else asarray(real(_linalg_diagonal(a)), a.dtype)
         a = strict + mirror + diag(middle)
     x, rcond = _solve_conditioned(a, b)
     return _conditioned(x, rcond, a.dtype, level + 1)
@@ -1194,8 +1244,8 @@ def determinant(a, /, *, overwrite_a=False, check_finite=True):
         check_finite: Accepted for SciPy's signature; ignored (an infinite or NaN entry always raises).
 
     Returns:
-        float | complex | Tensor: The determinant, a number (complex for a complex matrix); for a stack, a Tensor of
-        the stack's leading shape.
+        Tensor: The determinant, of rank 0 for a matrix (complex for a complex one); for a stack, of the stack's
+        leading shape.
 
     Raises:
         LinAlgError: if `a` is not a square matrix (or a stack of them) or holds an infinite or NaN entry.
@@ -1203,9 +1253,9 @@ def determinant(a, /, *, overwrite_a=False, check_finite=True):
     Examples:
         >>> import numerical
         >>> numerical.det([[2.0, 0.0], [0.0, 4.0]])
-        8.0
+        numerical.Tensor(8.0, dtype=float64)
         >>> numerical.det([[1, 2], [3, 4]])
-        -2.0
+        numerical.Tensor(-2.0, dtype=float64)
         >>> numerical.det([[[2.0, 0.0], [0.0, 4.0]], [[1.0, 0.0], [0.0, 3.0]]])
         numerical.Tensor([8.0, 3.0], dtype=float64)
     """
@@ -1232,9 +1282,9 @@ def slogdet(a, /):
     Examples:
         >>> import numerical
         >>> numerical.slogdet([[-1.0, 0.0], [0.0, 1.0]])
-        (-1.0, 0.0)
+        (numerical.Tensor(-1.0, dtype=float64), numerical.Tensor(0.0, dtype=float64))
         >>> numerical.slogdet([[0.0, 0.0], [0.0, 4.0]])
-        (0.0, -inf)
+        (numerical.Tensor(0.0, dtype=float64), numerical.Tensor(-inf, dtype=float64))
     """
     return _borrowed("slogdet", _slogdet, a)
 
@@ -1388,7 +1438,7 @@ def _vectors(name, *values):
     tensors = [value if isinstance(value, Tensor) else _read(value) for value in values]
     if _builtins.any(tensor.ndim > 1 for tensor in tensors):
         raise ValueError(f"{name} takes vectors: SciPy's batches of them are not taken")
-    tensors = [tensor.reshape((tensor.size,)) for tensor in tensors]
+    tensors = [_inexact(tensor.reshape((tensor.size,))) for tensor in tensors]
     dtype = _promoted([tensor.dtype for tensor in tensors])
     return [tensor if tensor.dtype == dtype else asarray(tensor, dtype) for tensor in tensors]
 
@@ -1714,7 +1764,7 @@ def expm_cond(A, check_finite=True):
         LinAlgError: if `A` is not square or holds an infinite or NaN entry.
     """
     del check_finite
-    return _expm_cond(A)
+    return asarray(_expm_cond(A), "float64")
 _eigh = _linalg(_numerical.eigh, arrays=1)
 _eigh_pencil = _linalg(_numerical.eigh_pencil, arrays=2)
 _eigh_subset = _linalg(_numerical.eigh_subset, arrays=1)
@@ -1852,9 +1902,9 @@ def solve_discrete_lyapunov(a, q, method=None):
         method = "direct" if n < 10 else "bilinear"
     if method == "direct":
         kron = einsum("ij,kl->ikjl", a, conj(a) if a.dtype.startswith("complex") else a).reshape((n * n, n * n))
-        return solve(eye(n * n, kron.dtype) - kron, q.reshape((n * n,))).reshape((n, n))
+        return solve(eye(n * n, dtype=kron.dtype) - kron, q.reshape((n * n,))).reshape((n, n))
     if method == "bilinear":  # one factorisation of A + I: (Aᴴ + I)⁻¹ is its inverse's adjoint
-        identity = eye(n, a.dtype)
+        identity = eye(n, dtype=a.dtype)
         factor = lu_factor(a + identity)
         left = lu_solve(factor, q)  # (A + I)⁻¹ Q
         c = 2 * _adjoint(lu_solve(factor, _adjoint(left)))  # (A + I)⁻¹ Q (Aᴴ + I)⁻¹
@@ -2650,7 +2700,7 @@ def lstsq(a, b, rcond=None, *, cond=None, overwrite_a=False, overwrite_b=False, 
         >>> x
         numerical.Tensor([1.0, 1.0], dtype=float64)
         >>> residuals, rank, s
-        (numerical.Tensor([9.0], dtype=float64), 2, numerical.Tensor([2.0, 1.0], dtype=float64))
+        (numerical.Tensor([9.0], dtype=float64), numerical.Tensor(2, dtype=int64), numerical.Tensor([2.0, 1.0], dtype=float64))
     """
     del overwrite_a, overwrite_b, check_finite
     if lapack_driver not in (None, "gelsd", "gelsy", "gelss"):
@@ -2664,11 +2714,11 @@ def lstsq(a, b, rcond=None, *, cond=None, overwrite_a=False, overwrite_b=False, 
     b = b if isinstance(b, Tensor) else _read(b)
     if rcond is not None and rcond < 0:
         rcond = _MACHINE_EPSILON["float32" if _promoted((a.dtype, b.dtype)) in _SINGLE else "float64"]
-    answer = _lstsq(a, b, rcond)
-    if (cond is not None or lapack_driver is not None) and len(b.shape) == 1 and answer[1].shape == (1,):
-        x, residuals, rank, values = answer  # a SciPy-style call: SciPy's residue of a vector b is a number
-        return x, float(residuals.tolist()[0]), rank, values
-    return answer
+    x, residuals, rank, values = _lstsq(a, b, rcond)
+    rank = asarray(rank, "int64")  # a rank-0 Tensor, as every number a function answers
+    if (cond is not None or lapack_driver is not None) and len(b.shape) == 1 and residuals.shape == (1,):
+        return x, reshape(residuals, ()), rank, values  # a SciPy-style call: SciPy's residue of a vector b is a number
+    return x, residuals, rank, values
 
 
 def pinv(a, rcond=None, hermitian=False, *, rtol=None, atol=None, return_rank=False, check_finite=True):
@@ -2744,8 +2794,8 @@ def matrix_rank(A, tol=None, hermitian=False, *, rtol=None):
         rtol: The tolerance relative to the largest singular value (not with `tol`).
 
     Returns:
-        int | list: The rank; for a stack, the ranks as integers nested along its leading axes (NumPy's an integer
-        array).
+        Tensor: The rank, an int64 Tensor of rank 0; for a stack, the ranks along its leading axes (int64, as NumPy's
+        integer array).
 
     Raises:
         LinAlgError: for a negative or NaN tolerance, or an infinite or NaN entry.
@@ -2755,11 +2805,11 @@ def matrix_rank(A, tol=None, hermitian=False, *, rtol=None):
     Examples:
         >>> import numerical
         >>> numerical.matrix_rank([[1.0, 2.0], [2.0, 4.0]])
-        1
+        numerical.Tensor(1, dtype=int64)
         >>> numerical.matrix_rank([[[1.0, 0.0], [0.0, 1.0]], [[1.0, 0.0], [0.0, 0.0]]])
-        [2, 1]
+        numerical.Tensor([2, 1], dtype=int64)
         >>> numerical.matrix_rank([0.0, 0.0])
-        0
+        numerical.Tensor(0, dtype=int64)
     """
     if tol is not None and rtol is not None:
         raise ValueError("matrix_rank: tol and rtol can't be both set")
@@ -2768,15 +2818,10 @@ def matrix_rank(A, tol=None, hermitian=False, *, rtol=None):
         A = _read(A)
     if A.ndim < 2:  # NumPy's: a vector or a number is of rank 1 unless all zero
         values = A.tolist()
-        return int(_builtins.any(value != 0 for value in (values if A.ndim == 1 else [values])))
-    if A.ndim > 2:  # a stack: its ranks, integers nested along its leading axes (NumPy's an integer array)
-        return _as_integers(_matrix_ranks(A, rtol, tol, bool(hermitian)).tolist())
-    return _matrix_rank(A, rtol, tol, bool(hermitian))
-
-
-def _as_integers(nested):
-    """The numbers of a nested list as integers, nested alike."""
-    return [_as_integers(item) for item in nested] if isinstance(nested, list) else int(nested)
+        return asarray(int(_builtins.any(value != 0 for value in (values if A.ndim == 1 else [values]))), "int64")
+    if A.ndim > 2:  # a stack: its ranks along its leading axes, int64 as NumPy's integer array
+        return asarray(_matrix_ranks(A, rtol, tol, bool(hermitian)), "int64")
+    return asarray(_matrix_rank(A, rtol, tol, bool(hermitian)), "int64")
 
 
 def svd(a, full_matrices=True, compute_uv=True, hermitian=False, *, method="divide_and_conquer", overwrite_a=False,
@@ -2925,9 +2970,11 @@ def _operand(x):
     return x if isinstance(x, Tensor) else _read(x)
 
 
-def _number_if_scalar(t):
-    """A rank-0 tensor as the Python number it holds, as NumPy answers a full reduction; any other as it is."""
-    return t[()] if isinstance(t, Tensor) and not t.shape else t
+def _real_operand(x):
+    """`x` as a Tensor for a real function (round, sign…): bools, a Tensor's or an array-like's, in float64, the
+    nearest a Tensor has to NumPy's float16 for them (floor, ceil and trunc keep them, as NumPy's)."""
+    t = x if isinstance(x, Tensor) else asarray(x)
+    return asarray(t, "float64") if t.dtype == "bool" else t
 
 
 def _resolved_axes(t, axis, name):
@@ -2949,6 +2996,21 @@ def _resolved_axes(t, axis, name):
 def _permuted(t, order):
     """`t` with its axes in `order` (a permutation), a view of any dtype."""
     return _numerical._permute(t, order)
+
+
+def _integer_matmul_nd(a, b):
+    """``a @ b`` of int64 stacks (a vector a row first, a column second), their leading axes broadcast: one einsum over
+    the batch, wrapped as NumPy's integers."""
+    row, column = len(a.shape) == 1, len(b.shape) == 1
+    a = reshape(a, (1,) + a.shape) if row else a
+    b = reshape(b, b.shape + (1,)) if column else b
+    lead = broadcast_shapes(a.shape[:-2], b.shape[:-2])
+    product = _matmul_stack(broadcast_to(a, lead + a.shape[-2:]), broadcast_to(b, lead + b.shape[-2:]))
+    if row:
+        product = reshape(product, product.shape[:-2] + product.shape[-1:])
+    if column:
+        product = reshape(product, product.shape[:-1])
+    return product
 
 
 def _matmul_stack(a, b):
@@ -2980,6 +3042,12 @@ def _vector_order(ord):
     return float(ord)
 
 
+def _inexact(t):
+    """`t` in float64 where its elements are integers, as NumPy's norms and linear algebra take them (a bool Tensor
+    has no arithmetic and stays refused)."""
+    return asarray(t, "float64") if t.dtype == "int64" else t
+
+
 def vector_norm(x, /, *, axis=None, keepdims=False, ord=2):
     """The `ord` norm of `x` over `axis`, as ``numpy.linalg.vector_norm``.
 
@@ -2994,7 +3062,7 @@ def vector_norm(x, /, *, axis=None, keepdims=False, ord=2):
             smallest, 0 how many are not zero.
 
     Returns:
-        float | Tensor: The norm, real, of `x`'s precision: a number for a whole reduction, else a Tensor.
+        Tensor: The norm, real, of `x`'s precision: of rank 0 for a whole reduction.
 
     Raises:
         ValueError: for an `ord` that is not a real number, an `axis` out of range or repeated, or ``ord=-inf`` over no
@@ -3003,9 +3071,9 @@ def vector_norm(x, /, *, axis=None, keepdims=False, ord=2):
     Examples:
         >>> import numerical
         >>> numerical.vector_norm([3.0, 4.0])
-        5.0
+        numerical.Tensor(5.0, dtype=float64)
         >>> numerical.vector_norm([3.0, -4.0], ord=1)
-        7.0
+        numerical.Tensor(7.0, dtype=float64)
         >>> numerical.vector_norm([[3.0, 4.0], [0.0, 0.0]], axis=1)
         numerical.Tensor([5.0, 0.0], dtype=float64)
     """
@@ -3013,7 +3081,7 @@ def vector_norm(x, /, *, axis=None, keepdims=False, ord=2):
         plain = _numerical._borrowed_norm(x)  # read where it lies: a NumPy array is not copied
         if plain is not NotImplemented:
             return plain
-    x = _operand(x)
+    x = _inexact(_operand(x))
     order, axes = _vector_order(ord), list(_resolved_axes(x, axis, "vector_norm"))
     if order == -_math.inf and _builtins.any(x.shape[a] == 0 for a in axes):  # the smallest of nothing, as NumPy's minimum
         raise ValueError("vector_norm: ord=-inf over no element has no value (a minimum of nothing)")
@@ -3065,7 +3133,7 @@ def _matrix_norm(x, ord, row, col, keepdims):
         shape = list(x.shape)
         shape[row] = shape[col] = 1
         return reshape(reduced, tuple(shape))
-    return _number_if_scalar(reduced)
+    return reduced
 
 
 def matrix_norm(x, /, *, keepdims=False, ord="fro"):
@@ -3073,7 +3141,7 @@ def matrix_norm(x, /, *, keepdims=False, ord="fro"):
     ``"fro"`` (Frobenius, without overflow), ``"nuc"`` (the sum of the singular values), 2 and -2 (the largest and the
     smallest singular value), 1 and -1 (the largest and smallest column sum of magnitudes), ``inf`` and ``-inf``
     (row sums)."""
-    x = _operand(x)
+    x = _inexact(_operand(x))
     if len(x.shape) < 2:
         raise LinAlgError("matrix_norm: a matrix or a stack of matrices (rank ≥ 2)")
     rank = len(x.shape)
@@ -3096,7 +3164,7 @@ def norm(x, ord=None, axis=None, keepdims=False):
         keepdims: Keep each reduced axis with extent 1.
 
     Returns:
-        float | Tensor: The norm, real, of `x`'s precision: a number for a whole reduction, else a Tensor.
+        Tensor: The norm, real, of `x`'s precision: of rank 0 for a whole reduction.
 
     Raises:
         ValueError: for an `ord` with no `axis` on a rank other than 1 or 2, an `ord` not offered, an `axis` out of
@@ -3106,9 +3174,9 @@ def norm(x, ord=None, axis=None, keepdims=False):
     Examples:
         >>> import numerical
         >>> numerical.norm([3.0, 4.0])
-        5.0
+        numerical.Tensor(5.0, dtype=float64)
         >>> numerical.norm([[1.0, 2.0], [3.0, 4.0]], 1)
-        6.0
+        numerical.Tensor(6.0, dtype=float64)
         >>> numerical.norm([[3.0, 4.0], [0.0, 0.0]], axis=1)
         numerical.Tensor([5.0, 0.0], dtype=float64)
     """
@@ -3116,7 +3184,7 @@ def norm(x, ord=None, axis=None, keepdims=False):
         plain = _numerical._borrowed_norm(x)  # every element's 2-norm, a NumPy array read where it lies
         if plain is not NotImplemented:
             return plain
-    x = _operand(x)
+    x = _inexact(_operand(x))
     rank = len(x.shape)
     if axis is None:
         if ord is None:
@@ -3144,7 +3212,7 @@ def cond(x, p=None):
             for a square matrix.
 
     Returns:
-        float | Tensor: The condition number; for a stack, a Tensor of its leading shape.
+        Tensor: The condition number, of rank 0; for a stack, of its leading shape.
 
     Raises:
         LinAlgError: if `x` is not a matrix or a stack of them, is empty, is not square for a `p` other than
@@ -3154,11 +3222,11 @@ def cond(x, p=None):
     Examples:
         >>> import numerical
         >>> numerical.cond([[2.0, 0.0], [0.0, 4.0]])
-        2.0
+        numerical.Tensor(2.0, dtype=float64)
         >>> numerical.cond([[1.0, 0.0], [0.0, 0.0]])
-        inf
+        numerical.Tensor(inf, dtype=float64)
         >>> numerical.cond([[2.0, 0.0], [0.0, 4.0]], 1)
-        2.0
+        numerical.Tensor(2.0, dtype=float64)
     """
     x = _operand(x)
     if len(x.shape) < 2:
@@ -3167,7 +3235,7 @@ def cond(x, p=None):
         raise LinAlgError("cond is not defined on empty arrays")
     if p in (None, 2, -2):
         values = svdvals(x)
-        largest, smallest = _number_if_scalar(max(values, axis=-1)), _number_if_scalar(min(values, axis=-1))
+        largest, smallest = max(values, axis=-1), min(values, axis=-1)
         top, bottom = (largest, smallest) if p != -2 else (smallest, largest)
 
         def ratio(t, b):  # a singular matrix's, zero over zero included, is infinite, as NumPy's
@@ -3221,7 +3289,7 @@ def matrix_power(a, n):
     if len(a.shape) < 2 or a.shape[-1] != a.shape[-2]:
         raise LinAlgError("matrix_power: a square matrix or a stack of them")
     if n == 0:
-        return eye(a.shape[-1], a.dtype) + zeros(a.shape, a.dtype)
+        return eye(a.shape[-1], dtype=a.dtype) + zeros(a.shape, a.dtype)
     if n < 0:
         a, n = inv(a), -n
     result, square = None, a
@@ -3282,8 +3350,9 @@ def multi_dot(arrays, *, out=None):
     return result
 
 
-def trace(x, /, *, offset=0, dtype=None):
-    """The sum of a diagonal of a matrix or of every matrix of a stack, as ``numpy.linalg.trace``.
+def _linalg_trace(x, /, *, offset=0, dtype=None):
+    """The sum of a diagonal of a matrix or of every matrix of a stack, as ``numpy.linalg.trace``
+    (``numerical.linalg.trace``; the root's :func:`trace` takes NumPy's root's axes).
 
     The diagonal is taken over the last two axes. A bool tensor's trace counts its trues, a float64 as :func:`sum`'s
     (NumPy's an integer).
@@ -3294,26 +3363,26 @@ def trace(x, /, *, offset=0, dtype=None):
         dtype: The result's dtype, when given.
 
     Returns:
-        float | complex | Tensor: The trace, a number for a matrix; for a stack, a Tensor of its leading shape.
+        Tensor: The trace, of rank 0 for a matrix; for a stack, of its leading shape.
 
     Raises:
         ValueError: if `x` is of rank below 2.
 
     Examples:
         >>> import numerical
-        >>> numerical.trace([[1.0, 2.0], [3.0, 4.0]])
-        5.0
-        >>> numerical.trace([[1.0, 2.0], [3.0, 4.0]], offset=1)
-        2.0
-        >>> numerical.trace([[[1.0, 0.0], [0.0, 1.0]], [[2.0, 0.0], [0.0, 2.0]]])
+        >>> numerical.linalg.trace([[1.0, 2.0], [3.0, 4.0]])
+        numerical.Tensor(5.0, dtype=float64)
+        >>> numerical.linalg.trace([[1.0, 2.0], [3.0, 4.0]], offset=1)
+        numerical.Tensor(2.0, dtype=float64)
+        >>> numerical.linalg.trace([[[1.0, 0.0], [0.0, 1.0]], [[2.0, 0.0], [0.0, 2.0]]])
         numerical.Tensor([2.0, 4.0], dtype=float64)
     """
     x = _tensor(x)
     if len(x.shape) < 2:
         raise _ShapeError("trace: a matrix or a stack of matrices (rank ≥ 2)")
-    if x.dtype == "bool":
-        x = asarray(x, "float64")
-    along = diagonal(x, offset=offset)
+    if x.dtype == "bool":  # its trues counted, an int64 as NumPy's
+        x = asarray(x, "int64")
+    along = _linalg_diagonal(x, offset=offset)
     labels = _labels(len(along.shape), "trace")  # the batch's, then the diagonal's
     if along.shape[-1] == 0:
         result = zeros(tuple(along.shape[:-1]), x.dtype)
@@ -3323,19 +3392,63 @@ def trace(x, /, *, offset=0, dtype=None):
         result = _numerical.einsum(f"{labels}->{labels[:-1]}", along)
     if dtype is not None:
         result = asarray(result, dtype)
-    return _number_if_scalar(result)
+    return result
 
 
-def diagonal(x, /, *, offset=0):
+def _linalg_diagonal(x, /, *, offset=0):
     """The `offset` diagonal of a matrix or of every matrix of a stack (its last two axes), as
-    ``numpy.linalg.diagonal``: above the main diagonal for a positive `offset`, below for a negative one; read where
-    it lies, in time of its length."""
+    ``numpy.linalg.diagonal`` (``numerical.linalg.diagonal``; the root's :func:`diagonal` takes NumPy's root's axes):
+    above the main diagonal for a positive `offset`, below for a negative one; read where it lies, in time of its
+    length."""
     x = _tensor(x)
     if len(x.shape) < 2:
         raise _ShapeError("diagonal: a matrix or a stack of matrices (rank ≥ 2)")
     rows, cols = x.shape[-2:]
     offset = _builtins.max(_builtins.min(_operator.index(offset), cols), -rows)  # past the matrix: empty alike
     return _numerical._diagonal(x, offset)
+
+
+_linalg_trace.__name__ = _linalg_trace.__qualname__ = "trace"
+_linalg_diagonal.__name__ = _linalg_diagonal.__qualname__ = "diagonal"
+
+
+def diagonal(a, offset=0, axis1=0, axis2=1):
+    """The `offset` diagonal of the matrices that the axes `axis1` and `axis2` of `a` hold, as ``numpy.diagonal``:
+    above the main diagonal for a positive `offset`, below for a negative one; the other axes first, the diagonal
+    last. ``numerical.linalg.diagonal`` takes the last two axes, as ``numpy.linalg.diagonal``.
+
+    Examples:
+        >>> import numerical
+        >>> numerical.diagonal([[1.0, 2.0], [3.0, 4.0]])
+        numerical.Tensor([1.0, 4.0], dtype=float64)
+        >>> numerical.diagonal(numerical.reshape(numerical.arange(8.0), (2, 2, 2))).tolist()
+        [[0.0, 6.0], [1.0, 7.0]]
+    """
+    a = _tensor(a)
+    if len(a.shape) < 2:
+        raise ValueError("diag requires an array of at least two dimensions")
+    return _linalg_diagonal(_moved_last(a, axis1, axis2, "diagonal"), offset=offset)
+
+
+def trace(a, offset=0, axis1=0, axis2=1, dtype=None, out=None):
+    """The sum of the `offset` diagonal of the matrices that the axes `axis1` and `axis2` of `a` hold, as
+    ``numpy.trace``: of rank 0 for a matrix, else of the other axes. ``numerical.linalg.trace`` takes the last
+    two axes, as ``numpy.linalg.trace``.
+
+    Examples:
+        >>> import numerical
+        >>> numerical.trace([[1.0, 2.0], [3.0, 4.0]])
+        numerical.Tensor(5.0, dtype=float64)
+        >>> numerical.trace(numerical.reshape(numerical.arange(8.0), (2, 2, 2)))
+        numerical.Tensor([6.0, 8.0], dtype=float64)
+    """
+    if out is not None:
+        raise TypeError("trace: a Tensor takes no `out` (it is never written into)")
+    a = _tensor(a)
+    if len(a.shape) < 2:
+        raise ValueError("diag requires an array of at least two dimensions")
+    return _linalg_trace(_moved_last(a, axis1, axis2, "trace"), offset=offset,
+                         dtype=None if dtype is None else _dtype_name(dtype))
 
 
 def matrix_transpose(x, /):
@@ -3399,8 +3512,8 @@ def outer(a, b, out=None):
     Examples:
         >>> import numerical
         >>> numerical.outer([1, 2], [3, 4])
-        numerical.Tensor([[3.0, 4.0],
-                          [6.0, 8.0]], dtype=float64)
+        numerical.Tensor([[3, 4],
+                          [6, 8]], dtype=int64)
     """
     _no_out(out, "outer")
     a, b = _same_dtype(a, b)
@@ -3452,10 +3565,11 @@ def cross(a, b, axisa=-1, axisb=-1, axisc=-1, axis=None):
     return result
 
 
-def tensordot(x1, x2, /, *, axes=2):
-    """The sum of products over `axes` of `x1` and `x2`, as ``numpy.linalg.tensordot``: an integer N contracts the
-    last N axes of `x1` with the first N of `x2`, a pair of sequences the axes it names."""
-    a, b = _same_dtype(x1, x2)
+def tensordot(a, b, axes=2):
+    """The sum of products over `axes` of `a` and `b`, as ``numpy.tensordot`` (and the array API's, whose `axes` is
+    keyword-only): an integer N contracts the last N axes of `a` with the first N of `b`, a pair of sequences the axes
+    it names."""
+    a, b = _same_dtype(a, b)
     if isinstance(axes, (tuple, list)):
         left = [axes[0]] if isinstance(axes[0], int) else list(axes[0])
         right = [axes[1]] if isinstance(axes[1], int) else list(axes[1])
@@ -3473,7 +3587,7 @@ def tensordot(x1, x2, /, *, axes=2):
         letters_b[j] = letters_a[i]
     kept = [letters_a[i] for i in range(len(a.shape)) if i not in left] + \
            [letters_b[j] for j in range(len(b.shape)) if j not in right]
-    return _number_if_scalar(_numerical.einsum(f"{''.join(letters_a)},{''.join(letters_b)}->{''.join(kept)}", a, b))
+    return _numerical.einsum(f"{''.join(letters_a)},{''.join(letters_b)}->{''.join(kept)}", a, b)
 
 
 def vecdot(x1, x2, /, *, axis=-1):
@@ -3486,29 +3600,31 @@ def vecdot(x1, x2, /, *, axis=-1):
 _NATIVE_NUMBERS = (float, int, bool, complex)
 
 
-def asarray(obj, dtype=None, *, device=None, copy=None):
-    """A :class:`Tensor` from `obj`, as ``numpy.asarray`` and the array API's ``asarray``.
+def asarray(a, dtype=None, order=None, *, device=None, copy=None, like=None):
+    """A :class:`Tensor` from `a`, as ``numpy.asarray`` and the array API's ``asarray``.
 
     A complex input is never cast to a real dtype (that would discard the imaginary part).
 
     Args:
-        obj: A Tensor (the same object when `dtype` matches), an object with an ``__array_interface__`` (NumPy: bool,
+        a: A Tensor (the same object when `dtype` matches), an object with an ``__array_interface__`` (NumPy: bool,
             integer, float32/64 and complex64/128 elements, any strides), a nested list or tuple of numbers, or a
             number (rank 0).
         dtype: ``"float64"``, ``"complex128"``, ``"float32"``, ``"complex64"`` or ``"bool"`` (true where nonzero), or
-            the NumPy type or dtype of that name, or Python's ``float``, ``complex`` or ``bool``; by default an array's own for float32, complex64, complex128 and bool, else float64 (integers included);
+            the NumPy type or dtype of that name, or Python's ``float``, ``complex`` or ``bool``; by default an array's own (int64 for its integers, float64 for uint64), Python's ints int64, else float64;
             complex128 for a complex number or a list with one, bool for a bool or a list of bools alone, as NumPy's.
+        order: NumPy's; None, ``"C"``, ``"F"``, ``"A"`` or ``"K"``, all row-major here (a Tensor has one layout).
         device: ``None`` or ``"cpu"``, the one device.
-        copy: ``None`` reads `obj` as it is; ``True`` gives a Tensor holding its own elements (a view's copied out,
-            as :func:`copy` gives them); ``False`` refuses any `obj` but a Tensor of `dtype` (whose elements a Tensor
+        copy: ``None`` reads `a` as it is; ``True`` gives a Tensor holding its own elements (a view's copied out,
+            as :func:`copy` gives them); ``False`` refuses any `a` but a Tensor of `dtype` (whose elements a Tensor
             shares, never writing into them), since the elements are copied into a Tensor.
+        like: NumPy's; None.
 
     Returns:
-        Tensor: The elements of `obj`, a copy unless `obj` is a Tensor of `dtype` already.
+        Tensor: The elements of `a`, a copy unless `a` is a Tensor of `dtype` already.
 
     Raises:
         ValueError: if a nested list is not rectangular.
-        TypeError: if `obj` is none of these, or a nested list holds something other than numbers.
+        TypeError: if `a` is none of these, or a nested list holds something other than numbers.
         TypeError: for a `dtype` not offered (also a :class:`numerical.error` and a ``ValueError``).
         numerical.error: for a complex input cast to a real dtype.
         ValueError: for `copy` False where the elements must be copied, or a `device` other than the CPU.
@@ -3516,8 +3632,8 @@ def asarray(obj, dtype=None, *, device=None, copy=None):
     Examples:
         >>> import numerical
         >>> numerical.asarray([[1, 2], [3, 4]])
-        numerical.Tensor([[1.0, 2.0],
-                          [3.0, 4.0]], dtype=float64)
+        numerical.Tensor([[1, 2],
+                          [3, 4]], dtype=int64)
         >>> numerical.asarray([1, 0], dtype="bool")
         numerical.Tensor([True, False], dtype=bool)
         >>> numerical.asarray(2.5).shape
@@ -3527,49 +3643,79 @@ def asarray(obj, dtype=None, *, device=None, copy=None):
         dtype = _checked_dtype(dtype, "asarray: ")
     if device is not None:
         _cpu_device(device, "asarray")
-    if copy is False and not (type(obj) is Tensor and dtype in (None, obj.dtype)):
+    if order is not None or like is not None:
+        _numpy_layout(order, like, "asarray", (None, "C", "F", "A", "K"))
+    if copy is False and not (type(a) is Tensor and dtype in (None, a.dtype)):
         raise ValueError("asarray: copy=False, where the elements must be copied into a Tensor")
     # A float, int, bool or complex, an array (its __array_struct__ or __array_interface__) and a Tensor go to C
     # as they are; a nested list, or another number (a Fraction), through its values. A Tensor or an array's struct
     # first: the abstract Number test below took a third of a small einsum's call.
-    if type(obj) is Tensor and copy and dtype in (None, obj.dtype):  # a view's elements copied out, as copy() gives them
-        return _numerical._materialized(obj)
-    if type(obj) is Tensor or hasattr(obj, "__array_struct__"):
-        return _asarray(obj, dtype) if dtype is not None else _asarray(obj)
-    if isinstance(obj, (list, tuple)):  # floats, ints and complex numbers in one walk in C; anything else read here
-        fast = _asarray_nested(obj, dtype) if dtype is not None else _asarray_nested(obj)
+    if type(a) is Tensor and copy and dtype in (None, a.dtype):  # a view's elements copied out, as copy() gives them
+        return _numerical._materialized(a)
+    if type(a) is Tensor or hasattr(a, "__array_struct__"):
+        return _asarray(a, dtype) if dtype is not None else _asarray(a)
+    if isinstance(a, (list, tuple)):  # floats, ints and complex numbers in one walk in C; anything else read here
+        fast = _asarray_nested(a, dtype) if dtype is not None else _asarray_nested(a)
         if fast is not None:
             return fast
-    if isinstance(obj, (list, tuple)) or (type(obj) not in _NATIVE_NUMBERS and isinstance(obj, _numbers.Number)
-                                          and not hasattr(obj, "__array_interface__")):
-        values, shape = _nested(obj)
+        if a and _builtins.any(isinstance(item, Tensor) or hasattr(item, "__array_struct__") for item in a):
+            # Tensors (rank-0 ones: t[0], t.sum()) or NumPy arrays among them: stacked, their dtypes promoted, as NumPy's
+            stacked = stack([asarray(item) for item in a])
+            return stacked if dtype is None else asarray(stacked, dtype)
+    if type(a) is range:  # NumPy's: its integers
+        return asarray(list(a), dtype)
+    if not isinstance(a, (Tensor, str, bytes, list, tuple)) and type(a) not in _NATIVE_NUMBERS \
+            and not hasattr(a, "__array_interface__"):
+        if hasattr(a, "__array__"):  # pandas, xarray, torch on the CPU…: the array it hands NumPy
+            return asarray(a.__array__(), dtype)
+        try:
+            view = memoryview(a)  # array.array, a memoryview, a bytearray: the buffer's elements
+        except TypeError:
+            view = None
+        if view is not None:
+            kind = _BUFFER_KINDS.get(view.format.lstrip("@=<>!"))
+            if kind is None:
+                raise _UnreadableError(f"asarray: a buffer of format {view.format!r} is not read here")
+            return asarray(view.tolist(), kind if dtype is None else dtype)
+    if isinstance(a, (list, tuple)) or (type(a) not in _NATIVE_NUMBERS and isinstance(a, _numbers.Number)
+                                          and not hasattr(a, "__array_interface__")):
+        values, shape = _nested(a)
+        if dtype is None and isinstance(a, (list, tuple)) and values and \
+                _builtins.all(isinstance(v, int) for v in values) and not _builtins.all(isinstance(v, bool) for v in values):
+            dtype = "int64"  # Python's ints as NumPy reads them, exactly (OverflowError past int64)
         if dtype == "int64" and _builtins.any(isinstance(value, _numbers.Integral) and not -2**63 <= value < 2**63
                                               for value in values):  # read as float64, -2**63 - 1 would round in
             raise OverflowError("a value outside int64's range converted to it")
-        obj = _NestedBuffer(values, shape)
-    elif not (isinstance(obj, Tensor) or type(obj) in _NATIVE_NUMBERS or hasattr(obj, "__array_struct__")
-              or hasattr(obj, "__array_interface__")):  # a NumPy array's struct a capsule, its interface a dict built anew
-        raise _UnreadableError(f"asarray: a {type(obj).__name__} is not a tensor, an array, a nested list of numbers "
+        a = _NestedBuffer(values, shape)
+    elif not (isinstance(a, Tensor) or type(a) in _NATIVE_NUMBERS or hasattr(a, "__array_struct__")
+              or hasattr(a, "__array_interface__")):  # a NumPy array's struct a capsule, its interface a dict built anew
+        raise _UnreadableError(f"asarray: a {type(a).__name__} is not a tensor, an array, a nested list of numbers "
                                "or a number")
-    return _asarray(obj, dtype) if dtype is not None else _asarray(obj)
+    return _asarray(a, dtype) if dtype is not None else _asarray(a)
+
+
+# A buffer's struct formats as dtypes: its integers as Python's are read (int64), half precision as float64 (no float16
+# here)
+_BUFFER_KINDS = {**{code: "int64" for code in "bBhHiIlLqQnN"}, "f": "float32", "d": "float64", "e": "float64",
+                 "?": "bool"}
 
 
 def _read(obj, dtype=None):
     """:func:`asarray` for an operand computed on: without a `dtype`, a bool array-like (not a bool Tensor) read as
-    float64, as NumPy's arithmetic and linear algebra compute on one (a bool Tensor has no arithmetic)."""
+    int64, as NumPy's arithmetic promotes one (a bool Tensor has no arithmetic)."""
     tensor = asarray(obj, dtype)
     if dtype is None and tensor.dtype == "bool" and not isinstance(obj, Tensor):
-        return asarray(tensor, "float64")
+        return asarray(tensor, "int64")
     return tensor
 
 
 def _read_beside(obj, other):
     """:func:`_read` for one operand of two: a bool array-like (not a bool Tensor) keeps its dtype beside an operand
     of another, which it then takes as NumPy promotes (``float32`` beside it stays ``float32``), and is read as
-    float64 beside a bool (a Tensor, an array-like or a Python bool)."""
+    int64 beside a bool (a Tensor, an array-like or a Python bool), as :func:`_read` reads it."""
     tensor = obj if isinstance(obj, Tensor) else asarray(obj)
     if tensor.dtype == "bool" and not isinstance(obj, Tensor) and _dtype_kind_is_bool(other):
-        return asarray(tensor, "float64")
+        return asarray(tensor, "int64")
     return tensor
 
 
@@ -3672,12 +3818,17 @@ def _numpy_loops():
                                 bool(reductions and late))
 
 
+_SEQUENCES = (list, tuple, str, bytes, bytearray)  # the built-in sequences ``*`` repeats by an int
+
+
 def _arithmetic(op, reflected=False):
     """The Tensor method for `op` ("+", "-", "*", "/", "^" for ``**``, "|" for ``//``, "%"), element-wise and broadcast as NumPy's; a reflected
     one (``2 - t``) puts the other operand first. Anything :func:`asarray` cannot read is NotImplemented."""
 
     def method(self, other):
         kind = type(other)
+        if op == "*" and kind in _SEQUENCES and not self.shape and self.dtype in ("int64", "bool"):
+            return NotImplemented  # a sequence repeated by an integer scalar (``[0] * n``), as NumPy's integer scalars
         if op == "^" and not reflected and self.dtype.startswith("complex"):
             # NumPy takes an array to the Python integer 2 or -1, or the float 0.5, by its square, its reciprocal or its
             # square root, not by its power; before 2.3, to any real number equal to them
@@ -3766,21 +3917,16 @@ def _axis(t, axis):
     return axis + rank if axis < 0 else axis
 
 
-def _keepdims_not_dtype(name, keepdims):
-    """A TypeError for a dtype passed in `keepdims`'s place, NumPy's third, its `dtype`'s (whose answer would otherwise
-    keep the axes and leave the dtype as it is, silently)."""
-    if isinstance(keepdims, (str, type)) or hasattr(keepdims, "char"):  # a name, a type, a NumPy dtype
-        raise TypeError(f"{name}: the third argument is keepdims here, where NumPy takes dtype; pass "
-                        f"dtype={keepdims!r} by name")
-
-
 def _reduction(op, doc):
-    def reduce(a, axis=None, keepdims=False, *, dtype=None):
-        if axis is None and keepdims is False and dtype is None and isinstance(a, Tensor):  # every element: the
-            return _native(_numerical._reduce, op, a, -1)  # native reduction the general path ends in, at once
-        if keepdims is not False and keepdims is not True:
-            _keepdims_not_dtype(op, keepdims)
-        if dtype is not None:  # the array API's (keyword-only: `keepdims` holds NumPy's third place here)
+    """`op` in NumPy's argument order: ``a, axis, dtype, out, keepdims`` for a sum and a mean; ``a, axis, out,
+    keepdims`` for any and all, `dtype` keyword-only; max and min take theirs from _with_initial. `out` None alone."""
+    def reduce(a, axis=None, dtype=None, out=None, keepdims=False):
+        if axis is None and dtype is None and out is None and keepdims is False and isinstance(a, Tensor) and \
+                (a.dtype != "bool" or op not in ("sum", "prod")):  # every element: the native reduction the
+            return _native(_numerical._reduce, op, a, -1)  # general path ends in, at once
+        if out is not None:
+            _no_out(out, op)
+        if dtype is not None:  # NumPy's and the array API's
             return _in_dtype(reduce, a, axis, keepdims, dtype)
         if axis is None and not keepdims and not isinstance(a, Tensor):
             whole = _numerical._borrowed_reduce(op, a)  # every element of a NumPy array read where it lies
@@ -3790,7 +3936,10 @@ def _reduction(op, doc):
             along = _numerical._borrowed_reduce(op, a, axis)  # along an axis of a NumPy array read where it lies
             if along is not NotImplemented:
                 return along
-        a = a if isinstance(a, Tensor) else _read(a)
+        # bools kept as bools for an extreme or a truth, as NumPy's (read as numbers for the rest)
+        a = a if isinstance(a, Tensor) else asarray(a) if op in ("max", "min", "any", "all") else _read(a)
+        if op in ("sum", "prod") and a.dtype == "bool":  # NumPy's: a bool's sum and product in int64
+            a = asarray(a, "int64")
         rank = len(a.shape)
         if isinstance(axis, tuple):  # several axes: moved last and run together, one native reduction over them
             axes = _resolved_axes(a, axis, op)
@@ -3822,7 +3971,15 @@ def _reduction(op, doc):
 
     reduce.__name__ = op
     reduce.__doc__ = doc
-    return reduce
+    if op not in ("any", "all"):
+        return reduce
+
+    def truth(a, axis=None, out=None, keepdims=False, *, dtype=None):
+        return reduce(a, axis, dtype, out, keepdims)
+
+    truth.__name__ = op
+    truth.__doc__ = doc
+    return truth
 
 
 sum = _reduction("sum", """The sum of every element, or the sums along `axis`, as ``numpy.sum``.
@@ -3830,15 +3987,16 @@ sum = _reduction("sum", """The sum of every element, or the sums along `axis`, a
     Added by pairwise halving, as NumPy adds.
 
     Args:
-        a: The Tensor or array-like (a bool array-like read as float64).
+        a: The Tensor or array-like (bools read as int64, as NumPy sums them).
         axis: ``None`` (every element), an integer, or a tuple of them (``()`` for none); negative ones count from the
             end.
+        dtype: The dtype the elements are converted to and summed in, as NumPy's and the array API's.
+        out: None alone (a Tensor is never written into).
         keepdims: Keep each reduced axis with extent 1, as NumPy's.
-        dtype: The dtype the elements are converted to and summed in (keyword-only), as NumPy's and the array API's.
-        initial: The value each sum starts from (keyword-only), in its dtype, as NumPy's; None for none.
+        initial: The value each sum starts from, in its dtype, as NumPy's; None for none.
 
     Returns:
-        float | complex | Tensor: A number for every element, else a Tensor of `a`'s dtype (float64 for a bool one).
+        Tensor: Of `a`'s dtype (int64 for a bool one), of rank 0 for every element.
 
     Raises:
         ValueError: for an axis out of range or repeated.
@@ -3847,7 +4005,7 @@ sum = _reduction("sum", """The sum of every element, or the sums along `axis`, a
     Examples:
         >>> import numerical
         >>> numerical.sum([[1.0, 2.0], [3.0, 4.0]])
-        10.0
+        numerical.Tensor(10.0, dtype=float64)
         >>> numerical.sum([[1.0, 2.0], [3.0, 4.0]], axis=0)
         numerical.Tensor([4.0, 6.0], dtype=float64)
         >>> numerical.sum([[1.0, 2.0], [3.0, 4.0]], axis=1, keepdims=True)
@@ -3857,14 +4015,15 @@ sum = _reduction("sum", """The sum of every element, or the sums along `axis`, a
 mean = _reduction("mean", """The mean of every element, or the means along `axis`, as ``numpy.mean``.
 
     Args:
-        a: The Tensor or array-like (a bool array-like read as float64).
+        a: The Tensor or array-like (bools as their 0s and 1s).
         axis: ``None`` (every element), an integer, or a tuple of them (``()`` for none); negative ones count from the
             end.
+        dtype: The dtype the elements are converted to and averaged in, as NumPy's and the array API's.
+        out: None alone (a Tensor is never written into).
         keepdims: Keep each reduced axis with extent 1, as NumPy's.
-        dtype: The dtype the elements are converted to and averaged in (keyword-only), as NumPy's and the array API's.
 
     Returns:
-        float | complex | Tensor: A number for every element, else a Tensor of `a`'s dtype (float64 for a bool one).
+        Tensor: Of `a`'s dtype (float64 for a bool or an int64 one), of rank 0 for every element.
 
     Raises:
         ValueError: for an axis out of range or repeated.
@@ -3872,7 +4031,7 @@ mean = _reduction("mean", """The mean of every element, or the means along `axis
     Examples:
         >>> import numerical
         >>> numerical.mean([[1.0, 2.0], [3.0, 4.0]])
-        2.5
+        numerical.Tensor(2.5, dtype=float64)
         >>> numerical.mean([[1.0, 2.0], [3.0, 4.0]], axis=1)
         numerical.Tensor([1.5, 3.5], dtype=float64)
     """)
@@ -3881,10 +4040,13 @@ max = _reduction("max", """The largest element, or the largest along `axis`, as 
     A NaN wins. Real dtypes only (a complex one has no order).
 
     Args:
-        a: The Tensor or array-like (a bool array-like read as float64).
+        a: The Tensor or array-like (a bool one's largest a bool).
         axis: ``None`` (every element), an integer, or a tuple of them (``()`` for none); negative ones count from the
             end.
+        out: None alone (a Tensor is never written into).
         keepdims: Keep each reduced axis with extent 1, as NumPy's.
+        initial: The value each reduction starts from, in `a`'s dtype; alone where it reduces no element.
+        dtype: The dtype the elements are converted to first (keyword-only).
 
     Returns:
         float | bool | Tensor: A number for every element, else a Tensor of `a`'s dtype.
@@ -3896,21 +4058,24 @@ max = _reduction("max", """The largest element, or the largest along `axis`, as 
     Examples:
         >>> import numerical
         >>> numerical.max([[1.0, 2.0], [3.0, 4.0]])
-        4.0
+        numerical.Tensor(4.0, dtype=float64)
         >>> numerical.max([[1.0, 2.0], [3.0, 4.0]], axis=0)
         numerical.Tensor([3.0, 4.0], dtype=float64)
         >>> numerical.max([1.0, float("nan")])
-        nan
+        numerical.Tensor(nan, dtype=float64)
     """)
 min = _reduction("min", """The smallest element, or the smallest along `axis`, as ``numpy.min``.
 
     A NaN wins. Real dtypes only.
 
     Args:
-        a: The Tensor or array-like (a bool array-like read as float64).
+        a: The Tensor or array-like (a bool one's smallest a bool).
         axis: ``None`` (every element), an integer, or a tuple of them (``()`` for none); negative ones count from the
             end.
+        out: None alone (a Tensor is never written into).
         keepdims: Keep each reduced axis with extent 1, as NumPy's.
+        initial: The value each reduction starts from, in `a`'s dtype; alone where it reduces no element.
+        dtype: The dtype the elements are converted to first (keyword-only).
 
     Returns:
         float | bool | Tensor: A number for every element, else a Tensor of `a`'s dtype.
@@ -3922,16 +4087,16 @@ min = _reduction("min", """The smallest element, or the smallest along `axis`, a
     Examples:
         >>> import numerical
         >>> numerical.min([[1.0, 2.0], [3.0, 4.0]])
-        1.0
+        numerical.Tensor(1.0, dtype=float64)
         >>> numerical.min([[1.0, 2.0], [3.0, 4.0]], axis=1)
         numerical.Tensor([1.0, 3.0], dtype=float64)
     """)
 any = _reduction("any", """Whether any element is true (nonzero), or any along `axis` (a bool Tensor without it), as
-``numpy.any``. `axis` may name several axes (a tuple, `()` for none), and `keepdims` keeps each reduced axis with
-extent 1, as NumPy's.""")
+``numpy.any``, in its order ``a, axis, out, keepdims`` (`out` None alone). `axis` may name several axes (a tuple, `()`
+for none), and `keepdims` keeps each reduced axis with extent 1, as NumPy's.""")
 all = _reduction("all", """Whether every element is true (nonzero), or every one along `axis` (a bool Tensor without
-it), as ``numpy.all``. `axis` may name several axes (a tuple, `()` for none), and `keepdims` keeps each reduced axis
-with extent 1, as NumPy's.""")
+it), as ``numpy.all``, in its order ``a, axis, out, keepdims`` (`out` None alone). `axis` may name several axes (a
+tuple, `()` for none), and `keepdims` keeps each reduced axis with extent 1, as NumPy's.""")
 def _dtype_name(dtype):
     """A dtype's name as a Tensor takes it: a string as it is, ``numpy.float64`` or ``numpy.dtype("float32")`` by name,
     Python's ``float``, ``complex`` and ``bool`` as NumPy names them."""
@@ -3949,36 +4114,40 @@ def _in_dtype(reduce, a, axis, keepdims, dtype, **initial):
     """`reduce` of `a`'s elements in `dtype`, where they accumulate (NumPy's and the array API's: no int64 sum wraps
     in float64, no float32 one rounds in float32), its result in `dtype`; `initial` passed on."""
     name = _checked_dtype(dtype, f"{reduce.__name__}: ")
-    result = reduce(asarray(a, name), axis, keepdims, **initial)
+    result = reduce(asarray(a, name), axis, keepdims=keepdims, **initial)
     converted = asarray(result, name)
-    return converted if isinstance(result, Tensor) else converted[()]
-
-
-def _reduction_method(reduce, takes_initial=False):
-    """The Tensor method of `reduce`, which NumPy's `numpy.sum(t)` and the like call with `out` (and `dtype` for a
-    mean): None the only `out` a Tensor takes, since it is never written into; `dtype` the one the elements
-    accumulate in, as NumPy's; `initial` passed on where `reduce` takes it (sum, prod, max, min)."""
-    def method(self, axis=None, dtype=None, out=None, keepdims=False):
-        if axis is None and dtype is None and out is None and keepdims is False:
-            return reduce(self)
-        if out is not None:
-            raise TypeError(f"{reduce.__name__}: a Tensor takes no `out` (it is never written into)")
-        return reduce(self, axis, keepdims) if dtype is None else _in_dtype(reduce, self, axis, keepdims, dtype)
-
-    def method_with_initial(self, axis=None, dtype=None, out=None, keepdims=False, initial=_NO_VALUE):
-        if axis is None and dtype is None and out is None and keepdims is False and initial is _NO_VALUE:
-            return reduce(self)
-        if out is not None:
-            raise TypeError(f"{reduce.__name__}: a Tensor takes no `out` (it is never written into)")
-        return reduce(self, axis, keepdims, dtype=dtype, initial=initial)
-
-    chosen = method_with_initial if takes_initial else method
-    chosen.__name__ = reduce.__name__
-    chosen.__doc__ = reduce.__doc__
-    return chosen
+    return converted
 
 
 _NO_VALUE = object()  # an argument not given, where None is a value
+
+
+def _reduction_method(reduce):
+    """The Tensor method of `reduce`, in the order of NumPy's (which `numpy.sum(t)` and the like call with `out`):
+    None the only `out` a Tensor takes, since it is never written into; `dtype` the one the elements accumulate in;
+    `initial` a sum's, a product's, a maximum's and a minimum's."""
+    if reduce.__name__ in ("sum", "prod"):
+        def method(self, axis=None, dtype=None, out=None, keepdims=False, initial=_NO_VALUE):
+            if axis is None and dtype is None and out is None and keepdims is False and initial is _NO_VALUE:
+                return reduce(self)
+            return reduce(self, axis, dtype, out, keepdims, initial)
+    elif reduce.__name__ == "mean":
+        def method(self, axis=None, dtype=None, out=None, keepdims=False):
+            if axis is None and dtype is None and out is None and keepdims is False:
+                return reduce(self)
+            return reduce(self, axis, dtype, out, keepdims)
+    elif reduce.__name__ in ("max", "min"):
+        def method(self, axis=None, out=None, keepdims=False, initial=_NO_VALUE, *, dtype=None):
+            if axis is None and out is None and keepdims is False and initial is _NO_VALUE and dtype is None:
+                return reduce(self)
+            return reduce(self, axis, out, keepdims, initial, dtype=dtype)
+    else:
+        def method(self, axis=None, out=None, keepdims=False, *, dtype=None):
+            return reduce(self, axis, out, keepdims, dtype=dtype)
+
+    method.__name__ = reduce.__name__
+    method.__doc__ = reduce.__doc__
+    return method
 
 
 def _initial_in(initial, dtype):
@@ -4002,36 +4171,43 @@ def _answer_dtype(answer, dtype):
     return "int64" if isinstance(answer, int) else "float64"
 
 
+def _started(reduce, combine, a, axis, keepdims, dtype, initial):
+    """`reduce` (max, min or sum) of `a` from NumPy's `initial`, in the reduction's dtype: ``combine(a, axes,
+    keepdims, answer, start)`` its answer, `initial` alone where the reduced axes hold no element (a -0.0 kept)."""
+    name = reduce.__name__
+    a = a if isinstance(a, Tensor) else _read(a)
+    if dtype is not None:
+        dtype = _checked_dtype(dtype, f"{name}: ")
+        a = asarray(a, dtype)
+    axes = _resolved_axes(a, axis, name)
+    if _builtins.any(a.shape[k] == 0 for k in axes):
+        # no answer to read the dtype from: a maximum's or minimum's that of `a`, a sum's that of an empty one's
+        kind = a.dtype if name in ("max", "min") else _answer_dtype(reduce(zeros((0,), a.dtype)), a.dtype)
+        shape = tuple(1 if k in axes else e for k, e in enumerate(a.shape)) if keepdims else \
+            tuple(e for k, e in enumerate(a.shape) if k not in axes)
+        result = broadcast_to(_initial_in(initial, kind), shape)
+    else:
+        answer = reduce(a, axis, keepdims=keepdims)
+        start = _initial_in(initial, _answer_dtype(answer, a.dtype))
+        result = combine(a, axes, keepdims, answer if isinstance(answer, Tensor) else asarray(answer, start.dtype),
+                         start)
+    if dtype is not None and result.dtype != dtype:  # a bool's sum in bool, as _in_dtype answers it
+        result = asarray(result, dtype)
+    return result
+
+
 def _with_initial(reduce, combine):
-    """`reduce` (max, min or sum) taking NumPy's `initial`, the value each reduction starts from, in the reduction's
-    dtype: ``combine(a, axes, keepdims, answer, start)`` its answer, `initial` alone where the reduced axes hold no
-    element (a -0.0 kept). None is no `initial`, as NumPy's."""
+    """`reduce` (max or min) in NumPy's order, taking its `initial` (None: none), the value each reduction starts
+    from (:func:`_started`)."""
     name = reduce.__name__
 
-    def function(a, axis=None, keepdims=False, *, dtype=None, initial=_NO_VALUE):
+    def function(a, axis=None, out=None, keepdims=False, initial=_NO_VALUE, *, dtype=None):  # NumPy's order
         if initial is _NO_VALUE or initial is None:
-            if axis is None and keepdims is False and dtype is None and isinstance(a, Tensor):  # as reduce's own
-                return _native(_numerical._reduce, name, a, -1)
-            return reduce(a, axis, keepdims, dtype=dtype)
-        a = a if isinstance(a, Tensor) else _read(a)
-        if dtype is not None:
-            dtype = _checked_dtype(dtype, f"{name}: ")
-            a = asarray(a, dtype)
-        axes = _resolved_axes(a, axis, name)
-        if _builtins.any(a.shape[k] == 0 for k in axes):
-            # no answer to read the dtype from: a maximum's or minimum's that of `a`, a sum's that of an empty one's
-            kind = a.dtype if name in ("max", "min") else _answer_dtype(reduce(zeros((0,), a.dtype)), a.dtype)
-            shape = tuple(1 if k in axes else e for k, e in enumerate(a.shape)) if keepdims else \
-                tuple(e for k, e in enumerate(a.shape) if k not in axes)
-            result = broadcast_to(_initial_in(initial, kind), shape)
-        else:
-            answer = reduce(a, axis, keepdims)
-            start = _initial_in(initial, _answer_dtype(answer, a.dtype))
-            result = combine(a, axes, keepdims, answer if isinstance(answer, Tensor) else asarray(answer, start.dtype),
-                             start)
-        if dtype is not None and result.dtype != dtype:  # a bool's sum in bool, as _in_dtype answers it
-            result = asarray(result, dtype)
-        return result if result.shape else result[()]
+            if axis is None and out is None and keepdims is False and dtype is None and isinstance(a, Tensor):
+                return _native(_numerical._reduce, name, a, -1)  # as reduce's own
+            return reduce(a, axis, dtype, out, keepdims)
+        _no_out(out, name)
+        return _started(reduce, combine, a, axis, keepdims, dtype, initial)
 
     function.__name__ = reduce.__name__
     function.__doc__ = reduce.__doc__
@@ -4060,20 +4236,42 @@ def _sum_from(a, axes, keepdims, answer, start):
     return reshape(result, tuple(1 if k in axes else a.shape[k] for k in range(rank))) if keepdims else result
 
 
-sum = _with_initial(sum, _sum_from)
-Tensor.sum = _reduction_method(sum, takes_initial=True)
+def _sum_with_initial(reduce):
+    """`reduce` (sum) in NumPy's order, taking its `initial` (None: none), the value each sum starts from."""
+    def function(a, axis=None, dtype=None, out=None, keepdims=False, initial=_NO_VALUE):  # NumPy's order
+        if initial is _NO_VALUE or initial is None:
+            return reduce(a, axis, dtype, out, keepdims)
+        _no_out(out, "sum")
+        return _started(reduce, _sum_from, a, axis, keepdims, dtype, initial)
+
+    function.__name__ = reduce.__name__
+    function.__doc__ = reduce.__doc__
+    return function
+
+
+sum = _sum_with_initial(sum)
+Tensor.sum = _reduction_method(sum)
 Tensor.mean = _reduction_method(mean)
-Tensor.max = _reduction_method(max, takes_initial=True)
-Tensor.min = _reduction_method(min, takes_initial=True)
+Tensor.max = _reduction_method(max)
+Tensor.min = _reduction_method(min)
 Tensor.any = _reduction_method(any)
 Tensor.all = _reduction_method(all)
 
 
+def _integer(value):
+    """Whether `value` is one integer, as NumPy tells one from a sequence: a Python int or bool, or an integer scalar
+    Tensor (a count, an ``argmax``)."""
+    return isinstance(value, _numbers.Integral) or isinstance(value, Tensor) and not value.shape \
+        and value.dtype in ("int64", "bool")
+
+
 def _shape(shape):
-    """A shape argument as a tuple: an integer is a rank-1 shape, as NumPy reads it."""
-    if isinstance(shape, _numbers.Integral):
+    """A shape argument (or reps, shifts, axes: integers, one or a sequence) as a tuple: an integer is a rank-1 shape, as NumPy reads it, and so is anything with an index
+    (an integer scalar Tensor or array, what a count or an ``argmax`` gives)."""
+    try:
         return (_operator.index(shape),)
-    return tuple(_operator.index(extent) for extent in shape)
+    except TypeError:
+        return tuple(_operator.index(extent) for extent in shape)
 
 
 def reshape(a, shape, *, copy=None):
@@ -4095,8 +4293,8 @@ def reshape(a, shape, *, copy=None):
     Examples:
         >>> import numerical
         >>> numerical.reshape(numerical.arange(6), (2, 3))
-        numerical.Tensor([[0.0, 1.0, 2.0],
-                          [3.0, 4.0, 5.0]], dtype=float64)
+        numerical.Tensor([[0, 1, 2],
+                          [3, 4, 5]], dtype=int64)
         >>> numerical.reshape(numerical.arange(6), (3, -1)).shape
         (3, 2)
     """
@@ -4119,54 +4317,68 @@ Tensor.reshape = lambda self, *shape, copy=None: reshape(self, shape[0] if len(s
 
 
 def _dtype_of(dtype, value=0.0):
-    """`dtype` checked, one of float64, complex128, float32, complex64 and bool; ``None``: complex128 for a complex
-    `value`, bool for a bool one, else float64, as NumPy infers it."""
+    """`dtype` checked, one of float64, complex128, float32, complex64, bool and int64; ``None``: complex128 for a
+    complex `value`, bool for a bool one, int64 for another integer, else float64, as NumPy infers it."""
     if dtype is None:
-        return "complex128" if isinstance(value, complex) else "bool" if isinstance(value, bool) else "float64"
+        if isinstance(value, bool):
+            return "bool"
+        return "complex128" if isinstance(value, complex) else "int64" if isinstance(value, _numbers.Integral) \
+            else "float64"
     dtype = _checked_dtype(dtype)
     if dtype in ("float64", "float32") and isinstance(value, complex):
         raise TypeError(f"full: a complex value does not fit a {dtype} tensor")
     return dtype
 
 
-def full(shape, value, dtype=None, *, device=None):
-    """A Tensor of `shape` whose every element is `value`, as ``numpy.full``.
+def full(shape, fill_value, dtype=None, order="C", *, device=None, like=None):
+    """A Tensor of `shape` whose every element is `fill_value`, as ``numpy.full``.
 
     Args:
         shape: The extents: an integer (a vector) or a sequence of non-negative integers.
-        value: The number every element holds, or an array-like that broadcasts to `shape` (its rows repeated, as
+        fill_value: The number every element holds, or an array-like that broadcasts to `shape` (its rows repeated, as
             ``numpy.full``'s), whose dtype the Tensor takes by default.
-        dtype: ``"float64"``, ``"complex128"``, ``"float32"``, ``"complex64"`` or ``"bool"``; by default complex128
-            for a complex value, bool for a bool one and float64 otherwise.
+        dtype: ``"float64"``, ``"complex128"``, ``"float32"``, ``"complex64"``, ``"bool"`` or ``"int64"``; by default
+            complex128 for a complex value, bool for a bool one, int64 for another integer and float64 otherwise.
+        order: NumPy's; ``"C"`` or ``"F"``, both row-major here (a Tensor has one layout).
+        device: The array API's; ``"cpu"`` or None.
+        like: NumPy's; None.
 
     Returns:
         Tensor: The filled Tensor.
 
     Raises:
         ValueError: for a negative extent or a `dtype` not offered.
-        TypeError: for a complex `value` with a real `dtype`, or a `value` that is not a number.
+        TypeError: for a complex `fill_value` with a real `dtype`, or a `fill_value` that is not a number.
 
     Examples:
         >>> import numerical
         >>> numerical.full((2,), 7)
-        numerical.Tensor([7.0, 7.0], dtype=float64)
+        numerical.Tensor([7, 7], dtype=int64)
         >>> numerical.full(2, 1j)
         numerical.Tensor([1j, 1j], dtype=complex128)
     """
+    if order != "C" or like is not None:
+        _numpy_layout(order, like, "full")
     _cpu_device(device, "full")
-    if not isinstance(value, _numbers.Number) and getattr(value, "shape", None) != ():  # an array: broadcast, as NumPy's
-        filled = value if isinstance(value, Tensor) else _read(value)
+    if not isinstance(fill_value, _numbers.Number) and getattr(fill_value, "shape", None) != ():  # an array: broadcast
+        filled = fill_value if isinstance(fill_value, Tensor) else _read(fill_value)
         return copy(broadcast_to(filled if dtype is None else asarray(filled, _dtype_name(dtype)), _shape(shape)))
-    return _native(_numerical._full, _shape(shape), value, _dtype_of(dtype, value))
+    if isinstance(fill_value, Tensor):  # of rank 0: its number, in its dtype by default
+        dtype = fill_value.dtype if dtype is None else dtype
+        fill_value = fill_value.item()
+    return _native(_numerical._full, _shape(shape), fill_value, _dtype_of(dtype, fill_value))
 
 
-def zeros(shape, dtype="float64", *, device=None):
+def zeros(shape, dtype="float64", order="C", *, device=None, like=None):
     """A Tensor of `shape` full of zeros, as ``numpy.zeros``.
 
     Args:
         shape: The extents: an integer (a vector) or a sequence of non-negative integers.
         dtype: ``"float64"`` (the default), ``"complex128"``, ``"float32"``, ``"complex64"`` or ``"bool"``; NumPy's
             dtype objects and Python's ``float``, ``complex`` and ``bool`` name them too.
+        order: NumPy's; ``"C"`` or ``"F"``, both row-major here (a Tensor has one layout).
+        device: The array API's; ``"cpu"`` or None.
+        like: NumPy's; None.
 
     Returns:
         Tensor: The zeros.
@@ -4183,17 +4395,22 @@ def zeros(shape, dtype="float64", *, device=None):
         numerical.Tensor([[0j, 0j],
                           [0j, 0j]], dtype=complex128)
     """
+    if order != "C" or like is not None:
+        _numpy_layout(order, like, "zeros")
     _cpu_device(device, "zeros")
     return _native(_numerical._full, _shape(shape), 0.0, _dtype_of(dtype))
 
 
-def ones(shape, dtype="float64", *, device=None):
+def ones(shape, dtype="float64", order="C", *, device=None, like=None):
     """A Tensor of `shape` full of ones, as ``numpy.ones``.
 
     Args:
         shape: The extents: an integer (a vector) or a sequence of non-negative integers.
         dtype: ``"float64"`` (the default), ``"complex128"``, ``"float32"``, ``"complex64"`` or ``"bool"``; NumPy's
             dtype objects and Python's ``float``, ``complex`` and ``bool`` name them too.
+        order: NumPy's; ``"C"`` or ``"F"``, both row-major here (a Tensor has one layout).
+        device: The array API's; ``"cpu"`` or None.
+        like: NumPy's; None.
 
     Returns:
         Tensor: The ones.
@@ -4207,45 +4424,66 @@ def ones(shape, dtype="float64", *, device=None):
         >>> numerical.ones((2,), dtype="float32")
         numerical.Tensor([1.0, 1.0], dtype=float32)
     """
+    if order != "C" or like is not None:
+        _numpy_layout(order, like, "ones")
     _cpu_device(device, "ones")
     return _native(_numerical._full, _shape(shape), 1.0, _dtype_of(dtype))
 
 
-def eye(n, dtype="float64", *, device=None):
-    """The `n × n` identity, as ``numpy.eye(n)``.
+def eye(N, M=None, k=0, dtype="float64", order="C", *, device=None, like=None):
+    """The `N × M` matrix of ones on its `k`-th diagonal and zeros elsewhere, as ``numpy.eye``.
 
     Args:
-        n: The order, a non-negative integer.
-        dtype: ``"float64"`` (the default), ``"complex128"``, ``"float32"``, ``"complex64"`` or ``"bool"``; NumPy's
-            dtype objects and Python's ``float``, ``complex`` and ``bool`` name them too.
+        N: The rows, a non-negative integer.
+        M: The columns (`N` where None).
+        k: The diagonal: 0 the main one, positive above it, negative below.
+        dtype: ``"float64"`` (the default), ``"complex128"``, ``"float32"``, ``"complex64"``, ``"int64"`` or
+            ``"bool"``; NumPy's dtype objects and Python's ``float``, ``complex``, ``int`` and ``bool`` name them too.
+        order: NumPy's; ``"C"`` or ``"F"``, both row-major here (a Tensor has one layout).
+        device: The array API's; ``"cpu"`` or None.
+        like: NumPy's; None.
 
     Returns:
-        Tensor: The identity matrix.
+        Tensor: The matrix.
 
     Raises:
-        ValueError: for a negative `n` or a `dtype` not offered.
-        TypeError: if `n` is not an integer.
+        ValueError: for a negative `N` or `M`, a `dtype` not offered, or another `order` or `device`.
+        TypeError: if `N`, `M` or `k` is not an integer.
 
     Examples:
         >>> import numerical
         >>> numerical.eye(2)
         numerical.Tensor([[1.0, 0.0],
                           [0.0, 1.0]], dtype=float64)
+        >>> numerical.eye(2, 3, k=1, dtype="int64")
+        numerical.Tensor([[0, 1, 0],
+                          [0, 0, 1]], dtype=int64)
     """
+    _numpy_layout(order, like, "eye")
     _cpu_device(device, "eye")
-    return _native(_numerical._eye, _operator.index(n), _dtype_of(dtype))
+    rows = _operator.index(N)
+    columns = rows if M is None else _operator.index(M)
+    k = _operator.index(k)
+    name = _dtype_of(dtype)
+    if columns == rows and k == 0:
+        return _native(_numerical._eye, rows, name)
+    if rows < 0 or columns < 0:
+        raise ValueError(f"negative dimensions are not allowed ({rows}, {columns})")
+    band = equal(reshape(arange(columns), (1, columns)) - reshape(arange(rows), (rows, 1)), float(k))
+    return asarray(band, name)
 
 
-def arange(start, stop=None, step=1.0, *, dtype=None, device=None):
+def arange(start, stop=None, step=1, *, dtype=None, device=None):
     """``start, start + step, …`` short of `stop`, as ``numpy.arange``.
 
     Args:
         start: The first value; with no `stop`, the stop itself, the values starting at 0 (``arange(stop)``).
         stop: The bound, not included.
         step: The spacing, finite and nonzero, negative for a descending range.
-        dtype: The values' dtype, float64 by default (where NumPy takes int64 for integer bounds, until 2026.12.0).
-            Another is filled as NumPy fills it: its first two values ``start`` and ``start + step`` in that dtype,
-            each next one ``first + i (second − first)`` computed in it.
+        dtype: The values' dtype; by default int64 where `start`, `stop` and `step` are all integers (Python's,
+            NumPy's or rank-0 int64 Tensors), float64 otherwise, as NumPy's. Another than float64 is filled as NumPy
+            fills it: its first two values ``start`` and ``start + step`` in that dtype, each next one
+            ``first + i (second − first)`` computed in it (exactly, in int64).
 
     Returns:
         Tensor: The values.
@@ -4257,17 +4495,27 @@ def arange(start, stop=None, step=1.0, *, dtype=None, device=None):
     Examples:
         >>> import numerical
         >>> numerical.arange(4)
-        numerical.Tensor([0.0, 1.0, 2.0, 3.0], dtype=float64)
+        numerical.Tensor([0, 1, 2, 3], dtype=int64)
         >>> numerical.arange(1, 2, 0.25)
         numerical.Tensor([1.0, 1.25, 1.5, 1.75], dtype=float64)
     """
     _cpu_device(device, "arange")
     if stop is None:
-        start, stop = 0.0, start
+        start, stop = 0, start
     if step == 0:  # NumPy's error, its count's division by the step
         raise _ZeroStepError("arange: a zero step")
+    start, stop, step = (v.item() if isinstance(v, Tensor) and not v.shape else v for v in (start, stop, step))
+    integral = _builtins.all(isinstance(v, _numbers.Integral) for v in (start, stop, step))
+    name = ("int64" if integral else "float64") if dtype is None else _dtype_name(dtype)
+    if integral and name == "int64":  # its count from the integers themselves, exact past 2⁵³, as NumPy's
+        try:
+            count = len(range(int(start), int(stop), int(step)))
+        except OverflowError:  # a count past ssize_t: NumPy's refusal
+            raise ValueError("Maximum allowed size exceeded") from None
+        if count == 0:
+            return zeros((0,), "int64")
+        return asarray(start, "int64") + asarray(arange(float(count)), "int64") * asarray(step, "int64")
     values = _native(_numerical._arange, float(start), float(stop), float(step), _arange_fuses())
-    name = "float64" if dtype is None else _dtype_name(dtype)
     if name == "float64" or values.shape[0] == 0:
         return values if name == "float64" else zeros((0,), name)
     # NumPy's fill: the first two set from start and start + step, the rest first + i·(second − first) in the dtype
@@ -4363,7 +4611,7 @@ def linspace(start, stop, num=50, endpoint=True, retstep=False, dtype=None, axis
         y = floor(y)
     y = asarray(y, target)
     if retstep:
-        return y, step[()] if isinstance(step, Tensor) and not step.shape else step
+        return y, step
     return y
 
 
@@ -4416,9 +4664,10 @@ def _elementwise(name, doc):
             mapped = _numerical._borrowed_unary(name, a)  # a NumPy array read where it lies
             if mapped is not NotImplemented:
                 return mapped
-        elif a.dtype == "int64":  # NumPy's: an integer's magnitude an integer (wrapped), the rest in float64
+            a = _read(a)
+        if a.dtype == "int64":  # NumPy's: an integer's magnitude an integer (wrapped), the rest in float64
             return where(a < 0, -a, a) if name == "abs" else _numerical._unary(name, asarray(a, "float64"))
-        return _numerical._unary(name, a if isinstance(a, Tensor) else _read(a))
+        return _numerical._unary(name, a)
 
     function.__name__ = name
     function.__doc__ = doc
@@ -4428,7 +4677,7 @@ def _elementwise(name, doc):
 exp = _elementwise("exp", """e to the power of every element, as ``numpy.exp``.
 
     Args:
-        a: The Tensor or array-like (a bool array-like read as float64; a bool Tensor refused).
+        a: The Tensor or array-like (a bool array-like read as int64; a bool Tensor refused).
 
     Returns:
         Tensor: Of `a`'s shape and dtype (float64 for integers).
@@ -4448,7 +4697,7 @@ log = _elementwise("log", """The natural logarithm of every element, as ``numpy.
     NaN below 0 for a real dtype, ``-inf`` at 0; a complex element's principal logarithm.
 
     Args:
-        a: The Tensor or array-like (a bool array-like read as float64; a bool Tensor refused).
+        a: The Tensor or array-like (a bool array-like read as int64; a bool Tensor refused).
 
     Returns:
         Tensor: Of `a`'s shape and dtype (float64 for integers).
@@ -4466,7 +4715,7 @@ sqrt = _elementwise("sqrt", """The square root of every element, as ``numpy.sqrt
     NaN below 0 for a real dtype; a complex element's principal root.
 
     Args:
-        a: The Tensor or array-like (a bool array-like read as float64; a bool Tensor refused).
+        a: The Tensor or array-like (a bool array-like read as int64; a bool Tensor refused).
 
     Returns:
         Tensor: Of `a`'s shape and dtype (float64 for integers).
@@ -4522,10 +4771,10 @@ def where(condition, x, y, /):
     Examples:
         >>> import numerical
         >>> numerical.where([True, False], [1, 2], [3, 4])
-        numerical.Tensor([1.0, 4.0], dtype=float64)
+        numerical.Tensor([1, 4], dtype=int64)
         >>> numerical.where([[True], [False]], [1, 2], 0)
-        numerical.Tensor([[1.0, 2.0],
-                          [0.0, 0.0]], dtype=float64)
+        numerical.Tensor([[1, 2],
+                          [0, 0]], dtype=int64)
     """
     if _array_like(condition) or _array_like(x) or _array_like(y):  # NumPy arrays read where they lie
         chosen = _native(_numerical._borrowed_where, condition, x, y)
@@ -4620,16 +4869,16 @@ def power(a, b):
     return _native(_numerical._binary, "^", a, b)
 
 
-def real(x, /):
+def real(val):
     """The real part of every element, of the parts' precision, as ``numpy.real``; a real or bool tensor itself."""
-    x = _tensor(x)
+    x = _tensor(val)
     return _numerical._unary("real", x) if x.dtype.startswith("complex") else x
 
 
-def imag(x, /):
+def imag(val):
     """The imaginary part of every element, of the parts' precision, as ``numpy.imag``; zeros of a real or bool
     tensor's dtype."""
-    x = _tensor(x)
+    x = _tensor(val)
     return _numerical._unary("imag", x) if x.dtype.startswith("complex") else zeros(x.shape, x.dtype)
 
 
@@ -4650,8 +4899,8 @@ def transpose(a, axes=None):
     Examples:
         >>> import numerical
         >>> numerical.transpose([[1, 2], [3, 4]])
-        numerical.Tensor([[1.0, 3.0],
-                          [2.0, 4.0]], dtype=float64)
+        numerical.Tensor([[1, 3],
+                          [2, 4]], dtype=int64)
         >>> numerical.transpose(numerical.zeros((2, 3, 4)), (1, 0, 2)).shape
         (3, 2, 4)
     """
@@ -4702,15 +4951,12 @@ def _moved_last(t, axis1, axis2, name):
 def _diagonal_method(self, offset=0, axis1=0, axis2=1):
     """The `offset` diagonal of the matrices the axes `axis1` and `axis2` hold, as ``ndarray.diagonal``: along the
     other axes' end."""
-    return diagonal(_moved_last(self, axis1, axis2, "diagonal"), offset=offset)
+    return diagonal(self, offset, axis1, axis2)
 
 
 def _trace_method(self, offset=0, axis1=0, axis2=1, dtype=None, out=None):
     """The sum of the `offset` diagonal of the matrices the axes `axis1` and `axis2` hold, as ``ndarray.trace``."""
-    if out is not None:
-        raise TypeError("trace: a Tensor takes no `out` (it is never written into)")
-    return trace(_moved_last(self, axis1, axis2, "trace"), offset=offset,
-                 dtype=None if dtype is None else _dtype_name(dtype))
+    return trace(self, offset, axis1, axis2, dtype, out)
 
 
 def _dot(self, b):
@@ -4730,13 +4976,16 @@ def _item(self, *args):
     if not args:
         if self.size != 1:
             raise ValueError("can only convert an array of size 1 to a Python scalar")
-        return reshape(self, -1)[0]
+        return reshape(self, -1)[0].tolist()
     if len(args) == 1 and not isinstance(args[0], tuple):
         index = _operator.index(args[0])
         if not -self.size <= index < self.size:
             raise IndexError(f"index {index} is out of bounds for size {self.size}")
-        return reshape(self, -1)[index]
-    return self[args[0] if len(args) == 1 else args]
+        return reshape(self, -1)[index].tolist()
+    element = self[args[0] if len(args) == 1 else args]
+    if element.shape:
+        raise ValueError("incorrect number of indices for array")
+    return element.tolist()
 
 
 def _swapaxes(self, axis1, axis2):
@@ -5165,7 +5414,7 @@ def pinvh(a, atol=None, rtol=None, lower=True, return_rank=False, check_finite=T
     kept = absolute(s) > atol + largest * rtol
     inverted = where(kept, 1.0 / where(kept, s, 1.0), 0.0)  # a dropped eigenvalue's column weighs nothing
     B = (u * inverted.astype(u.dtype)) @ conj(matrix_transpose(u))
-    return (B, int(sum(kept))) if return_rank else B
+    return (B, asarray(int(sum(kept)), "int64")) if return_rank else B
 
 
 def _maybe_real(A, B):
@@ -5886,9 +6135,9 @@ def concatenate(arrays, /, axis=0, out=None, *, dtype=None):
     Examples:
         >>> import numerical
         >>> numerical.concatenate([[1, 2], [3]])
-        numerical.Tensor([1.0, 2.0, 3.0], dtype=float64)
+        numerical.Tensor([1, 2, 3], dtype=int64)
         >>> numerical.concatenate([[[1, 2]], [[3, 4]]], axis=1)
-        numerical.Tensor([[1.0, 2.0, 3.0, 4.0]], dtype=float64)
+        numerical.Tensor([[1, 2, 3, 4]], dtype=int64)
     """
     _no_out(out, "concatenate")
     if dtype is None and type(axis) is int and (type(arrays) is list or type(arrays) is tuple):
@@ -5941,11 +6190,11 @@ def stack(arrays, /, axis=0, out=None, *, dtype=None):
     Examples:
         >>> import numerical
         >>> numerical.stack([[1, 2], [3, 4]])
-        numerical.Tensor([[1.0, 2.0],
-                          [3.0, 4.0]], dtype=float64)
+        numerical.Tensor([[1, 2],
+                          [3, 4]], dtype=int64)
         >>> numerical.stack([[1, 2], [3, 4]], axis=1)
-        numerical.Tensor([[1.0, 3.0],
-                          [2.0, 4.0]], dtype=float64)
+        numerical.Tensor([[1, 3],
+                          [2, 4]], dtype=int64)
     """
     _no_out(out, "stack")
     tensors = _joined(arrays, "stack")
@@ -6011,7 +6260,7 @@ def diag(v, k=0):
     v = _tensor(v)
     k = _operator.index(k)
     if len(v.shape) == 2:
-        return diagonal(v, offset=k)
+        return _linalg_diagonal(v, offset=k)
     if len(v.shape) != 1:
         raise ValueError("Input must be 1- or 2-d.")
     return _numerical._diag(v, k)
@@ -6122,30 +6371,37 @@ def _like(a, shape, dtype):
     return (a.shape if shape is None else _shape(shape)), (a.dtype if dtype is None else dtype)
 
 
-def zeros_like(a, dtype=None, shape=None, *, device=None):
-    """Zeros of `a`'s shape and dtype (or those given), as ``numpy.zeros_like``."""
+def zeros_like(a, dtype=None, order="K", subok=True, shape=None, *, device=None):
+    """Zeros of `a`'s shape and dtype (or those given), as ``numpy.zeros_like``; `order` any of NumPy's (one layout here),
+    `subok` without effect (a Tensor has no subclass)."""
+    _numpy_layout(order, None, "zeros_like", ("C", "F", "A", "K"))
     _cpu_device(device, "zeros_like")
     shape, dtype = _like(a, shape, dtype)
     return zeros(shape, dtype)
 
 
-def ones_like(a, dtype=None, shape=None, *, device=None):
-    """Ones of `a`'s shape and dtype (or those given), as ``numpy.ones_like``."""
+def ones_like(a, dtype=None, order="K", subok=True, shape=None, *, device=None):
+    """Ones of `a`'s shape and dtype (or those given), as ``numpy.ones_like``; `order` any of NumPy's (one layout here),
+    `subok` without effect (a Tensor has no subclass)."""
+    _numpy_layout(order, None, "ones_like", ("C", "F", "A", "K"))
     _cpu_device(device, "ones_like")
     shape, dtype = _like(a, shape, dtype)
     return ones(shape, dtype)
 
 
-def empty_like(a, dtype=None, shape=None, *, device=None):
-    """A tensor of `a`'s shape and dtype (or those given), as ``numpy.empty_like``; its elements zeros here, where
-    NumPy's are whatever the memory held."""
+def empty_like(prototype, dtype=None, order="K", subok=True, shape=None, *, device=None):
+    """A tensor of `prototype`'s shape and dtype (or those given), as ``numpy.empty_like``; its elements zeros here,
+    where NumPy's are whatever the memory held. `order` any of NumPy's (one layout here), `subok` without effect."""
+    _numpy_layout(order, None, "empty_like", ("C", "F", "A", "K"))
     _cpu_device(device, "empty_like")
-    shape, dtype = _like(a, shape, dtype)
+    shape, dtype = _like(prototype, shape, dtype)
     return zeros(shape, dtype)
 
 
-def full_like(a, fill_value, dtype=None, shape=None, *, device=None):
-    """`fill_value` in `a`'s shape and dtype (or those given), as ``numpy.full_like``."""
+def full_like(a, fill_value, dtype=None, order="K", subok=True, shape=None, *, device=None):
+    """`fill_value` in `a`'s shape and dtype (or those given), as ``numpy.full_like``; `order` any of NumPy's (one
+    layout here), `subok` without effect."""
+    _numpy_layout(order, None, "full_like", ("C", "F", "A", "K"))
     _cpu_device(device, "full_like")
     shape, dtype = _like(a, shape, dtype)
     return full(shape, fill_value, dtype)
@@ -6165,7 +6421,7 @@ def ravel(a):
 
 def _normalized_axes(axes, rank, name):
     """`axes` (an integer or a sequence) as distinct non-negative axes of a rank-`rank` result."""
-    axes = (axes,) if isinstance(axes, _numbers.Integral) else tuple(axes)
+    axes = _shape(axes)
     resolved = []
     for axis in axes:
         axis = _operator.index(axis)
@@ -6181,7 +6437,7 @@ def expand_dims(a, axis):
     """`a` with an axis of extent 1 inserted at each of `axis` (an integer or a tuple, in the result's numbering),
     as ``numpy.expand_dims``."""
     a = _tensor(a)
-    rank = len(a.shape) + (1 if isinstance(axis, _numbers.Integral) else len(tuple(axis)))
+    rank = len(a.shape) + len(_shape(axis))
     inserted = set(_normalized_axes(axis, rank, "expand_dims"))
     extents = iter(a.shape)
     return reshape(a, tuple(1 if k in inserted else next(extents) for k in range(rank)))
@@ -6361,7 +6617,7 @@ def dot(a, b):
         b: The right operand: a Tensor or an array-like.
 
     Returns:
-        Tensor | float | complex: The product; a number for two vectors.
+        Tensor: The product; of rank 0 for two vectors.
 
     Raises:
         LinAlgError: if the summed axes differ in extent.
@@ -6370,11 +6626,11 @@ def dot(a, b):
     Examples:
         >>> import numerical
         >>> numerical.dot([1, 2], [3, 4])
-        11.0
+        numerical.Tensor(11, dtype=int64)
         >>> numerical.dot(2, [1, 2])
-        numerical.Tensor([2.0, 4.0], dtype=float64)
+        numerical.Tensor([2, 4], dtype=int64)
         >>> numerical.dot([[1, 2], [3, 4]], [1, 1])
-        numerical.Tensor([3.0, 7.0], dtype=float64)
+        numerical.Tensor([3, 7], dtype=int64)
     """
     a, b = _operand(a), _operand(b)
     ra, rb = len(a.shape), len(b.shape)
@@ -6382,7 +6638,7 @@ def dot(a, b):
         return a * b
     if rb == 1:
         letters = _labels(ra, "dot")
-        return _number_if_scalar(einsum(f"{letters},{letters[-1]}->{letters[:-1]}", a, b))
+        return einsum(f"{letters},{letters[-1]}->{letters[:-1]}", a, b)
     letters = _labels(ra + rb - 1, "dot")
     summed = letters[-1]  # a's last axis and b's second-to-last
     batch, last = letters[ra - 1:ra + rb - 3], letters[ra + rb - 3]
@@ -6399,7 +6655,7 @@ def inner(a, b, /):
     letters = _labels(ra + rb - 1, "inner")
     left = letters[:ra]
     right = letters[ra:ra + rb - 1] + letters[ra - 1]
-    return _number_if_scalar(einsum(f"{left},{right}->{left[:-1]}{right[:-1]}", a, b))
+    return einsum(f"{left},{right}->{left[:-1]}{right[:-1]}", a, b)
 
 
 def vdot(a, b, /):
@@ -6411,11 +6667,14 @@ def vdot(a, b, /):
     if a.dtype == b.dtype and a.dtype in ("float64", "complex128", "float32", "complex64"):
         # natively: by chunks among the threads, the conjugate taken in the sum, not in a copy of `a`
         return _native(_numerical._vdot, a, b)
-    return _number_if_scalar(einsum("i,i->", conj(ravel(a)), ravel(b)))
+    return einsum("i,i->", conj(ravel(a)), ravel(b))
 
 
-def ptp(a, axis=None, keepdims=False):
-    """The range, maximum less minimum, over every element or along `axis`, as ``numpy.ptp``."""
+def ptp(a, axis=None, out=None, keepdims=False):
+    """The range, maximum less minimum, over every element or along `axis`, as ``numpy.ptp``; `out` None alone."""
+    _no_out(out, "ptp")
+    if (a.dtype if isinstance(a, Tensor) else asarray(a).dtype) == "bool":
+        raise TypeError("ptp: a bool's range takes a subtraction of bools, which NumPy refuses too")
     a = _operand(a)
     axes = _resolved_axes(a, axis, "ptp")
     return _finished(max(a, axis=axis, keepdims=True) - min(a, axis=axis, keepdims=True), axes, keepdims)
@@ -6423,11 +6682,11 @@ def ptp(a, axis=None, keepdims=False):
 
 def _finished(kept, axes, keepdims):
     """A reduction over `axes` computed with them kept (`kept`, so that its arithmetic stays in its dtype: an int64
-    wrapping, a float32 rounding, a 0/0 a NaN), in the shape the caller asked for: a number for every axis without
+    wrapping, a float32 rounding, a 0/0 a NaN), in the shape the caller asked for: of rank 0 for every axis without
     `keepdims`, as a full reduction answers."""
     if keepdims:
         return kept
-    return _number_if_scalar(reshape(kept, tuple(e for k, e in enumerate(kept.shape) if k not in axes)))
+    return reshape(kept, tuple(e for k, e in enumerate(kept.shape) if k not in axes))
 
 
 def _absolute_squares(z):
@@ -6457,8 +6716,6 @@ def _variance(a, axis, dtype, ddof):
 
 def _ddof(ddof, correction):
     """The degrees of freedom removed: `correction` (the array API's name, NumPy 2's too) or `ddof`, not both."""
-    if ddof is None:  # NumPy's fourth argument is `out`, its `ddof` the fifth
-        raise TypeError("the fourth argument is ddof here, where NumPy takes out; pass ddof by name")
     if correction is None:
         return ddof
     if ddof != 0:
@@ -6466,16 +6723,18 @@ def _ddof(ddof, correction):
     return correction
 
 
-def var(a, axis=None, dtype=None, ddof=0, keepdims=False, *, correction=None):
+def var(a, axis=None, dtype=None, out=None, ddof=0, keepdims=False, *, correction=None):
     """The variance, ``Σ |x − mean|² / (N − ddof)`` over every element or along `axis`, as ``numpy.var``: real, of
-    `a`'s precision (a complex one's parts' squares summed); `dtype` the one to compute in; `correction` another name
-    for `ddof`."""
+    `a`'s precision (a complex one's parts' squares summed); `dtype` the one to compute in; `out` None alone;
+    `correction` another name for `ddof`."""
+    _no_out(out, "var")
     variance, axes = _variance(a, axis, dtype, _ddof(ddof, correction))
     return _finished(variance, axes, keepdims)
 
 
-def std(a, axis=None, dtype=None, ddof=0, keepdims=False, *, correction=None):
+def std(a, axis=None, dtype=None, out=None, ddof=0, keepdims=False, *, correction=None):
     """The standard deviation, the square root of :func:`var`, as ``numpy.std``."""
+    _no_out(out, "std")
     variance, axes = _variance(a, axis, dtype, _ddof(ddof, correction))
     return _finished(sqrt(variance), axes, keepdims)
 
@@ -6490,7 +6749,11 @@ def _real_function(name, doc):
             mapped = _numerical._borrowed_unary(name, x)  # a NumPy array read where it lies
             if mapped is not NotImplemented:
                 return mapped
-        x = _operand(x)
+        if name in ("floor", "ceil", "trunc"):  # NumPy's: a bool its own floor, ceiling and truncation, still a bool
+            x = x if isinstance(x, Tensor) else asarray(x)
+            if x.dtype == "bool":
+                return x
+        x = _real_operand(x)
         if x.dtype.startswith("complex"):
             if name not in _COMPLEX_FUNCTIONS:
                 raise TypeError(f"{name}: real numbers only, as NumPy's")
@@ -6556,9 +6819,7 @@ def round(a, decimals=0):  # noqa: A001 (numpy.round's name)
     coarser than them) is kept, where NumPy's product can overflow (``round(1e307, 2)``: inf) or move its last bit,
     and a finite value rounds to 0 where ``10⁻ᵈ`` overflows (NumPy's: NaN)."""
     decimals = _operator.index(decimals)
-    a = _operand(a)
-    if a.dtype == "bool":
-        a = asarray(a, "float64")
+    a = _real_operand(a)
     if a.dtype == "int64":  # NumPy's: an integer to tens, hundreds, exactly, half to even; itself to places
         if decimals >= 0:
             return a
@@ -6588,27 +6849,27 @@ def _along(name, a, axis):
 
 def _prepended(t, axis, start):
     """`t` with `start` (a rank-0 Tensor of its dtype) before its first slice along `axis`."""
-    return _concatenated([full(t.shape[:axis] + (1,) + t.shape[axis + 1:], start[()], t.dtype), t], axis)
+    return _concatenated([full(t.shape[:axis] + (1,) + t.shape[axis + 1:], start.item(), t.dtype), t], axis)
 
 
-def prod(a, axis=None, keepdims=False, *, dtype=None, initial=_NO_VALUE):
+def prod(a, axis=None, dtype=None, out=None, keepdims=False, initial=_NO_VALUE):
     """The product of every element (a number), or the products along `axis`, as ``numpy.prod``: in order (NumPy's
-    multiplications are not paired as its sums are). An empty one's is 1. `dtype` the one the elements are multiplied
-    in; `initial` the first factor of each product, as NumPy's (None: none)."""
+    multiplications are not paired as its sums are). An empty one's is 1; a bool's an int64, as NumPy's. `dtype`
+    the one the elements are multiplied in; `out` None alone; `initial` the first factor of each product, as NumPy's
+    (None: none)."""
     if initial is None:
         initial = _NO_VALUE
-    if axis is None and keepdims is False and dtype is None and initial is _NO_VALUE and isinstance(a, Tensor) and \
-            a.dtype in ("float64", "float32", "int64"):  # every element of a real tensor: the native product at once
-        return _numerical._axis_op("prod", a, -1)
-    if keepdims is not False and keepdims is not True:
-        _keepdims_not_dtype("prod", keepdims)
+    if axis is None and dtype is None and out is None and keepdims is False and initial is _NO_VALUE and \
+            isinstance(a, Tensor) and a.dtype in ("float64", "float32", "int64"):  # every element of a real tensor:
+        return _numerical._axis_op("prod", a, -1)  # the native product at once
+    _no_out(out, "prod")
     if dtype is not None:
         if initial is _NO_VALUE:
             return _in_dtype(prod, a, axis, keepdims, dtype)
         return _in_dtype(prod, a, axis, keepdims, dtype, initial=initial)
     a = _operand(a)
     if a.dtype == "bool":
-        a = asarray(a, "float64")
+        a = asarray(a, "int64")
     if a.dtype.startswith("complex") and not _numpy_loops_measured:  # each product as NumPy's loops fuse it
         _numpy_loops()
     start = None if initial is _NO_VALUE else _initial_in(initial, a.dtype)
@@ -6643,7 +6904,7 @@ def prod(a, axis=None, keepdims=False, *, dtype=None, initial=_NO_VALUE):
     return result
 
 
-Tensor.prod = _reduction_method(prod, takes_initial=True)
+Tensor.prod = _reduction_method(prod)
 
 
 def cumsum(a, axis=None, dtype=None, out=None):
@@ -6651,7 +6912,7 @@ def cumsum(a, axis=None, dtype=None, out=None):
     one the elements are converted to and summed in."""
     _no_out(out, "cumsum")
     a = _operand(a) if dtype is None else asarray(_operand(a), _checked_dtype(dtype, "cumsum: "))
-    return _along("cumsum", asarray(a, "float64") if a.dtype == "bool" else a, axis)
+    return _along("cumsum", asarray(a, "int64") if a.dtype == "bool" else a, axis)
 
 
 def cumprod(a, axis=None, dtype=None, out=None):
@@ -6661,7 +6922,7 @@ def cumprod(a, axis=None, dtype=None, out=None):
     a = _operand(a) if dtype is None else asarray(_operand(a), _checked_dtype(dtype, "cumprod: "))
     if a.dtype.startswith("complex") and not _numpy_loops_measured:  # each product as NumPy's loops fuse it
         _numpy_loops()
-    return _along("cumprod", asarray(a, "float64") if a.dtype == "bool" else a, axis)
+    return _along("cumprod", asarray(a, "int64") if a.dtype == "bool" else a, axis)
 
 
 def sort(a, axis=-1, kind=None, stable=None, *, descending=False):
@@ -6699,7 +6960,7 @@ def _arg_extreme(largest, a, axis, keepdims, name):
     return reshape(result, tuple(1 if k == axis else e for k, e in enumerate(a.shape))) if keepdims else result
 
 
-def argmax(a, axis=None, keepdims=False):
+def argmax(a, axis=None, out=None, *, keepdims=False):
     """The index of the largest element, flat (a Python int) or along `axis` (an int64 Tensor), as ``numpy.argmax``:
     the first of equal ones, the first NaN where there is one. Real and int64 dtypes, bool as 0 and 1.
 
@@ -6711,12 +6972,14 @@ def argmax(a, axis=None, keepdims=False):
         >>> numerical.argmax(numerical.asarray([[1.0, 5.0], [7.0, 2.0]]), axis=1)
         numerical.Tensor([1, 0], dtype=int64)
     """
+    _no_out(out, "argmax")
     return _arg_extreme(True, a, axis, keepdims, "argmax")
 
 
-def argmin(a, axis=None, keepdims=False):
+def argmin(a, axis=None, out=None, *, keepdims=False):
     """The index of the smallest element, flat or along `axis`, as ``numpy.argmin``: the first of equal ones, the
     first NaN where there is one."""
+    _no_out(out, "argmin")
     return _arg_extreme(False, a, axis, keepdims, "argmin")
 
 
@@ -6767,7 +7030,7 @@ def argwhere(a):
     shape ``(N, a.ndim)``."""
     a = _tensor(a)
     if not a.shape:
-        return zeros((int(bool(a[()])), 0), "int64")
+        return zeros((int(bool(a.item())), 0), "int64")
     return stack(_numerical._nonzero(a), axis=1)
 
 
@@ -6785,7 +7048,7 @@ def count_nonzero(a, axis=None, *, keepdims=False):
         counted = sum(counted, axis=k)
     if keepdims:
         counted = reshape(counted, tuple(1 if k in axes else e for k, e in enumerate(a.shape)))
-    return _number_if_scalar(counted) if not keepdims and len(axes) == len(a.shape) else counted
+    return counted if not keepdims and len(axes) == len(a.shape) else counted
 
 
 def searchsorted(a, v, side="left", sorter=None):
@@ -6805,10 +7068,9 @@ def searchsorted(a, v, side="left", sorter=None):
         raise ValueError("object too deep for desired array")
     if sorter is not None:
         a = a[asarray(sorter, "int64")]
-    number = isinstance(v, _numbers.Number)
     a, v = _same_dtype(a, v)
     found = _native(_numerical._searchsorted, a, v, side == "right")
-    return found[()] if number else found
+    return found
 
 
 def diff(a, n=1, axis=-1, prepend=_NO_VALUE, append=_NO_VALUE):
@@ -7035,11 +7297,11 @@ def tile(A, reps):  # noqa: N803 (numpy.tile's argument)
     Examples:
         >>> import numerical
         >>> numerical.tile([1, 2], (2, 2))
-        numerical.Tensor([[1.0, 2.0, 1.0, 2.0],
-                          [1.0, 2.0, 1.0, 2.0]], dtype=float64)
+        numerical.Tensor([[1, 2, 1, 2],
+                          [1, 2, 1, 2]], dtype=int64)
     """
     a = _tensor(A)
-    reps = (_operator.index(reps),) if isinstance(reps, _numbers.Integral) else tuple(_operator.index(r) for r in reps)
+    reps = _shape(reps)
     rank = _builtins.max(len(reps), len(a.shape))
     shape = (1,) * (rank - len(a.shape)) + a.shape
     reps = (1,) * (rank - len(reps)) + reps
@@ -7102,18 +7364,18 @@ def repeat(a, repeats, axis=None):
     Examples:
         >>> import numerical
         >>> numerical.repeat([1, 2], 2)
-        numerical.Tensor([1.0, 1.0, 2.0, 2.0], dtype=float64)
+        numerical.Tensor([1, 1, 2, 2], dtype=int64)
         >>> numerical.repeat([[1, 2], [3, 4]], [1, 2], axis=0)
-        numerical.Tensor([[1.0, 2.0],
-                          [3.0, 4.0],
-                          [3.0, 4.0]], dtype=float64)
+        numerical.Tensor([[1, 2],
+                          [3, 4],
+                          [3, 4]], dtype=int64)
     """
     a = _tensor(a)
     if axis is None:
         a, axis = reshape(a, (-1,)), 0
     axis = _axis(a, axis)
     extent = a.shape[axis]
-    counts = [_operator.index(repeats)] if isinstance(repeats, _numbers.Integral) else _counts(repeats, "repeat")
+    counts = [_operator.index(repeats)] if _integer(repeats) else _counts(repeats, "repeat")
     if _builtins.any(count < 0 for count in counts):
         raise ValueError("repeats may not contain negative values.")
     if _builtins.any(count > 2 ** 63 - 1 for count in counts):
@@ -7134,10 +7396,11 @@ def repeat(a, repeats, axis=None):
     return a[_along_axis(axis, len(a.shape), index)]
 
 
-def take(a, indices, axis=None, mode="raise"):
+def take(a, indices, axis=None, out=None, mode="raise"):
     """The elements of `a` at `indices` along `axis` (of the flattened `a` where None), as ``numpy.take``: the
     result's shape `a`'s with that axis replaced by the indices' shape. `mode` "raise" refuses an index out of the
-    axis, "wrap" takes it modulo the extent, "clip" to the nearest end."""
+    axis, "wrap" takes it modulo the extent, "clip" to the nearest end; `out` None alone."""
+    _no_out(out, "take")
     a = _tensor(a)
     if (axis is None or axis == 0) and mode == "raise" and not isinstance(indices, _numbers.Integral):
         index = _asarray_nested(indices, "int64") if type(indices) is list else indices  # gathered in C, as a[index]
@@ -7181,10 +7444,7 @@ def take_along_axis(arr, indices, axis=-1):
     arr = _tensor(arr)
     indices = indices if isinstance(indices, Tensor) else asarray(indices)
     if indices.dtype != "int64":
-        if indices.dtype == "float64" and _builtins.all(float(v).is_integer() for v in reshape(indices, (-1,)).tolist()):
-            indices = asarray(indices, "int64")  # integers read as float64 by asarray's default
-        else:
-            raise IndexError("`indices` must be an integer array")
+        raise IndexError("`indices` must be an integer array")
     if axis is None:
         if len(indices.shape) != 1:
             raise ValueError("when axis=None, `indices` must have a single dimension.")
@@ -7218,13 +7478,13 @@ def roll(a, shift, axis=None):
     Examples:
         >>> import numerical
         >>> numerical.roll([1, 2, 3, 4], 1)
-        numerical.Tensor([4.0, 1.0, 2.0, 3.0], dtype=float64)
+        numerical.Tensor([4, 1, 2, 3], dtype=int64)
     """
     a = _tensor(a)
     if axis is None:
         return reshape(roll(reshape(a, (-1,)), shift, 0), a.shape)
-    shifts = (shift,) if isinstance(shift, _numbers.Integral) else tuple(shift)
-    axes = (axis,) if isinstance(axis, _numbers.Integral) else tuple(axis)
+    shifts = _shape(shift)
+    axes = _shape(axis)
     if len(shifts) == 1:
         shifts *= len(axes)
     elif len(axes) == 1:
@@ -7251,8 +7511,8 @@ def rot90(m, k=1, axes=(0, 1)):
     Examples:
         >>> import numerical
         >>> numerical.rot90([[1, 2], [3, 4]])
-        numerical.Tensor([[2.0, 4.0],
-                          [1.0, 3.0]], dtype=float64)
+        numerical.Tensor([[2, 4],
+                          [1, 3]], dtype=int64)
     """
     axes = tuple(axes)
     if len(axes) != 2:
@@ -7279,7 +7539,7 @@ def array_split(ary, indices_or_sections, axis=0):
     a = _tensor(ary)
     axis = _axis(a, axis)
     extent = a.shape[axis]
-    if isinstance(indices_or_sections, _numbers.Integral):
+    if _integer(indices_or_sections):
         sections = _operator.index(indices_or_sections)
         if sections <= 0:
             raise ValueError("number sections must be larger than 0.")
@@ -7300,11 +7560,11 @@ def split(ary, indices_or_sections, axis=0):
     Examples:
         >>> import numerical
         >>> numerical.split([1, 2, 3, 4], 2)
-        [numerical.Tensor([1.0, 2.0], dtype=float64), numerical.Tensor([3.0, 4.0], dtype=float64)]
+        [numerical.Tensor([1, 2], dtype=int64), numerical.Tensor([3, 4], dtype=int64)]
     """
     a = _tensor(ary)
-    if isinstance(indices_or_sections, _numbers.Integral) and indices_or_sections > 0 \
-            and a.shape[_axis(a, axis)] % indices_or_sections:
+    if _integer(indices_or_sections) and indices_or_sections > 0 \
+            and a.shape[_axis(a, axis)] % _operator.index(indices_or_sections):
         raise ValueError("array split does not result in an equal division")
     return array_split(a, indices_or_sections, axis)
 
@@ -7374,8 +7634,8 @@ def delete(arr, obj, axis=None):
     Examples:
         >>> import numerical
         >>> numerical.delete([[1, 2, 3], [4, 5, 6]], [0, -1], axis=1)
-        numerical.Tensor([[2.0],
-                          [5.0]], dtype=float64)
+        numerical.Tensor([[2],
+                          [5]], dtype=int64)
     """
     a = _tensor(arr)
     if axis is None:
@@ -7410,10 +7670,10 @@ def insert(arr, obj, values, axis=None):
     Examples:
         >>> import numerical
         >>> numerical.insert([1, 2, 3], [1, 3], [9, 8])
-        numerical.Tensor([1.0, 9.0, 2.0, 3.0, 8.0], dtype=float64)
+        numerical.Tensor([1, 9, 2, 3, 8], dtype=int64)
         >>> numerical.insert([[1, 2], [3, 4]], 1, [7, 8], axis=1)
-        numerical.Tensor([[1.0, 7.0, 2.0],
-                          [3.0, 8.0, 4.0]], dtype=float64)
+        numerical.Tensor([[1, 7, 2],
+                          [3, 8, 4]], dtype=int64)
     """
     a = _tensor(arr)
     if axis is None:
@@ -7510,8 +7770,9 @@ def block(arrays):
 
 def _without_nans(a, value):
     """`a` as a Tensor with each NaN replaced by `value`, and where the NaNs were; an integer or bool `a` as it is, and
-    no mask (NumPy's ``_replace_nan``: a complex element is NaN where either part is)."""
-    a = _operand(a)
+    no mask (NumPy's ``_replace_nan``: a complex element is NaN where either part is). A NumPy bool array kept bool,
+    as NumPy keeps it: nanmax's bools, nansum's int64."""
+    a = a if isinstance(a, Tensor) else asarray(a)
     if a.dtype in ("int64", "bool"):
         return a, None
     mask = isnan(a)
@@ -7609,12 +7870,12 @@ def nanargmin(a, axis=None, out=None, *, keepdims=False):
 
 def _reduced_shape(result, a, axis, keepdims, name):
     """A result computed with every reduced axis kept (extent 1) in the shape `keepdims` asks: the reduced axes dropped
-    without it (a number for a rank-0 result)."""
+    without it."""
     if keepdims:
         return result
     axes = _resolved_axes(a, axis, name)
     shape = tuple(extent for k, extent in enumerate(a.shape) if k not in axes)
-    return reshape(result, shape) if shape else reshape(result, ())[()]
+    return reshape(result, shape)
 
 
 def _by_count(total, count, dtype):
@@ -7686,7 +7947,7 @@ def _kept_dims(result, a, axes, lead, keepdims):
     number for a rank-0 result."""
     if keepdims:
         result = reshape(result, lead + tuple(1 if k in axes else extent for k, extent in enumerate(a.shape)))
-    return result[()] if isinstance(result, Tensor) and not result.shape else result
+    return result
 
 
 def _median_of(a, axis, keepdims, ignore_nans):
@@ -7712,7 +7973,7 @@ def _median_of(a, axis, keepdims, ignore_nans):
         return _kept_dims(result, a, axes, (), keepdims)
     middle = extent // 2  # NumPy's mean of the middle one or two: their sum from +0, so −0 becomes +0
     # the middle one or two, and the last where a NaN answers its line (the stable sort's last)
-    nans = inexact and any(isnan(joined))
+    nans = inexact and bool(any(isnan(joined)))
     picked = _order_statistics(joined, asarray([middle - 1 + extent % 2, middle] + [extent - 1] * nans, "int64"), rest)
     high = asarray(reshape(picked[..., 1:2], rest), wide)
     if extent % 2:
@@ -7807,7 +8068,10 @@ def _quantiles(a, q, axis, method, keepdims, ignore_nans, weak, name):
         result = _numerical._quantile_linear(joined, flat_q, weak)
         if result is not NotImplemented:
             result = _permuted(result, [len(rest)] + list(range(len(rest)))) if rest else result
-            return _kept_dims(reshape(result, lead + rest), a, axes, lead, keepdims)
+            result = reshape(result, lead + rest)
+            if not result.shape and result.dtype != a.dtype and isnan(result) and any(isnan(joined)):
+                result = asarray(result, a.dtype)  # a NaN's line answers its last value, a number in its dtype as NumPy's
+            return _kept_dims(result, a, axes, lead, keepdims)
     if ignore_nans and inexact:
         n = count_nonzero(~isnan(joined), axis=-1, keepdims=True)  # one count per slice: rest + (1,)
         q_along = reshape(flat_q, (1,) * len(rest) + (flat_q.shape[0],))
@@ -7865,6 +8129,10 @@ def _quantiles(a, q, axis, method, keepdims, ignore_nans, weak, name):
                 result = where(empty, _math.nan, result)
         elif nans:
             result = where(isnan(last_value[0]), last_value[0], result)
+            if not lead and not rest and bool(any(isnan(last_value[0]))):
+                # NumPy's _quantile answers a single quantile of a slice with a NaN by the slice's last value itself
+                # (``result = arr[-1]``), in the array's dtype where the interpolation's would be wider
+                result = asarray(result, a.dtype)
     # rest + (Q,) to lead + rest
     result = _permuted(result, [len(rest)] + list(range(len(rest)))) if rest else result
     result = reshape(result, lead + rest)
@@ -8000,7 +8268,7 @@ def quantile(a, q, axis=None, out=None, overwrite_input=False, method="linear", 
         >>> numerical.quantile([1.0, 2.0, 3.0, 4.0], [0.25, 0.5])
         numerical.Tensor([1.75, 2.5], dtype=float64)
         >>> numerical.quantile([1.0, 2.0, 3.0], 0.5, method="inverted_cdf", weights=[1.0, 1.0, 3.0])
-        3.0
+        numerical.Tensor(3.0, dtype=float64)
     """
     return _quantile_entry(a, q, axis, out, method, keepdims, weights, 1, False, "quantile")
 
@@ -8040,7 +8308,7 @@ def average(a, axis=None, weights=None, returned=False, *, keepdims=False):
     Examples:
         >>> import numerical
         >>> numerical.average([1.0, 2.0, 4.0], weights=[3.0, 1.0, 0.0])
-        1.25
+        numerical.Tensor(1.25, dtype=float64)
     """
     a = _operand(a)
     axes = None if axis is None else _resolved_axes(a, axis, "average")
@@ -8159,8 +8427,8 @@ def corrcoef(x, y=None, rowvar=True, *, dtype=None):
     c = cov(x, y, rowvar, dtype=dtype)
     if not isinstance(c, Tensor) or not c.shape:
         c = c if isinstance(c, Tensor) else asarray(c)
-        return _number_if_scalar(c / c)  # NaN for a constant variable, as NumPy's
-    d = diagonal(c)
+        return c / c  # NaN for a constant variable, as NumPy's
+    d = _linalg_diagonal(c)
     stddev = sqrt(real(d))
     c = c / reshape(stddev, (stddev.shape[0], 1))
     c = c / reshape(stddev, (1, stddev.shape[0]))
@@ -8814,7 +9082,7 @@ def identity(n, dtype=None, *, like=None):
     """The ``n × n`` identity, as ``numpy.identity``: :func:`eye`, float64 by default."""
     if like is not None:
         raise TypeError("identity: `like` is NumPy's array-dispatch argument, not taken here")
-    return eye(n, "float64" if dtype is None else _dtype_name(dtype))
+    return eye(n, dtype="float64" if dtype is None else _dtype_name(dtype))
 
 
 def select(condlist, choicelist, default=0):
@@ -9104,7 +9372,7 @@ def trapezoid(y, x=None, dx=1.0, axis=-1):
     Examples:
         >>> import numerical
         >>> numerical.trapezoid([1.0, 2.0, 3.0])
-        4.0
+        numerical.Tensor(4.0, dtype=float64)
     """
     y = _tensor(y)
     rank = len(y.shape)
@@ -9122,7 +9390,7 @@ def trapezoid(y, x=None, dx=1.0, axis=-1):
     later = y[_along_axis(axis, rank, slice(1, None))]
     earlier = y[_along_axis(axis, rank, slice(None, -1))]
     result = sum(d * (later + earlier) / 2.0, axis=axis)
-    return result[()] if isinstance(result, Tensor) and not result.shape else result
+    return result
 
 
 def _entry(t, i):
@@ -9297,14 +9565,13 @@ def ravel_multi_index(multi_index, dims, mode="raise", order="C"):
         else:
             c = clip(c, 0, _builtins.max(extent - 1, 0))
         flat = flat + c * step
-    return flat[()] if not flat.shape else flat
+    return flat
 
 
 def unravel_index(indices, shape, order="C"):
     """The coordinates of the flat `indices` in an array of `shape`, as ``numpy.unravel_index``: a tuple of int64
     tensors (numbers for a number), row-major (`order` "C") or column-major ("F")."""
-    dims = (_operator.index(shape),) if isinstance(shape, _numbers.Integral) else tuple(
-        _operator.index(d) for d in shape)
+    dims = _shape(shape)
     if order not in ("C", "F"):
         raise ValueError("only 'C' or 'F' order is permitted")
     flat = _as_numpy_reads(indices)
@@ -9323,7 +9590,7 @@ def unravel_index(indices, shape, order="C"):
     for k in (range(len(dims) - 1, -1, -1) if order == "C" else range(len(dims))):
         coordinates[k] = remainder % dims[k] if dims[k] else remainder
         remainder = remainder // dims[k] if dims[k] else remainder
-    return tuple(c[()] if not c.shape else c for c in coordinates)
+    return tuple(coordinates)
 
 
 def correlate(a, v, mode="valid"):
@@ -9648,8 +9915,8 @@ def _uniform_histogram(a, edges, first, last, count, span, weights):
     if not (isinstance(offset, Tensor) and isinstance(quotient, Tensor)):
         return None
     start = asarray(first, offset.dtype)
-    return _numerical._histogram_uniform(a, edges, float(first), float(last), float(start[()]),
-                                         offset.dtype == "float32", float(asarray(span, quotient.dtype)[()]),
+    return _numerical._histogram_uniform(a, edges, float(first), float(last), start.item(),
+                                         offset.dtype == "float32", asarray(span, quotient.dtype).item(),
                                          quotient.dtype == "float32", weights)
 
 
@@ -9752,7 +10019,7 @@ def interp(x, xp, fp, left=None, right=None, period=None):
     fills = [default if v is None else asarray([v], dtype) for v, default in ((left, values[0:1]),
                                                                               (right, values[-1:]))]
     result = _native(_numerical._interp, points, knots, values, fills[0], fills[1], _interp_fuses())
-    return result[()] if not result.shape else result
+    return result
 
 
 def _window_points(M):
@@ -9841,7 +10108,7 @@ def i0(x):
         small = exp(x) * _chebyshev(x / 2.0 - 2, _I0_A)
         large = exp(x) * _chebyshev(32.0 / x - 2.0, _I0_B) / sqrt(x)
     result = where(x <= 8.0, small, large)
-    return result[()] if not result.shape else result
+    return result
 
 
 def kaiser(M, beta):
@@ -9868,7 +10135,7 @@ def polyval(p, x):
     y = zeros_like(x)
     for k in range(p.shape[0]):
         y = y * x + reshape(p[k:k + 1], p.shape[1:])  # a Tensor of rank 0 for a coefficient: strong, as NumPy's
-    return y[()] if not y.shape else y
+    return y
 
 
 def polyder(p, m=1):
@@ -10351,9 +10618,11 @@ def can_cast(from_, to, casting="safe"):
     raise ValueError(f"casting must be one of 'no', 'equiv', 'safe', 'same_kind', or 'unsafe' (got {casting!r})")
 
 
-def empty(shape, dtype="float64", *, device=None):
+def empty(shape, dtype="float64", order="C", *, device=None, like=None):
     """A tensor of `shape` and `dtype` (float64 for None, as the array API's default), as ``numpy.empty``: its elements
-    zeros here (a Tensor is never written into, so none is left unset)."""
+    zeros here (a Tensor is never written into, so none is left unset). `order` ``"C"`` or ``"F"``, both row-major
+    here; `like` None."""
+    _numpy_layout(order, like, "empty")
     _cpu_device(device, "empty")
     return zeros(shape, _known_dtype("float64" if dtype is None else dtype))
 
@@ -10376,6 +10645,15 @@ def from_dlpack(x, /, *, device=None, copy=None):
     except TypeError:  # a producer before DLPack 1.0's keywords: its classic capsule
         capsule = x.__dlpack__()
     return _numerical._from_dlpack(capsule)
+
+
+def _numpy_layout(order, like, name, orders=("C", "F")):
+    """NumPy's `order` and `like`, checked: a Tensor has one layout, row-major, whichever `order` names, and no
+    array-function protocol for `like`."""
+    if order not in orders:
+        raise ValueError(f"{name}: order must be one of {', '.join(repr(o) for o in orders)} (got {order!r})")
+    if like is not None:
+        raise TypeError(f"{name}: `like` is NumPy's array-function protocol; a Tensor has none")
 
 
 def _cpu_device(device, name):
@@ -10625,19 +10903,13 @@ def _partition_positions(a, kth, axis):
     if isinstance(kth, (list, tuple)) and not kth:  # NumPy's: an empty list reads as float64
         raise TypeError("Partition index must be integer")
     positions = []
-    for k in ([kth] if isinstance(kth, _numbers.Integral) else _counts(kth, "partition")):
+    for k in ([_operator.index(kth)] if _integer(kth) else _counts(kth, "partition")):
         if 0 in a.shape:  # NumPy's: no position checked where there is nothing to arrange
             continue
         if not -extent <= k < extent:
             raise ValueError(f"kth(={k}) out of bounds ({extent})")
         positions.append(int(k) % extent)
     return axis, positions
-
-
-def _take_method(self, indices, axis=None, out=None, mode="raise"):
-    """``ndarray.take``, whose `out` comes before `mode`."""
-    _no_out(out, "take")
-    return take(self, indices, axis, mode)
 
 
 # NumPy's methods of these names, their root functions' (none writes in place; sort, partition and resize do there,
@@ -10647,7 +10919,7 @@ Tensor.argpartition = lambda self, kth, axis=-1, kind="introselect", order=None:
 Tensor.choose = lambda self, choices, out=None, mode="raise": choose(self, choices, out, mode)
 Tensor.compress = lambda self, condition, axis=None, out=None: compress(condition, self, axis, out)
 Tensor.repeat = lambda self, repeats, axis=None: repeat(self, repeats, axis)
-Tensor.take = _take_method
+Tensor.take = lambda self, indices, axis=None, out=None, mode="raise": take(self, indices, axis, out, mode)
 
 
 def apply_along_axis(func1d, axis, arr, *args, **kwargs):
@@ -10731,7 +11003,7 @@ def array_equiv(a1, a2):
 def resize(a, new_shape):
     """`a`'s elements, flattened and repeated as often as needed, in `new_shape`, as ``numpy.resize``."""
     a = reshape(_tensor(a), (-1,))
-    new_shape = (_operator.index(new_shape),) if isinstance(new_shape, _numbers.Integral) else tuple(new_shape)
+    new_shape = _shape(new_shape)
     if _builtins.any(e < 0 for e in new_shape):
         raise ValueError("all elements of `new_shape` must be non-negative")
     total = _math.prod(new_shape)

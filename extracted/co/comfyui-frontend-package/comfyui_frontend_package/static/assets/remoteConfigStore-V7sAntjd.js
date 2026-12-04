@@ -1,0 +1,1 @@
+export{n as useRemoteConfigStore}from"./remoteConfigStore-YI-tlBvo.js";

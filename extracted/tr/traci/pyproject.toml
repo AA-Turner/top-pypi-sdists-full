@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "traci"
-version = "1.28.0"
-dependencies = ["sumolib>=1.28.0"]
+version = "1.29.0"
+dependencies = ["sumolib>=1.29.0"]
 authors = [{name = "DLR and contributors", email = "sumo@dlr.de"}]
 license = "EPL-2.0 OR GPL-2.0-or-later"
 description = "The pure python version of the TraCI API to communicate with the traffic simulation Eclipse SUMO"

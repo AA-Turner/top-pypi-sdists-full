@@ -1,4 +1,4 @@
-"""Build and check source bundles for ``cmpnd deploy <file>`` and ``cmpnd optimize``.
+"""Build and check source bundles for ``cmpnd deploy <file>``, ``cmpnd optimize`` and deploys from Python.
 
 The CLI copies authored files into a deterministic ZIP. It never imports the file in
 the CLI process. A short-lived child imports the exact staged ZIP, resolves the
@@ -12,6 +12,9 @@ run's metric, and the datasets the file builds ride along as data.
 
 from __future__ import annotations
 
+import ast
+import copy
+import hashlib
 import importlib.metadata
 import json
 import math
@@ -157,7 +160,17 @@ def _prepare(
     *,
     api_key: str | None,
     endpoint: str | None,
+    manifest_extra: dict[str, Any] | None = None,
+    lm_capabilities: dict[str, Any] | None = None,
 ) -> PreparedSource:
+    """Write the manifest for ``members``, check the bundle in a fresh child, and answer both.
+
+    ``cmpnd deploy <file>`` and a deploy from Python (``packaging.prepare_module``) both
+    build their bundle here, so both run the same import check and send the facts it
+    reads. ``manifest_extra`` adds manifest keys, such as the metric a deploy from Python
+    carries. ``lm_capabilities`` adds declarations made on an LM object the bundle does
+    not build itself.
+    """
     if not members.get(program, b"").strip():
         raise ValueError("the authored program is empty")
     if not entrypoint or not entrypoint.isidentifier():
@@ -165,17 +178,20 @@ def _prepare(
     versions = _dependency_versions()
     bundle_members = ["manifest.json", *sorted(members)]
     manifest: dict[str, Any] = {
+        **(manifest_extra or {}),
         "program": program,
         "source_format": "authored",
         "entrypoint": entrypoint,
         "members": bundle_members,
         "authored": True,
         "dependency_versions": versions,
+        "imports_cmpnd": imports_cmpnd(members),
     }
     bundle = _zip(manifest, members)
-    facts = _check_bundle(bundle, api_key=api_key, endpoint=endpoint)
-    if facts.lm_capabilities:
-        manifest["lm_capabilities"] = facts.lm_capabilities
+    facts = _check_bundle(bundle, api_key=api_key, endpoint=endpoint, memo=not manifest["imports_cmpnd"])
+    capabilities = {**facts.lm_capabilities, **(lm_capabilities or {})}
+    if capabilities:
+        manifest["lm_capabilities"] = capabilities
         bundle = _zip(manifest, members)
     if facts.tool_declarations:
         # The child pinned these declarations while importing this exact source.
@@ -456,6 +472,34 @@ def _prepare_eval(members: dict[str, bytes], entry: str, *, api_key: str | None,
     return PreparedEval(eval_bundle=_zip(manifest, {**members, **produced}), facts=facts)
 
 
+def imports_cmpnd(members: dict[str, bytes]) -> bool:
+    """Whether a Python member of the bundle imports cmpnd, read from its source.
+
+    An `import cmpnd…` or `from cmpnd… import` anywhere in a `.py` member counts, at
+    module scope or inside a function. A member that does not parse counts too, because
+    it may hold an import nobody can read. A name built at run time, such as
+    `importlib.import_module("cmpnd")`, is not seen. The manifest records the answer as
+    `imports_cmpnd`, and a download requires the SDK exactly when it is true.
+    """
+    for name, contents in members.items():
+        if not name.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(contents, filename=name)
+        except (SyntaxError, ValueError):
+            return True
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import) and any(_is_cmpnd(alias.name) for alias in node.names):
+                return True
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and _is_cmpnd(node.module or ""):
+                return True
+    return False
+
+
+def _is_cmpnd(module: str) -> bool:
+    return module == "cmpnd" or module.startswith("cmpnd.")
+
+
 def _dependency_versions() -> dict[str, str]:
     def version(name: str) -> str:
         try:
@@ -556,10 +600,45 @@ def _add_path(members: dict[str, bytes], root: Path, path: Path) -> None:
             _add_file(members, root, base / name)
 
 
-def _check_bundle(bundle: bytes, *, api_key: str | None, endpoint: str | None) -> ProgramFacts:
-    """Import the exact ZIP in a fresh child with no user environment."""
+#: The import check's answers for bundles this process already checked, by
+#: :func:`_memo_key`, oldest first. A notebook that deploys one program twice checks it once.
+_CHECKED: dict[tuple[str, str | None, bool, str], dict[str, Any]] = {}
+_CHECKED_LIMIT = 64
+
+
+def _memo_key(bundle: bytes, *, api_key: str | None, endpoint: str | None) -> tuple[str, str | None, bool, str]:
+    """What the child's answer depends on, for a bundle that does not import cmpnd.
+
+    The child reads the bundle, the endpoint and the key, and imports it with this
+    interpreter and its installed packages. The bundle's digest covers its bytes and the
+    manifest's ``dependency_versions``, which name this Python, cmpnd and DSPy, so an
+    upgrade of either within the process changes the key. The key's value never shapes
+    the answer, only whether one is present.
+    """
+    return (hashlib.sha256(bundle).hexdigest(), endpoint, bool(api_key), sys.executable)
+
+
+def _check_bundle(bundle: bytes, *, api_key: str | None, endpoint: str | None, memo: bool = False) -> ProgramFacts:
+    """Import the exact ZIP in a fresh child with no user environment.
+
+    With ``memo``, a bundle this process already checked with the same inputs is
+    answered from :data:`_CHECKED`. Only a bundle that does not import cmpnd may ask for
+    that, because cmpnd is how a program reads the platform, such as the tool registry,
+    and the platform can answer differently a minute later. An answer that names tools
+    is never kept either, and a refusal is never kept, so a fix is checked at once.
+    """
+    key = _memo_key(bundle, api_key=api_key, endpoint=endpoint) if memo else None
+    if key is not None and key in _CHECKED:
+        answer = _CHECKED.pop(key)
+        _CHECKED[key] = answer
+        return ProgramFacts.from_json(copy.deepcopy(answer))
     answer, _ = _run_check(bundle, api_key=api_key, endpoint=endpoint)
-    return ProgramFacts.from_json(answer["facts"])
+    facts = answer["facts"]
+    if key is not None and not facts.get("tool_references") and not facts.get("tool_declarations"):
+        _CHECKED[key] = copy.deepcopy(facts)
+        while len(_CHECKED) > _CHECKED_LIMIT:
+            del _CHECKED[next(iter(_CHECKED))]
+    return ProgramFacts.from_json(facts)
 
 
 def _run_check(

@@ -7,22 +7,24 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from dreamscale_core.hy_vla_deploy import MAX_HZ, MIN_HZ, normalize_rate
+from dreamscale_core.families import HY_VLA
+from dreamscale_core.hy_vla_deploy import MAX_HZ, MIN_HZ, normalize_rate, runner_for
 
 from dreamscale.control import ControlPlaneClient
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     ExportedBase,
     Fact,
-    Rtc,
+    Presentation,
     Session,
-    Show,
     cli,
     cmd,
+    create_flags,
 )
+from dreamscale.deploy_bases.presentation import prefix_part, preset_parts
 
 NAME = "hy-vla"
 # Its intake: read the export (as data), download it, seal it, then run it against upstream
@@ -49,19 +51,13 @@ def hy_vla_robot_line(checkpoint: dict) -> str:
     """One line for a Hy-VLA deployment: robot, geometry, rate and RTC. Before its build reads
     the export, a row holds only what its create sent."""
     spec = checkpoint.get("embodiment") or {}
-    parts = ["Hy-VLA"]
-    if spec.get("preset"):
-        parts.append(CLI.presets.get(spec["preset"], "Custom"))
-    if spec.get("state_dim") is not None:
-        parts.append(f"pose state {spec['state_dim']}")
+    parts = preset_parts("Hy-VLA", CLI.presets, spec, state_label="pose state")
     if spec.get("action_horizon") is not None:
         rate = spec.get("action_hz")
+        rate_text = f"at {cmd.hz_text(rate)} Hz" if rate is not None else "(rate not recorded)"
         parts.append(f"{spec.get('executed_actions')} of {spec['action_horizon']} actions "
-                     + (f"at {cmd._hz(rate)} Hz" if rate is not None else "(rate not recorded)"))
-    if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
-        parts.append(f"RTC {rtc}")
-    elif not checkpoint.get("rtc_method") and spec.get("trained_rtc_max_delay"):
-        parts.append(f"trained with RTC (up to {spec['trained_rtc_max_delay']} actions)")
+                     f"{rate_text}")
+    parts.extend(prefix_part(checkpoint, show_training=True))
     return " · ".join(parts)
 
 
@@ -106,41 +102,48 @@ def run_add_hy_vla(*, repo: str, revision=None, name=None, hf_token=None, path=N
         try:
             hz = normalize_rate(hz)
         except ValueError:
-            raise cmd._invalid(
+            raise cmd.invalid_deployment(
                 f"--hz is the rate the checkpoint's training data ran at, {MIN_HZ}-{MAX_HZ} Hz",
                 "pass --hz 20, say") from None
         if not takes_rate(hz):
-            raise cmd._invalid(f"Hy-VLA doesn't take --hz {hz:g}", "omit the rate (--hz)")
-    region = cmd._check_region(client_factory, NAME, "Hy-VLA", region, print_fn=print_fn)
-    if rtc not in (None, "off", "trained"):
-        raise cmd._invalid("Hy-VLA runs RTC off or trained", "use --rtc off or --rtc trained")
+            raise cmd.invalid_deployment(f"Hy-VLA doesn't take --hz {hz:g}", "omit the rate (--hz)")
+    region = cmd.check_region(client_factory, NAME, "Hy-VLA", region, print_fn=print_fn)
+    if rtc is not None and rtc not in HY_VLA.deploy.rtc.methods:
+        raise cmd.invalid_deployment(
+            "Hy-VLA runs RTC off or trained", "use --rtc off or --rtc trained"
+        )
     if rtc_prefix is not None and rtc == "off":
-        raise cmd._invalid("--rtc-prefix goes with trained RTC", "omit --rtc-prefix, or --rtc off")
-    folder = cmd._local_source(repo, NAME)
+        raise cmd.invalid_deployment(
+            "--rtc-prefix goes with trained RTC", "omit --rtc-prefix, or --rtc off"
+        )
+    folder = cmd.local_source(repo, NAME)
     if folder and (revision is not None or hf_token is not None):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "a local folder has no Hub revision or token", "omit --revision and --hf-token"
         )
     token = cmd.hugging_face.token(hf_token) if folder is None else None
     if folder:
-        found = cmd._inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
+        found = cmd.inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME, path=path,
         )
     if found.get("source_format") != "hy_vla":
-        raise cmd._invalid("the server did not read a Hy-VLA export", "update the SDK and retry")
+        raise cmd.invalid_deployment(
+            "the server did not read a Hy-VLA export", "update the SDK and retry"
+        )
     recorded = (found.get("detected") or {}).get("action_hz")
     if recorded is None and hz is None:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "this export records no control rate, and Hy-VLA never assumes one",
             "pass --hz with the rate its training data ran at",
         )
     if recorded is not None and hz is not None and hz != recorded:
-        raise cmd._invalid(
-            f"this export records {cmd._hz(recorded)} Hz, and --hz {cmd._hz(hz)} contradicts it",
-            f"omit --hz (the export's {cmd._hz(recorded)} Hz applies), or pass "
-            f"--hz {cmd._hz(recorded)}",
+        raise cmd.invalid_deployment(
+            f"this export records {cmd.hz_text(recorded)} Hz, and --hz {cmd.hz_text(hz)} "
+            "contradicts it",
+            f"omit --hz (the export's {cmd.hz_text(recorded)} Hz applies), or pass "
+            f"--hz {cmd.hz_text(recorded)}",
         )
     for line in hy_vla_found_lines(found):
         if hz is not None and line.startswith("Robot: "):
@@ -153,18 +156,20 @@ def run_add_hy_vla(*, repo: str, revision=None, name=None, hf_token=None, path=N
         trained = (found.get("detected") or {}).get("trained_rtc_max_delay") or 0
     method = rtc or ("trained" if rtc_prefix is not None else None)
     if method == "trained" and not trained:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "this export records no prefix training, so it can't run trained RTC",
             "omit --rtc (it runs RTC off)",
         )
     if rtc_prefix is not None and not 1 <= rtc_prefix <= trained:
-        raise cmd._invalid(f"the RTC prefix is 1-{trained} actions (what the export was trained "
-                       "on)", f"pass --rtc-prefix 1-{trained}")
+        raise cmd.invalid_deployment(
+            f"the RTC prefix is 1-{trained} actions (what the export was trained on)",
+            f"pass --rtc-prefix 1-{trained}",
+        )
     source = found.get("request") or {}
     local = {}
     if folder:
         local = {
-            "upload_id": cmd._upload_checkpoint(
+            "upload_id": cmd.upload_checkpoint(
                 client_factory, folder, found, print_fn, base_model=NAME
             ),
             "source_format": "hy_vla", "shown": str(folder.root),
@@ -189,7 +194,8 @@ def _hy_vla_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str:
     pose rows into joint targets, the bimanual xArm 7 preset on `dreamscale run xarm7`
     (hardware.hy_vla_xarm7); every other robot runs it from Python."""
     spec = row.get("embodiment") or {}
-    if spec.get("preset") == "bimanual_xarm7" and embodiment.name == "xarm7":
+    declared = runner_for(spec)
+    if declared is not None and embodiment.name == declared.robot:
         return NAME
     built_for = (CLI.presets.get(spec.get("preset") or "", "a custom robot")
                  if spec.get("preset") != "custom" else "a custom robot")
@@ -200,7 +206,7 @@ def _hy_vla_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str:
         f'deployment="{checkpoint_id}"), then policy.next_action(...) with a 20-value pose '
         "state; turn its pose rows into joint targets on your robot"
     )
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a Hy-VLA deployment for {built_for}, which `dreamscale run "
         f"{embodiment.name}` doesn't drive",
         fix,
@@ -209,10 +215,9 @@ def _hy_vla_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str:
 
 
 
-def _create_hy_vla(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
-                   rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
-                   region_fallback=None) -> None:
-    from dreamscale.checkpoints_cmd import KEEP_WARM_VALUES, parse_region
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
+    from dreamscale.checkpoints_cmd import parse_region
 
     unsupported = [key for key, value in given.items()
                    if value is not None and key not in ("path", "rtc")]
@@ -221,58 +226,54 @@ def _create_hy_vla(*, repo, given, preset, camera, hz, path, executed, steps, jo
         ("joint_unit", joint_unit),
     ) if value is not None]
     if unsupported:
+        flag = "--" + unsupported[0].replace("_", "-")
         raise cli.typer.BadParameter(
-            f"{cli._flag(unsupported[0])} doesn't apply to Hy-VLA: the export records its robot, "
+            f"{flag} doesn't apply to Hy-VLA: the export records its robot, "
             "cameras and statistics. Pass only --rtc, --rtc-prefix and --hz (the rate its "
             "training data ran at, where the export records none)."
         )
-    if keep_warm is not None and keep_warm not in KEEP_WARM_VALUES:
-        raise cli.typer.BadParameter(
-            f"use one of {', '.join(KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
-        )
+    create_flags.validate_keep_warm(keep_warm)
     try:
         region = parse_region(region)
-        if rtc is not None and rtc.strip().lower() not in ("off", "trained"):
+        if rtc is not None and rtc.strip().lower() not in HY_VLA.deploy.rtc.methods:
             raise ValueError(f"--rtc is off or trained for Hy-VLA, got {rtc!r}")
     except ValueError as error:
         raise cli.typer.BadParameter(str(error)) from None
-    result: dict = {}
-    cli._run(
-        lambda **kwargs: result.update(run_add_hy_vla(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
-        rtc=None if rtc is None else rtc.strip().lower(), rtc_prefix=rtc_prefix,
-        region=region, wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
-        hz=hz,
-    )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "rtc": None if rtc is None else rtc.strip().lower(),
+        "rtc_prefix": rtc_prefix,
+        "region": region,
+        "hz": hz,
+    }
 
 
 def runner(embodiment, checkpoint_id, row, model):
     return _hy_vla_runner_model(embodiment, checkpoint_id, row)
 
 
-def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> dict:
-    return cmd._set_prefix_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn,
-                               label="Hy-VLA", untrained_fix="it runs RTC off")
-
-
 EXPORTED = ExportedBase(
     "Hy-VLA",
     "dreamscale.policy.hy_vla_deployment:HyVlaSessionDeployment",
-    "dreamscale.policy.hy_vla_deployment:runtime_contract",
     # Pose rows from a 20-value pose state: a joint state is never the export's.
     state="refuse",
 )
 BASE = DeployBase(
-    family="hy_vla", name=NAME, label="Hy-VLA", cli=CLI,
-    create=Create(command=_create_hy_vla),
-    show=Show(robot_line=hy_vla_robot_line, facts=_hy_vla_facts, lists_rtc=True),
-    detect=Detect(as_itself=True, found_lines=hy_vla_found_lines),
-    rtc=Rtc(set=set_rtc),
-    session=Session(
-        exported=EXPORTED, runner=runner,
-        # The bimanual xArm 7 preset's end-effector pose chunks, turned into joint targets.
-        robots=("xarm7",), robot_adapters={"xarm7": "dreamscale.hardware.hy_vla_xarm7"},
+    family="hy_vla",
+    name=NAME,
+    label="Hy-VLA",
+    cli=CLI,
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=hy_vla_robot_line,
+            facts=_hy_vla_facts,
+            found_lines=hy_vla_found_lines,
+        ),
+        runtime=Session(
+            exported=EXPORTED, runner=runner,
+            # The bimanual xArm 7 preset's end-effector pose chunks, turned into joint targets.
+            robot_adapters={"xarm7": "dreamscale.hardware.hy_vla_xarm7"},
+        ),
+        checkpoint=CheckpointImport(f"{__name__}:run_add_hy_vla", _create_options),
+        recorded_runners=True,
     ),
 )

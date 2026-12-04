@@ -34,6 +34,7 @@ class CurrentSessionProxyExecuteResponseHookResultVariant1(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     id: str
     status: Literal["unavailable"]
+    detail: str | None = None
 
 
 class SessionProxyExecuteResponse(BaseModel):
@@ -73,6 +74,7 @@ class CurrentSessionProxyExecuteBlockedResponseHookResultVariant1(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     id: str
     status: Literal["unavailable"]
+    detail: str | None = None
 
 
 class SessionProxyExecuteBlockedResponse(BaseModel):

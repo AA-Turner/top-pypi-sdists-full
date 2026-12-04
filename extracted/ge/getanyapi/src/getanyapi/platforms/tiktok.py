@@ -3506,7 +3506,7 @@ class TiktokNamespace:
         List recent TikTok videos for a hashtag (creator, caption, views, likes,
         shares).
 
-        Price: $0.0012 per request.
+        Price: $0.00118 per request.
 
         Example:
             res = client.tiktok.hashtag_videos(hashtag="cooking", limit=3)
@@ -3570,7 +3570,7 @@ class TiktokNamespace:
         watermarked version of each is included too when the serving source has it.
         Videos carry no images - use tiktok.video_download for those.
 
-        Price: $0.00118 per request.
+        Price: $0.00116 per request.
 
         Example:
             res = client.tiktok.photos(url="https://www.tiktok.com/@foodbyfranchi/video/7479916555602513174")
@@ -3635,7 +3635,7 @@ class TiktokNamespace:
         Fetch a TikTok creator's public profile (followers, likes, bio,
         verification) by handle.
 
-        Price: $0.0003 per request.
+        Price: $0.00028 per request.
 
         Example:
             res = client.tiktok.profile(handle="zachking")
@@ -3658,7 +3658,7 @@ class TiktokNamespace:
         each labelled with where it came from. Returns the creator's profile stats
         and linked social accounts alongside.
 
-        Price: $0.00119 per request plus $0 per result (maximum $0.00119).
+        Price: $0.00096 per request plus $0 per result (maximum $0.00096).
 
         Example:
             res = client.tiktok.profile_contact(handle="gordonramsayofficial")
@@ -3787,7 +3787,7 @@ class TiktokNamespace:
         List a TikTok creator's recent videos (views, likes, comments) by handle
         with cursor pagination.
 
-        Price: $0.00053 per request.
+        Price: $0.00049 per request.
 
         Example:
             res = client.tiktok.profile_videos(handle="zachking")
@@ -3875,7 +3875,7 @@ class TiktokNamespace:
         Search TikTok by keyword and get matching videos (caption, views, likes,
         comments, shares) as normalized JSON.
 
-        Price: $0.00034 per request.
+        Price: $0.00031 per request.
 
         Example:
             res = client.tiktok.search_keyword(datePosted=0, query="cooking", sortBy="relevance")
@@ -4321,7 +4321,7 @@ class TiktokNamespace:
         track to read, tiktok.video_transcript_full transcribes the audio with
         AnyAPI's own speech-to-text instead.
 
-        Price: $0.00106 per request.
+        Price: $0.00107 per request.
 
         Example:
             res = client.tiktok.video_transcript(url="https://www.tiktok.com/@washingtonpost/video/7609177768793787679")
@@ -4641,7 +4641,7 @@ class AsyncTiktokNamespace:
         List recent TikTok videos for a hashtag (creator, caption, views, likes,
         shares).
 
-        Price: $0.0012 per request.
+        Price: $0.00118 per request.
 
         Example:
             res = client.tiktok.hashtag_videos(hashtag="cooking", limit=3)
@@ -4705,7 +4705,7 @@ class AsyncTiktokNamespace:
         watermarked version of each is included too when the serving source has it.
         Videos carry no images - use tiktok.video_download for those.
 
-        Price: $0.00118 per request.
+        Price: $0.00116 per request.
 
         Example:
             res = client.tiktok.photos(url="https://www.tiktok.com/@foodbyfranchi/video/7479916555602513174")
@@ -4770,7 +4770,7 @@ class AsyncTiktokNamespace:
         Fetch a TikTok creator's public profile (followers, likes, bio,
         verification) by handle.
 
-        Price: $0.0003 per request.
+        Price: $0.00028 per request.
 
         Example:
             res = client.tiktok.profile(handle="zachking")
@@ -4793,7 +4793,7 @@ class AsyncTiktokNamespace:
         each labelled with where it came from. Returns the creator's profile stats
         and linked social accounts alongside.
 
-        Price: $0.00119 per request plus $0 per result (maximum $0.00119).
+        Price: $0.00096 per request plus $0 per result (maximum $0.00096).
 
         Example:
             res = client.tiktok.profile_contact(handle="gordonramsayofficial")
@@ -4922,7 +4922,7 @@ class AsyncTiktokNamespace:
         List a TikTok creator's recent videos (views, likes, comments) by handle
         with cursor pagination.
 
-        Price: $0.00053 per request.
+        Price: $0.00049 per request.
 
         Example:
             res = client.tiktok.profile_videos(handle="zachking")
@@ -5010,7 +5010,7 @@ class AsyncTiktokNamespace:
         Search TikTok by keyword and get matching videos (caption, views, likes,
         comments, shares) as normalized JSON.
 
-        Price: $0.00034 per request.
+        Price: $0.00031 per request.
 
         Example:
             res = client.tiktok.search_keyword(datePosted=0, query="cooking", sortBy="relevance")
@@ -5456,7 +5456,7 @@ class AsyncTiktokNamespace:
         track to read, tiktok.video_transcript_full transcribes the audio with
         AnyAPI's own speech-to-text instead.
 
-        Price: $0.00106 per request.
+        Price: $0.00107 per request.
 
         Example:
             res = client.tiktok.video_transcript(url="https://www.tiktok.com/@washingtonpost/video/7609177768793787679")

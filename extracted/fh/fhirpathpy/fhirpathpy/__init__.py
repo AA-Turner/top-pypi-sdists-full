@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Protocol, TypeVar, cast
+from typing import Any, Protocol, TypedDict, TypeVar, cast
 
 from fhirpathpy.engine import do_eval
 from fhirpathpy.engine.invocations.constants import constants
-from fhirpathpy.engine.nodes import FP_Type, ResourceNode
-from fhirpathpy.engine.util import arraify, get_data, process_user_invocation_table, set_paths
+from fhirpathpy.engine.nodes import FP_Quantity, FP_Type, ResourceNode
+from fhirpathpy.engine.util import (
+    arraify,
+    get_data,
+    get_text,
+    process_user_invocation_table,
+    set_paths,
+)
 from fhirpathpy.parser import parse
 
 __title__ = "fhirpathpy"
-__version__ = "2.2.4"
+__version__ = "3.0.1"
 __author__ = "beda.software"
 __license__ = "MIT"
 __copyright__ = "Copyright 2026 beda.software"
@@ -20,6 +26,19 @@ VERSION = __version__
 
 ResourceType = Mapping[str, Any]
 ContextType = Mapping[str, Any] | None
+
+
+class Model(TypedDict):
+    choiceTypePaths: dict[str, list[str]]
+    pathsDefinedElsewhere: dict[str, str]
+    type2Parent: dict[str, str]
+    path2Type: dict[str, str]
+
+
+class Options(TypedDict, total=False):
+    userInvocationTable: dict[str, Any]
+    traceFn: Callable[[str, list], Any]
+    returnRawData: bool
 
 
 def apply_parsed_path(resource, parsedPath, context=None, model=None, options=None):
@@ -50,8 +69,8 @@ def apply_parsed_path(resource, parsedPath, context=None, model=None, options=No
 
     node = do_eval(ctx, dataRoot, parsedPath["children"][0])
 
-    # Resolve any internal "ResourceNode" instances.  Continue to let FP_Type
-    # subclasses through.
+    # Unless returnRawData is set, unwrap ResourceNode values and return date/time and
+    # Quantity values as text.
 
     if options and options.get("returnRawData", False):
         if isinstance(node, list):
@@ -60,6 +79,8 @@ def apply_parsed_path(resource, parsedPath, context=None, model=None, options=No
             # even in this raw data mode (as they are not a part of the output)
             for item in node:
                 if isinstance(item, ResourceNode):
+                    if item.data is None and item._data is not None:
+                        continue
                     if isinstance(item.data, dict):
                         keys = list(item.data.keys())
                         if keys == ["extension"]:
@@ -75,6 +96,8 @@ def apply_parsed_path(resource, parsedPath, context=None, model=None, options=No
             res = []
             for item in data:
                 # Filter out intenal representation of primitive extensions
+                if isinstance(item, ResourceNode) and item.data is None and item._data is not None:
+                    continue
                 i = visit(item)
                 if isinstance(i, dict):
                     keys = list(i.keys())
@@ -86,7 +109,10 @@ def apply_parsed_path(resource, parsedPath, context=None, model=None, options=No
         if isinstance(data, dict) and not isinstance(data, FP_Type):
             return {key: visit(value) for key, value in data.items()}
 
-        return data
+        if isinstance(data, FP_Quantity):
+            return data.asStr
+
+        return get_text(data)
 
     return visit(node)
 
@@ -94,9 +120,9 @@ def apply_parsed_path(resource, parsedPath, context=None, model=None, options=No
 def evaluate(
     resource: ResourceType | list,
     path: str | dict,
-    context: dict | None = None,
-    model: dict | None = None,
-    options: dict | None = None,
+    context: ContextType = None,
+    model: Model | None = None,
+    options: Options | None = None,
 ) -> list:
     """
     Evaluates the "path" FHIRPath expression on the given resource, using data
@@ -123,7 +149,7 @@ def evaluate(
 
 
 def compile(
-    path: str, model: dict | None = None, options: dict | None = None
+    path: str, model: Model | None = None, options: Options | None = None
 ) -> Callable[[ResourceType, ContextType], list]:
     """
     Returns a function that takes a resource and an optional context hash (see

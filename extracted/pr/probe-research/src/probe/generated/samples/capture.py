@@ -173,6 +173,11 @@ class CaptureReasonCode(StrEnum):
     BATCH_REFUSED = "batch_refused"  # a sample batch was refused late (cap, dead letter)
     ADAPTER_HOOKS_MISSING = "adapter_hooks_missing"  # a producer trained but recorded no batch
     FILES_NOT_STORED = "files_not_stored"  # sample files whose upload failed: kept as references, no bytes
+    #: Finished samples with no turns from a producer whose samples carry them: a Harbor trial, or a step where some of
+    #: the producer's samples have turns and others don't (D18). A producer that never sends turns is never named.
+    TURNS_MISSING = "turns_missing"
+    #: A first-wins role (generator, trainer, harbor) delivered twice, differently: the read shows the first (D18).
+    CONFLICTING_DELIVERIES = "conflicting_deliveries"
 
 
 class CaptureReason(BaseModel):
@@ -186,6 +191,16 @@ class CaptureReason(BaseModel):
     silent_seconds: int | None = None
 
 
+def drop_unknown_reasons(value: Any) -> Any:
+    """A reason whose code this side does not know yet (a newer server's) is left out: the answer still reads, and
+    `is_complete` says no on its own."""
+    if not isinstance(value, list):
+        return value
+    known = {code.value for code in CaptureReasonCode}
+    return [reason for reason in value
+            if not isinstance(reason, dict) or str(reason.get("code")) in known]  # fmt: skip
+
+
 class Capture(BaseModel):
     """Question 5: yes or no, never unknown. Read on the surviving lineage (rewound rows left out)."""
 
@@ -197,8 +212,8 @@ class Capture(BaseModel):
     #: `final_step` is the run's last step with data, taken when a client ended the run (no step count was declared),
     #: so the expected steps run from its first step with data: an answer about what arrived, not a promise kept.
     is_final_step_observed: bool = False
-    #: The first reasons, in step order.
-    reasons: list[CaptureReason] = Field(default_factory=list)
+    #: The first reasons, in step order; a code this side does not know is left out (`drop_unknown_reasons`).
+    reasons: Annotated[list[CaptureReason], BeforeValidator(drop_unknown_reasons)] = Field(default_factory=list)
     is_truncated: bool = False
     #: What each producer declared its framework cannot give a sample, with why (`Plan.unsupported`): beside the
     #: answer, never one of its reasons.

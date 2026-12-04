@@ -1,3 +1,3 @@
 """Build metadata for flashinfer package."""
-__version__ = "0.7.6"
-__git_commit__ = "ebf047a43bf84a2d0a635d25c697b51f4addded9"
+__version__ = "0.7.6.post1"
+__git_commit__ = "f0f9df2bc4f0f8115cc128a6ea15891b2cd152bd"

@@ -172,11 +172,18 @@ class CurrentConfigHookVariant0AppliesToVariant1(BaseModel):
     toolkits: list[str]
 
 
-class CurrentConfigHookVariant0Handler(BaseModel):
+class CurrentConfigHookVariant0HandlerVariant0(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     type: Literal["condition_check"]
     condition: str
     action: Literal["block"]
+
+
+class CurrentConfigHookVariant0HandlerVariant1(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    type: Literal["webhook"]
+    timeout_ms: int | None = None
+    fallback_action: Literal["block", "continue"]
 
 
 class CurrentConfigHookVariant0(BaseModel):
@@ -185,7 +192,7 @@ class CurrentConfigHookVariant0(BaseModel):
     id: str
     name: str | None = None
     applies_to: Literal["all"] | CurrentConfigHookVariant0AppliesToVariant1
-    handler: CurrentConfigHookVariant0Handler
+    handler: CurrentConfigHookVariant0HandlerVariant0 | CurrentConfigHookVariant0HandlerVariant1
 
 
 class CurrentConfigHookVariant1AppliesToVariant1(BaseModel):
@@ -206,13 +213,20 @@ class CurrentConfigHookVariant1HandlerVariant1(BaseModel):
     action: Literal["block"]
 
 
+class CurrentConfigHookVariant1HandlerVariant2(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    type: Literal["webhook"]
+    timeout_ms: int | None = None
+    fallback_action: Literal["block", "continue"]
+
+
 class CurrentConfigHookVariant1(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     type: Literal["after_execute"]
     id: str
     name: str | None = None
     applies_to: Literal["all"] | CurrentConfigHookVariant1AppliesToVariant1
-    handler: CurrentConfigHookVariant1HandlerVariant0 | CurrentConfigHookVariant1HandlerVariant1
+    handler: CurrentConfigHookVariant1HandlerVariant0 | CurrentConfigHookVariant1HandlerVariant1 | CurrentConfigHookVariant1HandlerVariant2
 
 
 class Config(BaseModel):
@@ -373,11 +387,13 @@ __all__ = [
     "CurrentConfigInstantVariant1",
     "CurrentConfigProxyExecute",
     "CurrentConfigHookVariant0AppliesToVariant1",
-    "CurrentConfigHookVariant0Handler",
+    "CurrentConfigHookVariant0HandlerVariant0",
+    "CurrentConfigHookVariant0HandlerVariant1",
     "CurrentConfigHookVariant0",
     "CurrentConfigHookVariant1AppliesToVariant1",
     "CurrentConfigHookVariant1HandlerVariant0",
     "CurrentConfigHookVariant1HandlerVariant1",
+    "CurrentConfigHookVariant1HandlerVariant2",
     "CurrentConfigHookVariant1",
     "CurrentExperimentalSourceSessionConfig",
 ]

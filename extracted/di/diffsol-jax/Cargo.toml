@@ -1,28 +1,17 @@
 [package]
 name = "diffsol-jax"
-version = "0.0.2"
+version = "0.1.0" # x-release-please-version
 edition = "2021"
-readme = "README.md"
+description = "diffsol solves as JAX operations: write the ODE equations as JAX functions, use them in jax.jit, jax.vmap and jax.grad."
+license = "MIT"
+repository = "https://github.com/jackbmontgomery/diffsol-jax"
 
 [lib]
 name = "diffsol_jax"
-crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "stub_gen"
-doc = false
+crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.22", features = ["extension-module"] }
-pyo3-stub-gen = "0.8.2"
-diffsol-c = "0.4.6"
-ndarray = "0.17.2"
-num-traits = "0.2.19"
-
-[features]
-default = ["diffsol-cranelift"]
-diffsol-cranelift = ["diffsol-c/diffsl-cranelift"]
-suitesparse = ["diffsol-c/suitesparse"]
+diffsol-c = "0.10"
 
 [build-dependencies]
-cc = "1.0"
+cc = "1"

@@ -17,8 +17,10 @@ from __future__ import annotations
 import ast
 import functools
 import inspect
+import logging
 import re
 import sys
+import sysconfig
 from itertools import chain, pairwise
 from operator import attrgetter
 from pathlib import Path
@@ -28,20 +30,28 @@ import pytest
 
 import extra_platforms
 from extra_platforms import (
+    AARCH64,
     ALL_GROUPS,
     ALL_PLATFORMS,
     ALL_SHELLS,
     ALL_TRAITS,
+    ARCH_64_BIT,
+    ARMV7L,
+    ARMV8L,
     BASH,
     FISH,
+    I686,
     ILLUMOS,
     POWERSHELL,
     SH,
+    UNKNOWN_ARCHITECTURE,
+    X86_64,
     ZSH,
     Group,
     Shell,
     Trait,
     _process_tree,
+    current_architecture,
     current_platform,
     current_shell,
     current_shell_path,
@@ -58,11 +68,13 @@ from extra_platforms import (
     is_opensuse,
     is_oracle,
     is_solaris,
+    is_webos,
     is_windows,
     is_x86_64,
+    machine_architecture,
     shell_from_path,
 )
-from extra_platforms.pytest import skip_windows
+from extra_platforms.pytest import skip_windows, unless_macos
 
 
 @pytest.mark.parametrize(
@@ -164,16 +176,16 @@ def test_detection_heuristics_sorting():
         assert not any(name.startswith("is_unknown_") for name in specific)
 
 
-def test_is_arm_depends_on_arm_variants(monkeypatch, fresh_caches):
+def test_is_arm_depends_on_arm_variants(fresh_caches, monkeypatch):
     """Test that is_arm() is a fallback excluded by specific ARM variants."""
     # A machine claimed by a specific variant is not generic ARM.
-    monkeypatch.setattr("platform.machine", lambda: "armv7l")
+    monkeypatch.setattr(detection_module, "_interpreter_machine", lambda: "armv7l")
     assert is_armv7l()
     assert not is_arm()
 
     # An ARM machine unclaimed by any specific variant is generic ARM.
     invalidate_caches()
-    monkeypatch.setattr("platform.machine", lambda: "armv4tl")
+    monkeypatch.setattr(detection_module, "_interpreter_machine", lambda: "armv4tl")
     assert not is_armv7l()
     assert is_arm()
 
@@ -195,14 +207,21 @@ def test_opensuse_channel_folding(monkeypatch, distro_id, fresh_caches):
     assert is_opensuse()
 
 
-def test_oracle_raw_id_detection(monkeypatch, fresh_caches):
-    """Oracle Linux is detected from its raw ``ol`` os-release ID."""
-    monkeypatch.setattr("extra_platforms.detection.os_release_id", lambda: "ol")
-    assert is_oracle()
+@pytest.mark.parametrize(
+    ("distro_id", "detection_func"),
+    (
+        pytest.param("ol", is_oracle, id="oracle"),
+        pytest.param("starfish", is_webos, id="webos"),
+    ),
+)
+def test_raw_id_detection(fresh_caches, monkeypatch, distro_id, detection_func):
+    """A platform matches the raw os-release ID of its system, not its own ID."""
+    monkeypatch.setattr("extra_platforms.detection.os_release_id", lambda: distro_id)
+    assert detection_func()
 
 
 @pytest.mark.parametrize("machine", ("x86_64", "AMD64", "amd64", "i86pc"))
-def test_x86_64_machine_aliases(monkeypatch, machine, fresh_caches):
+def test_x86_64_machine_aliases(fresh_caches, monkeypatch, machine):
     """Every string reported for 64-bit x86 resolves to X86_64.
 
     Solaris and illumos answer ``i86pc``, which names the machine family and not
@@ -210,8 +229,82 @@ def test_x86_64_machine_aliases(monkeypatch, machine, fresh_caches):
     :func:`~extra_platforms.is_sparc64` already accepts. Captured on
     OpenIndiana Hipster 2026.04.
     """
+    monkeypatch.setattr(detection_module, "_interpreter_machine", lambda: machine)
     monkeypatch.setattr(detection_module.platform, "machine", lambda: machine)
     assert is_x86_64()
+    assert machine_architecture() is X86_64
+
+
+@pytest.mark.parametrize(
+    ("sys_platform", "machine", "bits", "build", "interpreter", "native"),
+    (
+        # Measured on an LG webOS TV: a 32-bit userland on a 64-bit kernel.
+        pytest.param("linux", "aarch64", 32, None, ARMV8L, AARCH64, id="linux-arm32"),
+        pytest.param("linux", "aarch64", 64, None, AARCH64, AARCH64, id="linux-arm64"),
+        pytest.param("linux", "x86_64", 32, None, I686, X86_64, id="linux-x86"),
+        pytest.param("linux", "armv7l", 32, None, ARMV7L, ARMV7L, id="linux-armv7l"),
+        pytest.param("darwin", "arm64", 64, None, AARCH64, AARCH64, id="macos-arm64"),
+        # Windows reports the native CPU, whatever the build of the interpreter.
+        pytest.param("win32", "AMD64", 32, "win32", I686, X86_64, id="win-x86"),
+        pytest.param("win32", "AMD64", 64, "win-amd64", X86_64, X86_64, id="win-x64"),
+        pytest.param(
+            "win32", "ARM64", 64, "win-amd64", X86_64, AARCH64, id="win-x64-on-arm64"
+        ),
+        pytest.param("win32", "ARM64", 64, "win-arm64", AARCH64, AARCH64, id="win-arm"),
+    ),
+)
+def test_interpreter_and_machine_architectures(
+    monkeypatch, fresh_caches, sys_platform, machine, bits, build, interpreter, native
+):
+    """The interpreter and the machine each get their own architecture."""
+    monkeypatch.setattr(detection_module.sys, "platform", sys_platform)
+    monkeypatch.setattr(detection_module.sys, "maxsize", 2 ** (bits - 1) - 1)
+    monkeypatch.setattr(detection_module.platform, "machine", lambda: machine)
+    if build:
+        monkeypatch.setattr(sysconfig, "get_platform", lambda: build)
+    assert current_architecture() is interpreter
+    assert machine_architecture() is native
+    # Both architectures describe the host, so both report its machine.
+    assert interpreter.info()["machine"] == machine
+    assert native.info()["machine"] == machine
+
+
+@pytest.mark.parametrize(("translated", "native"), ((True, AARCH64), (False, X86_64)))
+def test_rosetta_machine_architecture(monkeypatch, fresh_caches, translated, native):
+    """Under Rosetta 2, macOS reports x86_64 to a process on an ARM machine."""
+    monkeypatch.setattr(detection_module.sys, "platform", "darwin")
+    monkeypatch.setattr(detection_module.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(detection_module, "_rosetta_translated", lambda: translated)
+    assert current_architecture() is X86_64
+    assert machine_architecture() is native
+
+
+@unless_macos
+def test_rosetta_reads_native_process():
+    """macOS answers that a natively run interpreter is not translated."""
+    assert not detection_module._rosetta_translated()
+
+
+def test_architecture_width_follows_interpreter():
+    """The architecture has the width of the interpreter, the machine at least that."""
+    is_64_bit = sys.maxsize > 2**32
+    assert (current_architecture() in ARCH_64_BIT) is is_64_bit
+    if is_64_bit:
+        assert machine_architecture() in ARCH_64_BIT
+
+
+def test_unrecognized_machine_warns_once(fresh_caches, monkeypatch, caplog):
+    """An unrecognized machine logs one warning, though both functions resolve it.
+
+    The CLI calls `current_architecture()`, then `machine_architecture()`, which
+    falls back to the former on such a machine.
+    """
+    monkeypatch.setattr(detection_module, "_interpreter_machine", lambda: "m68k")
+    monkeypatch.setattr(detection_module.platform, "machine", lambda: "m68k")
+    caplog.set_level(logging.WARNING)
+    assert current_architecture() is UNKNOWN_ARCHITECTURE
+    assert machine_architecture() is UNKNOWN_ARCHITECTURE
+    assert caplog.text.count("Unrecognized architecture") == 1
 
 
 PLATFORM_HOST_SIGNALS = frozenset((

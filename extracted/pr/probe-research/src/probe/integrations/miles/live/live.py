@@ -52,6 +52,8 @@ TRIES_REMEMBERED = 100_000
 GROUPS_REMEMBERED = 10_000
 #: Sibling keys a cancel's answer names (its result is capped at 4 KiB).
 MAX_NAMED_SIBLINGS = 32
+#: The grade's scorer when the try names no reward function.
+LIVE_SCORER = "miles reward"
 #: Why a canceled try's siblings end dropped: Miles' filter reason (`common_filters.py:86`), their end's `error_reason`.
 DROPPED_BECAUSE = "group_has_aborted"
 
@@ -315,6 +317,7 @@ class LiveRollouts:
             # mark, else `PROBE_PASS_MARK`; with none, `ungraded`, never a guessed 1.0.
             mark = get_pass_mark(self._writer, getattr(args, "probe_reward_max", None))
             self._end(rollout, get_outcome(min(graded), reward_max=mark).value)
+            self._send_grade(rollout, min(graded))
 
     def end_named(self, samples: Iterable[Any], args: Any, *, is_last_chance: bool = False) -> None:
         """The tries these finished samples name (`metadata["probe_attempt_key"]`) that still wait for their grade."""
@@ -351,6 +354,18 @@ class LiveRollouts:
         rollout.done.set()
         if is_deciding:
             self._decide_group(group, rollout.key, is_dropped=outcome == ABORTED)
+
+    def _send_grade(self, rollout: Rollout, reward: float) -> None:
+        """The try's grade as a `scorer` part on its live sample, at once (I1): an `attempt` part may not carry a
+        reward, and the step hook that sends the finished sample may never run (a killed rollout process)."""
+        writer = self._writer
+        try:
+            if writer is not None:
+                writer.score(rollout.key, scorer=_build_scorer(rollout.outputs), reward=reward)
+        except Exception as exc:  # noqa: BLE001 -- fail open: the rest of the batch still ends; the step hook grades
+            if "grade" not in _WARNED:
+                _WARNED.add("grade")
+                log.warning("Probe could not send a Miles try's grade at its end: %s", exc)
 
     def _decide_group(self, group: Any, key: str, *, is_dropped: bool) -> None:
         """The canceled try ended: aborted, Miles drops its group (its held siblings end dropped); else nothing was
@@ -535,6 +550,13 @@ def get_agent_task_fields(sample: Any, metadata: Mapping[str, Any], args: Any) -
 
 #: What this process already warned about once.
 _WARNED: set[str] = set()
+
+
+def _build_scorer(outputs: list) -> dict:
+    """Who graded the try: its reward function (`custom_rm_path`, else `rm_type`), as the finished sample names it."""
+    spec = getattr(outputs[0], "reward_spec", None) if outputs else None
+    name = getattr(spec, "custom_rm_path", None) or getattr(spec, "rm_type", None)
+    return {"name": str(name or LIVE_SCORER)[:256], "kind": "verifier"}
 
 
 def _get_attempt_key(sample: Any) -> str | None:

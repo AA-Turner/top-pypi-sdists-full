@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: instagrapi
-Version: 3.2.24
+Version: 3.2.25
 Summary: Fast and effective Instagram Private API wrapper
 Author-email: Mark Subzeroid <143403577+subzeroid@users.noreply.github.com>
 License-Expression: MIT
@@ -215,6 +215,8 @@ for media in posts:
 See [examples/session_login.py](examples/session_login.py) for a standalone script demonstrating these login methods.
 
 ### Search locations by name or exact pk
+
+The name lookup below uses the legacy web search route and can raise `ClientNotFoundError` on HTTP 404. Use `fbsearch_places()` for mobile place search.
 
 ```python
 from instagrapi import Client

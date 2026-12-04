@@ -30,6 +30,7 @@ use primitives::field::{Acc8, F64, F128, F128Unreduced, F128x8, fold_pairs8_ext,
 use primitives::multilinear::{eq_table, interp};
 use primitives::transcript::ProverState;
 use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use verifier::{FOLD_GRINDING_BITS, INITIAL_FOLDING_FACTOR, OOD_GRINDING_BITS, QUERY_GRINDING_BITS, WhirConfig};
 
@@ -77,13 +78,21 @@ pub struct ProverData {
     pub(crate) merkle_tree: merkle::CutTree,
 }
 
-/// The largest L0 codeword the commit keeps where [`primitives::REBUILD_OVER_STORE`], in bytes.
+/// The largest L0 codeword the commit keeps where [`primitives::REBUILD_OVER_STORE`], in bytes, a quarter of it when
+/// [`set_low_memory`] is on.
 ///
-/// - Up to it, memory is not the limit: the commit keeps the codeword before its deep layers, which saves the
-///   opening a rebuild from the stack and the encode a second stage fill.
+/// - Up to it, the commit keeps the codeword before its deep layers: its size adds to the peak memory, and it saves
+///   the opening a rebuild from the stack and the encode a second stage fill.
 /// - Above it, the codeword dominates the peak: when one gathered pass covers the layers before the deep pass,
 ///   the commit keeps none and encodes half of the cosets at a time; otherwise it keeps them as below.
-const KEEP_CODEWORD_MAX_BYTES: usize = 1 << 30;
+const KEEP_CODEWORD_MAX_BYTES: usize = 1 << 32;
+
+static LOW_MEMORY: AtomicBool = AtomicBool::new(false);
+
+/// Sets whether commits keep an L0 codeword only up to 1 GiB, not 4 GiB: lower peak memory, slower proving.
+pub fn set_low_memory(on: bool) {
+    LOW_MEMORY.store(on, Ordering::Relaxed);
+}
 
 /// Commit to the `F64` message of a `2^log_n`-word witness: the message is its
 /// leading `n_lanes` lane blocks of `2^(log_n - INITIAL_FOLDING_FACTOR)` words each, one
@@ -103,6 +112,16 @@ const KEEP_CODEWORD_MAX_BYTES: usize = 1 << 30;
 /// in front, so the NTT has no masked tail. The padding is the image's zeros and
 /// never rides the proof.
 pub fn commit(message: &[F64], log_n: usize, log_inv_rate: usize) -> (Commitment, ProverData) {
+    let max_keep = if LOW_MEMORY.load(Ordering::Relaxed) {
+        KEEP_CODEWORD_MAX_BYTES / 4
+    } else {
+        KEEP_CODEWORD_MAX_BYTES
+    };
+    commit_keeping(message, log_n, log_inv_rate, max_keep)
+}
+
+/// [`commit`], with `max_keep` in place of [`KEEP_CODEWORD_MAX_BYTES`].
+fn commit_keeping(message: &[F64], log_n: usize, log_inv_rate: usize, max_keep: usize) -> (Commitment, ProverData) {
     assert!(log_inv_rate >= 1, "log_inv_rate must be >= 1 for a non-trivial RS code");
     assert!(
         log_n > INITIAL_FOLDING_FACTOR,
@@ -127,7 +146,7 @@ pub fn commit(message: &[F64], log_n: usize, log_inv_rate: usize) -> (Commitment
             let on_rows = |row, rows: &[F64]| tree.absorb(row, rows);
             let keep = if !primitives::REBUILD_OVER_STORE {
                 Keep::Whole
-            } else if n_positions * row_words * size_of::<F64>() > KEEP_CODEWORD_MAX_BYTES {
+            } else if n_positions * row_words * size_of::<F64>() > max_keep {
                 Keep::Nothing
             } else {
                 Keep::BeforeDeep
@@ -384,7 +403,8 @@ fn fold_and_msg_lsb(f: &[F128], b: &[F128], r: F128) -> (Vec<F128>, Vec<F128>, S
             adjacent_dots(fo, bo)
         };
         let (mut sf, mut sb) = ([MaybeUninit::uninit(); FOLD_STAGE], [MaybeUninit::uninit(); FOLD_STAGE]);
-        let st = primitives::stream::Stream::new();
+        // SAFETY: the region drops at the end of this scope, before anything else accesses what it copies.
+        let st = unsafe { primitives::stream::Stream::new() };
         for s in (0..len).step_by(FOLD_STAGE) {
             let k = FOLD_STAGE.min(len - s);
             let at = 2 * (base + s)..2 * (base + s + k);
@@ -990,6 +1010,44 @@ mod tests {
                 assert_eq!(root_trunc, root_full, "root differs at n_lanes = {n_lanes}");
                 assert_eq!(fs_trunc, fs_full, "the proofs differ at n_lanes = {n_lanes}");
             }
+        }
+    }
+
+    /// An opening that rebuilds the L0 rows from the stack, as above [`KEEP_CODEWORD_MAX_BYTES`], gives the proof of
+    /// one that kept the codeword, at every rate, with padding lanes. At `log_n` 19 the plan rebuilds whatever the
+    /// pool's size.
+    #[test]
+    fn rebuilt_rows_give_the_kept_codewords_proof() {
+        if !primitives::REBUILD_OVER_STORE {
+            return; // The commit keeps the whole codeword.
+        }
+        let (log_n, n_lanes) = (19, 43);
+        for log_inv_rate in MIN_LOG_INV_RATE..=verifier::MAX_LOG_INV_RATE {
+            let pc = verifier::derive_config(log_n, log_inv_rate).unwrap();
+            let mut rng = Rng::new(0xC0DE + log_inv_rate as u64);
+            let used = n_lanes << (log_n - pc.folds[0]);
+            let witness: Vec<F64> = (0..used).map(|_| F64(rng.next_u64())).collect();
+            let low_point = rng.ext_vec(log_n);
+            let mut stack = witness.clone();
+            stack.resize(1 << log_n, F64::ZERO);
+            let value = inner_product_base_ext(&stack, &primitives::multilinear::eq_table(&low_point));
+            let claims = [StackClaim::Point {
+                offset: 0,
+                low_point,
+                value,
+            }];
+            let ring = RingSwitchOpen {
+                offset: 0,
+                claims: Vec::new(),
+            };
+            let prove = |max_keep| {
+                let (cm, pd) = commit_keeping(&witness, log_n, pc.log_inv_rates[0], max_keep);
+                assert_eq!(matches!(pd.codeword, Codeword::Nothing(..)), max_keep == 0);
+                let mut ps = primitives::transcript::ProverState::from_label(b"whir-test");
+                open_batch_mixed_whir_stacked(&mut ps, log_n, witness.clone(), pd, &pc, &claims, &ring);
+                (cm.root, ps.into_proof())
+            };
+            assert_eq!(prove(0), prove(usize::MAX), "log_inv_rate = {log_inv_rate}");
         }
     }
 

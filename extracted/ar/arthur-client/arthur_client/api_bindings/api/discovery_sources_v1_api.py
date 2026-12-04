@@ -1483,7 +1483,7 @@ class DiscoverySourcesV1Api:
     ) -> DiscoveryScan:
         """Get Discovery Scan
 
-        Returns one on-demand scan and the status of each config it dispatched. The scan reads as completed only once every one of those jobs has stopped, and reports per-source status rather than a single verdict: a source that failed while its siblings collected normally is the part worth seeing. Requires organization_trigger_discovery_scan permission.
+        Returns one on-demand scan, the status of each config it dispatched and of each fetch it is waiting on. The scan reads as completed only once every one of those jobs has stopped, and reports per-source status rather than a single verdict: a source that failed while its siblings collected normally is the part worth seeing. A scan of an engine with no source to run has no configs, only the fetch of the agents the engine knows on its own. Requires organization_trigger_discovery_scan permission.
 
         :param scan_id: The ID of the scan. (required)
         :type scan_id: str
@@ -1553,7 +1553,7 @@ class DiscoverySourcesV1Api:
     ) -> ApiResponse[DiscoveryScan]:
         """Get Discovery Scan
 
-        Returns one on-demand scan and the status of each config it dispatched. The scan reads as completed only once every one of those jobs has stopped, and reports per-source status rather than a single verdict: a source that failed while its siblings collected normally is the part worth seeing. Requires organization_trigger_discovery_scan permission.
+        Returns one on-demand scan, the status of each config it dispatched and of each fetch it is waiting on. The scan reads as completed only once every one of those jobs has stopped, and reports per-source status rather than a single verdict: a source that failed while its siblings collected normally is the part worth seeing. A scan of an engine with no source to run has no configs, only the fetch of the agents the engine knows on its own. Requires organization_trigger_discovery_scan permission.
 
         :param scan_id: The ID of the scan. (required)
         :type scan_id: str
@@ -1623,7 +1623,7 @@ class DiscoverySourcesV1Api:
     ) -> RESTResponseType:
         """Get Discovery Scan
 
-        Returns one on-demand scan and the status of each config it dispatched. The scan reads as completed only once every one of those jobs has stopped, and reports per-source status rather than a single verdict: a source that failed while its siblings collected normally is the part worth seeing. Requires organization_trigger_discovery_scan permission.
+        Returns one on-demand scan, the status of each config it dispatched and of each fetch it is waiting on. The scan reads as completed only once every one of those jobs has stopped, and reports per-source status rather than a single verdict: a source that failed while its siblings collected normally is the part worth seeing. A scan of an engine with no source to run has no configs, only the fetch of the agents the engine knows on its own. Requires organization_trigger_discovery_scan permission.
 
         :param scan_id: The ID of the scan. (required)
         :type scan_id: str
@@ -1753,7 +1753,7 @@ class DiscoverySourcesV1Api:
     ) -> DiscoveryScanTargets:
         """Get Discovery Scan Targets
 
-        Returns what \"Scan now in a scope\" would do, without starting anything: each engine with a config to run, whether it would be scanned or skipped and why, and why nothing would be scanned when that is the case. Requires organization_trigger_discovery_scan permission.
+        Returns what \"Scan now in a scope\" would do, without starting anything: each engine with a config to run or GenAI enabled, whether it would be scanned or skipped and why, and why nothing would be scanned when that is the case. Requires organization_trigger_discovery_scan permission.
 
         :param workspace_id: Only the engines in this workspace. Omit it for every engine in the organization.
         :type workspace_id: str
@@ -1823,7 +1823,7 @@ class DiscoverySourcesV1Api:
     ) -> ApiResponse[DiscoveryScanTargets]:
         """Get Discovery Scan Targets
 
-        Returns what \"Scan now in a scope\" would do, without starting anything: each engine with a config to run, whether it would be scanned or skipped and why, and why nothing would be scanned when that is the case. Requires organization_trigger_discovery_scan permission.
+        Returns what \"Scan now in a scope\" would do, without starting anything: each engine with a config to run or GenAI enabled, whether it would be scanned or skipped and why, and why nothing would be scanned when that is the case. Requires organization_trigger_discovery_scan permission.
 
         :param workspace_id: Only the engines in this workspace. Omit it for every engine in the organization.
         :type workspace_id: str
@@ -1893,7 +1893,7 @@ class DiscoverySourcesV1Api:
     ) -> RESTResponseType:
         """Get Discovery Scan Targets
 
-        Returns what \"Scan now in a scope\" would do, without starting anything: each engine with a config to run, whether it would be scanned or skipped and why, and why nothing would be scanned when that is the case. Requires organization_trigger_discovery_scan permission.
+        Returns what \"Scan now in a scope\" would do, without starting anything: each engine with a config to run or GenAI enabled, whether it would be scanned or skipped and why, and why nothing would be scanned when that is the case. Requires organization_trigger_discovery_scan permission.
 
         :param workspace_id: Only the engines in this workspace. Omit it for every engine in the organization.
         :type workspace_id: str
@@ -5376,7 +5376,7 @@ class DiscoverySourcesV1Api:
     ) -> DiscoveryScan:
         """Scan Now
 
-        Runs every enabled discovery source config assigned to one engine, right now, without waiting for its schedule. One scan job is enqueued per config - the same fan-out the schedule performs - so one source failing leaves its siblings untouched. The response reports each config separately and is complete only once every job has finished; poll the returned scan ID for that. Requires organization_trigger_discovery_scan permission.
+        Runs every enabled discovery source config assigned to one engine, right now, without waiting for its schedule. One scan job is enqueued per config - the same fan-out the schedule performs - so one source failing leaves its siblings untouched. The response reports each config separately and is complete only once every job has finished; poll the returned scan ID for that. An engine with no enabled config is scanned for the agents its GenAI Engine knows on its own, from traces or manual creation. Requires organization_trigger_discovery_scan permission.
 
         :param post_discovery_scan: (required)
         :type post_discovery_scan: PostDiscoveryScan
@@ -5446,7 +5446,7 @@ class DiscoverySourcesV1Api:
     ) -> ApiResponse[DiscoveryScan]:
         """Scan Now
 
-        Runs every enabled discovery source config assigned to one engine, right now, without waiting for its schedule. One scan job is enqueued per config - the same fan-out the schedule performs - so one source failing leaves its siblings untouched. The response reports each config separately and is complete only once every job has finished; poll the returned scan ID for that. Requires organization_trigger_discovery_scan permission.
+        Runs every enabled discovery source config assigned to one engine, right now, without waiting for its schedule. One scan job is enqueued per config - the same fan-out the schedule performs - so one source failing leaves its siblings untouched. The response reports each config separately and is complete only once every job has finished; poll the returned scan ID for that. An engine with no enabled config is scanned for the agents its GenAI Engine knows on its own, from traces or manual creation. Requires organization_trigger_discovery_scan permission.
 
         :param post_discovery_scan: (required)
         :type post_discovery_scan: PostDiscoveryScan
@@ -5516,7 +5516,7 @@ class DiscoverySourcesV1Api:
     ) -> RESTResponseType:
         """Scan Now
 
-        Runs every enabled discovery source config assigned to one engine, right now, without waiting for its schedule. One scan job is enqueued per config - the same fan-out the schedule performs - so one source failing leaves its siblings untouched. The response reports each config separately and is complete only once every job has finished; poll the returned scan ID for that. Requires organization_trigger_discovery_scan permission.
+        Runs every enabled discovery source config assigned to one engine, right now, without waiting for its schedule. One scan job is enqueued per config - the same fan-out the schedule performs - so one source failing leaves its siblings untouched. The response reports each config separately and is complete only once every job has finished; poll the returned scan ID for that. An engine with no enabled config is scanned for the agents its GenAI Engine knows on its own, from traces or manual creation. Requires organization_trigger_discovery_scan permission.
 
         :param post_discovery_scan: (required)
         :type post_discovery_scan: PostDiscoveryScan
@@ -5659,7 +5659,7 @@ class DiscoverySourcesV1Api:
     ) -> DiscoveryScanBatch:
         """Scan Now In A Scope
 
-        Runs \"Scan now\" on every engine in the organization, or in one workspace, that has an enabled config of an enabled source: one scan per engine, each the same fan-out as the single-engine trigger. An engine that has not checked in recently, or that could not read its jobs, is skipped and reported with its reason rather than queued. Refused when no engine would be scanned; read the discovery scan targets first to learn why without starting anything. Requires organization_trigger_discovery_scan permission.
+        Runs \"Scan now\" on every engine in the organization, or in one workspace, that has an enabled config of an enabled source or GenAI enabled: one scan per engine, each the same fan-out as the single-engine trigger. An engine that has not checked in recently, that could not read its jobs, or that is too old to bring in its own agents without a source, is skipped and reported with its reason rather than queued. Refused when no engine would be scanned; read the discovery scan targets first to learn why without starting anything. Requires organization_trigger_discovery_scan permission.
 
         :param post_discovery_scan_batch: (required)
         :type post_discovery_scan_batch: PostDiscoveryScanBatch
@@ -5729,7 +5729,7 @@ class DiscoverySourcesV1Api:
     ) -> ApiResponse[DiscoveryScanBatch]:
         """Scan Now In A Scope
 
-        Runs \"Scan now\" on every engine in the organization, or in one workspace, that has an enabled config of an enabled source: one scan per engine, each the same fan-out as the single-engine trigger. An engine that has not checked in recently, or that could not read its jobs, is skipped and reported with its reason rather than queued. Refused when no engine would be scanned; read the discovery scan targets first to learn why without starting anything. Requires organization_trigger_discovery_scan permission.
+        Runs \"Scan now\" on every engine in the organization, or in one workspace, that has an enabled config of an enabled source or GenAI enabled: one scan per engine, each the same fan-out as the single-engine trigger. An engine that has not checked in recently, that could not read its jobs, or that is too old to bring in its own agents without a source, is skipped and reported with its reason rather than queued. Refused when no engine would be scanned; read the discovery scan targets first to learn why without starting anything. Requires organization_trigger_discovery_scan permission.
 
         :param post_discovery_scan_batch: (required)
         :type post_discovery_scan_batch: PostDiscoveryScanBatch
@@ -5799,7 +5799,7 @@ class DiscoverySourcesV1Api:
     ) -> RESTResponseType:
         """Scan Now In A Scope
 
-        Runs \"Scan now\" on every engine in the organization, or in one workspace, that has an enabled config of an enabled source: one scan per engine, each the same fan-out as the single-engine trigger. An engine that has not checked in recently, or that could not read its jobs, is skipped and reported with its reason rather than queued. Refused when no engine would be scanned; read the discovery scan targets first to learn why without starting anything. Requires organization_trigger_discovery_scan permission.
+        Runs \"Scan now\" on every engine in the organization, or in one workspace, that has an enabled config of an enabled source or GenAI enabled: one scan per engine, each the same fan-out as the single-engine trigger. An engine that has not checked in recently, that could not read its jobs, or that is too old to bring in its own agents without a source, is skipped and reported with its reason rather than queued. Refused when no engine would be scanned; read the discovery scan targets first to learn why without starting anything. Requires organization_trigger_discovery_scan permission.
 
         :param post_discovery_scan_batch: (required)
         :type post_discovery_scan_batch: PostDiscoveryScanBatch

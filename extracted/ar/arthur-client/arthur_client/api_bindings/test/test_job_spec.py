@@ -35,7 +35,7 @@ class TestJobSpec(unittest.TestCase):
         model = JobSpec()
         if include_optional:
             return JobSpec(
-                job_type = 'test_discovery_source',
+                job_type = 'onboarding_analysis',
                 dataset_id = '',
                 available_dataset_id = '',
                 start_timestamp = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
@@ -121,7 +121,27 @@ class TestJobSpec(unittest.TestCase):
                 discovery_source_id = '',
                 reported_since = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
                 test_id = '',
-                preview_limit = 56
+                preview_limit = 56,
+                analysis_id = '',
+                address = arthur_client.api_bindings.models.onboarding_analysis_address.OnboardingAnalysisAddress(
+                    task_id = '', 
+                    provider_project = '', ),
+                min_traces = 56,
+                sample_size = 56,
+                sample = 'spread',
+                max_spans = 56,
+                policies = [
+                    arthur_client.api_bindings.models.onboarding_analysis_policy.OnboardingAnalysisPolicy(
+                        alias = '', 
+                        name = '', 
+                        description = '', 
+                        rules = [
+                            arthur_client.api_bindings.models.onboarding_analysis_policy_rule.OnboardingAnalysisPolicyRule(
+                                name = '', 
+                                metric_name = '', 
+                                measures = '', )
+                            ], )
+                    ]
             )
         else:
             return JobSpec(
@@ -169,6 +189,14 @@ class TestJobSpec(unittest.TestCase):
                         }, ),
                 test_id = '',
                 preview_limit = 56,
+                analysis_id = '',
+                address = arthur_client.api_bindings.models.onboarding_analysis_address.OnboardingAnalysisAddress(
+                    task_id = '', 
+                    provider_project = '', ),
+                min_traces = 56,
+                sample_size = 56,
+                sample = 'spread',
+                max_spans = 56,
         )
         """
 

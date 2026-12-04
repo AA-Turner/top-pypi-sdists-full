@@ -22,8 +22,19 @@ from dataclasses import dataclass
 
 from dreamscale_core import flexpi_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, Session, Upload, cli, cmd
-from dreamscale.deploy_bases._preset import PresetUnits
+from dreamscale.deploy_bases import (
+    Adapter,
+    Base,
+    CheckpointImport,
+    DeployBase,
+    ExportedBase,
+    Presentation,
+    Session,
+    cli,
+    cmd,
+    deployment_command,
+)
+from dreamscale.deploy_bases.preset import PresetUnits
 
 NAME = "flexpi"
 # The rig `dreamscale run` drives its one preset on.
@@ -67,21 +78,19 @@ class FlexpiUnits(PresetUnits):
             return None
         return {"preset": C.PRESET, "cameras": _views(camera)}
 
-    def create(self, *, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
-               rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
-               region_fallback=None) -> None:
+    def create_options(self, *, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                       rtc_prefix, region, keep_warm) -> dict:
         """`deployments create --base flexpi`: the preset's (the shared base's), or a custom
         robot's (`--preset custom --camera <key>=<view> ... --hz <rate> [--joint-unit rad|deg]`).
         Either may say `--rtc off`, what Flex-π serves."""
         given = {key: value for key, value in given.items()
                  if not (key == "rtc" and value == "off")}
         if preset != C.CUSTOM:
-            return super().create(
-                repo=repo, given=given, preset=preset, camera=camera, hz=hz, path=path,
-                executed=executed, steps=steps, joint_unit=joint_unit, rtc=rtc,
-                rtc_prefix=rtc_prefix, revision=revision, name=name, hf_token=hf_token,
-                region=region, wait=wait, keep_warm=keep_warm, slug=slug,
-                region_fallback=region_fallback)
+            return super().create_options(
+                given=given, preset=preset, camera=camera, hz=hz, executed=executed,
+                steps=steps, joint_unit=joint_unit, rtc=rtc, rtc_prefix=rtc_prefix,
+                region=region, keep_warm=keep_warm,
+            )
         unsupported = [key for key, value in given.items()
                        if value is not None and key not in ("path", "executed")]
         if steps is not None or rtc_prefix is not None or rtc not in (None, "off") or unsupported:
@@ -96,17 +105,13 @@ class FlexpiUnits(PresetUnits):
         robot = {"preset": C.CUSTOM, "cameras": _views(camera)}
         if joint_unit is not None:
             robot.update(action_space=C.ACTION_SPACE, joint_unit=joint_unit)
-        result = {}
-        cli._run(
-            lambda **kwargs: result.update(self.run_add(**kwargs)),
-            repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
-            executed=executed, rtc=rtc, rtc_prefix=None, region=region or cmd.AUTO_REGION,
-            wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
-            robot=robot, hz=hz,
-        )
-        if result.get("status") == "failed":
-            raise cli.typer.Exit(code=1)
-        return None
+        return {
+            "executed": executed,
+            "rtc": rtc,
+            "rtc_prefix": None,
+            "robot": robot,
+            "hz": hz,
+        }
 
 
 def _views(camera) -> list[dict]:
@@ -152,37 +157,41 @@ def runner(embodiment, checkpoint_id, row, model):
     a clear error, naming how to run it, on any other robot (and for a custom robot, which no
     `dreamscale run` rig drives)."""
     if _custom(row):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is a Flex-π deployment for a custom robot",
             f'drive it from Python: dreamscale.connect("{NAME}", deployment="{checkpoint_id}")',
             cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
         )
     if embodiment.name == _YAM:
         return NAME
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a Flex-π deployment for {C.PRESET_LABEL}, not {embodiment.label}",
         f"run it with `dreamscale run {_YAM} --deployment {checkpoint_id}`",
         cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
     )
 
 
-def run_command(deployment: dict) -> str:
-    """How to run a deployment: `dreamscale run yam`; a custom robot's from Python."""
-    if _custom(deployment):
-        return f'dreamscale.connect("{NAME}", deployment="{deployment["id"]}")'
-    return f"dreamscale run {_YAM} --deployment {deployment['id']}"
+run_command = deployment_command(
+    lambda spec: None if spec.get("preset") == C.CUSTOM else _YAM, python_model=NAME,
+)
 
 
 EXPORTED = ExportedBase(
     "Flex-π",
     "dreamscale.policy.flexpi_deployment:FlexpiSessionDeployment",
-    "dreamscale.policy.flexpi_deployment:runtime_contract",
 )
 BASE = DeployBase(
-    family="flexpi", name=NAME, label="Flex-π", cli=CLI,
-    session=Session(exported=EXPORTED, runner=runner, run_command=run_command, robots=(_YAM,)),
-    # Its runs' step_N.pt is a torch archive: Detect reads it from the listing's spans
-    # (``archives``), and the upload sends only the members a build reads.
-    upload=Upload(local_archive=True),
-    **UNITS.sections(),
+    family="flexpi",
+    name=NAME,
+    label="Flex-π",
+    cli=CLI,
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=UNITS.robot_line,
+            found_lines=UNITS.detect_lines,
+        ),
+        runtime=Session(exported=EXPORTED, runner=runner, run_command=run_command, robots=(_YAM,)),
+        checkpoint=CheckpointImport(UNITS.run_add, UNITS.create_options),
+        local_archive=True,
+    ),
 )

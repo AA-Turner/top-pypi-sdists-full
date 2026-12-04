@@ -68,6 +68,13 @@ class ComputeLineConfig:
                 refused at add-to-cart when the range or currency cannot take it. Coexists with `add_on`. Refused on a website's
                 own server (`own_vps_site_id`) with `refusal.ownVps.managedCareNotOnMove`, at add-to-cart and again at checkout:
                 that server is already run by us.
+            server_watch (bool | Unset): SERVERWATCH r2: order the machine with Zinn® Server Watch from day one (an alert
+                when it goes silent, plus daily backups with 50 GB included; absent means none). Priced from the live `watch`
+                add-on row and added to the machine's line. Zinn® Private Cloud only, on a monthly or longer term (a pay-by-the-
+                hour machine adds it from its page). Refused `422` with `refusal.compute.machineAlreadyAddCancel` beside
+                `managed_care` (one care choice per machine), `refusal.cart.serverAddOnUnknown` when the range or currency
+                cannot take it, and `refusal.ownVps.basketShape` on a website's own server. `add_on: watch` is refused; use
+                this.
             add_on (str | Unset): The add-on to install while the machine is built — `cloudlinux`, `plesk_web_pro`,
                 `plesk_web_host`, or omitted for a bare machine.
 
@@ -98,6 +105,7 @@ class ComputeLineConfig:
     management: ComputeLineConfigManagement | Unset = UNSET
     blueprint: ComputeLineConfigBlueprint | Unset = UNSET
     managed_care: bool | Unset = UNSET
+    server_watch: bool | Unset = UNSET
     add_on: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -134,6 +142,8 @@ class ComputeLineConfig:
 
         managed_care = self.managed_care
 
+        server_watch = self.server_watch
+
         add_on = self.add_on
 
         field_dict: dict[str, Any] = {}
@@ -166,6 +176,8 @@ class ComputeLineConfig:
             field_dict["blueprint"] = blueprint
         if managed_care is not UNSET:
             field_dict["managed_care"] = managed_care
+        if server_watch is not UNSET:
+            field_dict["server_watch"] = server_watch
         if add_on is not UNSET:
             field_dict["add_on"] = add_on
 
@@ -210,6 +222,8 @@ class ComputeLineConfig:
 
         managed_care = d.pop("managed_care", UNSET)
 
+        server_watch = d.pop("server_watch", UNSET)
+
         add_on = d.pop("add_on", UNSET)
 
         compute_line_config = cls(
@@ -226,6 +240,7 @@ class ComputeLineConfig:
             management=management,
             blueprint=blueprint,
             managed_care=managed_care,
+            server_watch=server_watch,
             add_on=add_on,
         )
 

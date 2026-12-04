@@ -143,10 +143,6 @@ class SearchContext:
         self.display_templates_api = DisplayTemplatesApi(session.client)
 
 
-# This chosen to not run afoul of Cloudflare's 414 (Request-URI Too Long) error for GET requests
-search_by_id_helper_page_size = 500
-
-
 class SearchByIDHelper:
     """
     In R62 and later, you can supply a list of filters to the search_items API in the form of ID=={ID}. This means we
@@ -157,7 +153,7 @@ class SearchByIDHelper:
     def __init__(self, context: SearchContext, queries: List[dict]):
         self.context = context
         self.queries = queries
-        self.page_size = search_by_id_helper_page_size
+        self.page_size = _common.search_by_id_helper_page_size
         self.current_index = -1
         self.page = None
 

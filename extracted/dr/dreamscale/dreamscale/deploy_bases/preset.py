@@ -7,8 +7,8 @@ CLI hooks (`deployments create`, the robot line, Detect's lines, `deployments rt
 module's, from the facts its transport module declares, and so are its sessions' deployment
 block (``PresetSessionDeployment``) and contract (``preset_runtime_contract``).
 
-A base declares one ``PresetUnits`` and passes ``sections()`` to its ``DeployBase``; what it does
-beyond them (a `dreamscale run` runner, aliases, its own Detect lines) stays in its module.
+A base declares one ``PresetUnits`` for its checkpoint import and presentation. Its
+`dreamscale run` runner, aliases and runtime contract stay in its module.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from dreamscale_core.deploy_errors import wrong_wire
 from dreamscale_core.reference_limits import MAX_HZ
 
-from dreamscale.deploy_bases import Create, Detect, Rtc, Show, cli, cmd, robot_presets
+from dreamscale.deploy_bases import cli, cmd, execute_create, robot_presets
 from dreamscale.deploy_bases.session import (
     build_runtime_contract,
     check_rtc,
@@ -109,15 +109,9 @@ class PresetUnits:
             "cameras, widths and rate are")
         return f"{self.label} runs the {self.robot or self.preset_label} (its {fixed} fixed)"
 
-    def sections(self) -> dict[str, Any]:
-        """Its ``DeployBase`` sections."""
-        return {
-            "create": Create(command=self.create,
-                             official=self.create_official if self.custom_cameras else None),
-            "show": Show(robot_line=self.robot_line, lists_rtc=self.trained),
-            "detect": Detect(as_itself=True, found_lines=self.describe_found or self.found_lines),
-            "rtc": Rtc(set=self.set_rtc if self.trained else None),
-        }
+    def detect_lines(self, found: dict) -> list[str]:
+        """Describe the detected checkpoint in both inspect and create."""
+        return (self.describe_found or self.found_lines)(found)
 
     # --- rows ---------------------------------------------------------------------------------
 
@@ -136,7 +130,7 @@ class PresetUnits:
         parts = [self.title or self.label, self.robot_name(spec),
                  f"{executed or self.default_executed or self.action_horizon} of "
                  f"{self.action_horizon} actions at "
-                 f"{cmd._hz(spec.get('action_hz') or self.action_hz)} Hz"]
+                 f"{cmd.hz_text(spec.get('action_hz') or self.action_hz)} Hz"]
         if self.trained and checkpoint.get("status") != "building" and (
                 rtc := cmd.prefix_rtc(checkpoint)):
             parts.append(f"RTC {rtc}")
@@ -153,7 +147,7 @@ class PresetUnits:
             f"{self.noun.capitalize()}: {checkpoint.get('path') or 'the repository root'}"
             + (f" (step {step:,})" if isinstance(step, int) else ""),
             f"Robot: {self.preset_label} ({actions}; cameras {cameras}; "
-            f"{cmd._hz(self.action_hz)} Hz)",
+            f"{cmd.hz_text(self.action_hz)} Hz)",
         ]
         if self.trained:
             trained = (found.get("rtc") or {}).get("trained_max_delay") or 0
@@ -173,55 +167,60 @@ class PresetUnits:
         robot's declared control rate, sent as its ``action_hz`` where the family's server takes
         one (``declared_rates``), for the server to accept or refuse."""
         if hz is not None and not self.takes_rate(hz):
-            raise cmd._invalid(self._fixed(), "omit the rate (hz)")
+            raise cmd.invalid_deployment(self._fixed(), "omit the rate (hz)")
         if hz is not None and (isinstance(hz, bool) or not isinstance(hz, int | float)
                                or not math.isfinite(hz) or hz <= 0):
-            raise cmd._invalid("--hz is the robot's control rate in Hz, a positive number",
-                               "pass --hz 30, say")
+            raise cmd.invalid_deployment(
+                "--hz is the robot's control rate in Hz, a positive number", "pass --hz 30, say",
+            )
         if client_factory is None:
             from dreamscale.control import ControlPlaneClient
 
             client_factory = ControlPlaneClient
-        region = cmd._check_region(client_factory, self.name, self.label, region,
+        region = cmd.check_region(client_factory, self.name, self.label, region,
                                    print_fn=print_fn)
         if self.trained:
             if rtc not in (None, "off", "trained"):
-                raise cmd._invalid(f"{self.label} runs RTC off or trained",
+                raise cmd.invalid_deployment(f"{self.label} runs RTC off or trained",
                                    "use --rtc off or --rtc trained")
             if rtc_prefix is not None and rtc == "off":
-                raise cmd._invalid("--rtc-prefix goes with trained RTC",
+                raise cmd.invalid_deployment("--rtc-prefix goes with trained RTC",
                                    "omit --rtc-prefix, or --rtc off")
         elif rtc not in (None, "off") or rtc_prefix is not None:
-            raise cmd._invalid(f"{self.label} runs RTC off", "omit --rtc and --rtc-prefix")
-        folder = cmd._local_source(repo, self.name)
+            raise cmd.invalid_deployment(
+                f"{self.label} runs RTC off", "omit --rtc and --rtc-prefix",
+            )
+        folder = cmd.local_source(repo, self.name)
         if folder and (revision is not None or hf_token is not None):
-            raise cmd._invalid(
+            raise cmd.invalid_deployment(
                 f"a local {self.noun} has no Hub revision or token",
                 "omit --revision and --hf-token",
             )
         token = cmd.hugging_face.token(hf_token) if folder is None else None
         if folder:
-            found = cmd._inspect_local(client_factory, folder, print_fn, path=path,
+            found = cmd.inspect_local(client_factory, folder, print_fn, path=path,
                                        base=self.name)
         else:
-            _, found = cmd._inspect_with_status(
+            _, found = cmd.inspect_with_status(
                 client_factory, repo, revision, token, print_fn, base=self.name, path=path,
             )
         if found.get("source_format") != self.source_format:
             article = "an" if self.label[:1].lower() in "aeiou" else "a"
-            raise cmd._invalid(f"the server did not read {article} {self.label} {self.noun}",
-                               "update the SDK and retry")
-        for line in (self.describe_found or self.found_lines)(found):
+            raise cmd.invalid_deployment(
+                f"the server did not read {article} {self.label} {self.noun}",
+                "update the SDK and retry",
+            )
+        for line in self.detect_lines(found):
             if (robot or hz is not None) and line.startswith("Robot: "):
                 # Detect reads the export; the robot (or its rate) is the create's declaration.
-                rate = f" at {cmd._hz(hz)} Hz" if hz is not None else ""
+                rate = f" at {cmd.hz_text(hz)} Hz" if hz is not None else ""
                 line = f"Robot: {self.robot_name(robot or {})}{rate} (declared)"
             print_fn(line)
         if self.trained:
             trained = (found.get("rtc") or {}).get("trained_max_delay") or 0
             method = rtc or ("trained" if rtc_prefix is not None else None)
             if method == "trained" and not trained:
-                raise cmd._invalid(
+                raise cmd.invalid_deployment(
                     f"this {self.noun} records no prefix training, so it can't run trained "
                     "RTC", "omit --rtc (it runs RTC off)",
                 )
@@ -240,7 +239,7 @@ class PresetUnits:
         local = {}
         if folder:
             local = {
-                "upload_id": cmd._upload_checkpoint(
+                "upload_id": cmd.upload_checkpoint(
                     client_factory, folder, found, print_fn, base_model=self.name
                 ),
                 "source_format": self.source_format, "shown": str(Path(repo).expanduser()),
@@ -257,9 +256,8 @@ class PresetUnits:
             rtc_method=method, rtc_max_delay=rtc_prefix, region_fallback=region_fallback, **local,
         )
 
-    def create(self, *, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
-               rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
-               region_fallback=None) -> None:
+    def create_options(self, *, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                       rtc_prefix, region, keep_warm) -> dict:
         """`deployments create --base <its name>`: the options its robot leaves open. A declared
         `--hz` (the preset's robot's or a custom one's) goes to the server where the family's
         server takes it (``declared_rates``), and is refused here otherwise; the cameras (with
@@ -300,20 +298,18 @@ class PresetUnits:
         ):
             flags = ["--path", "--executed"]
             flags += ["--hz"] if self.declared_rates is None else [
-                f"--hz {cmd._hz(rate)}" for rate in self.declared_rates]
+                f"--hz {cmd.hz_text(rate)}" for rate in self.declared_rates]
             flags += ["--rtc", "--rtc-prefix"] if self.trained else []
             options = f"{', '.join(flags[:-1])} and {flags[-1]}"
             raise cli.typer.BadParameter(f"{self._fixed()}; pass only {options}.")
-        result = {}
-        cli._run(
-            lambda **kwargs: result.update(self.run_add(**kwargs)),
-            repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
-            executed=executed, rtc=rtc, rtc_prefix=rtc_prefix, region=region or cmd.AUTO_REGION,
-            wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
-            robot=robot, hz=hz, ee_frame=ee_frame,
-        )
-        if result.get("status") == "failed":
-            raise cli.typer.Exit(code=1)
+        return {
+            "executed": executed,
+            "rtc": rtc,
+            "rtc_prefix": rtc_prefix,
+            "robot": robot,
+            "hz": hz,
+            "ee_frame": ee_frame,
+        }
 
     def _preset_robot(self, camera, joint_unit) -> dict | None:
         """The preset with the cameras a create names (`--camera key=slot`, ``custom_cameras``),
@@ -433,15 +429,12 @@ class PresetUnits:
             robot = {**(robot or {"preset": self.preset}), "ee_frame": ee_frame}
         if rtc not in (None, "off", "trained"):
             raise cli.typer.BadParameter(f"{self.label} runs RTC off or trained")
-        result = {}
-        cli._run(
-            lambda **kwargs: result.update(cmd.run_add(**kwargs)),
+        execute_create(
+            cmd.run_add,
             repo=None, model=self.name, official=official, embodiment=robot, name=name,
             rtc_method=rtc, region=region or cmd.AUTO_REGION, wait=wait, keep_warm=keep_warm,
             slug=slug, region_fallback=region_fallback, shown=f"the official {official}",
         )
-        if result.get("status") == "failed":
-            raise cli.typer.Exit(code=1)
 
     def _custom_cameras(self, camera) -> list[dict]:
         """`--camera key=slot`, one per camera the robot has (a slot it doesn't send is black)."""
@@ -460,13 +453,6 @@ class PresetUnits:
                 f"each of {slots} it has")
         pairs.sort(key=lambda pair: self.custom_cameras.index(pair["feature"]))
         return pairs
-
-    # --- `deployments rtc` --------------------------------------------------------------------
-
-    def set_rtc(self, row, checkpoint_id, method, max_delay, client_factory, print_fn) -> dict:
-        return cmd._set_prefix_rtc(row, checkpoint_id, method, max_delay, client_factory,
-                                   print_fn, label=self.label)
-
 
 # --- sessions ---------------------------------------------------------------------------------
 # A base's ``dreamscale.policy.<family>_deployment`` module subclasses PresetSessionDeployment

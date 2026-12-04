@@ -124,6 +124,7 @@ def _progress_item(server_item: dict[str, Any], attempt: int) -> dict[str, Any]:
         "original_span_id": original_span_id,
         "source_trace_id": original_trace_id,
         "source_span_id": original_span_id,
+        "scenario_id": server_item.get("scenarioId"),
         "attempt": attempt,
     }
 

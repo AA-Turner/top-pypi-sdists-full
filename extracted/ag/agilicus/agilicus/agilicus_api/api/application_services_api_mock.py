@@ -39,12 +39,26 @@ class ApplicationServicesApiMock:
         self.mock_list_service_forwarders = MagicMock()
         self.mock_list_ssh_resources = MagicMock()
         self.mock_patch_application_service = MagicMock()
+        self.mock_patch_application_service_merge = MagicMock()
+        self.mock_patch_application_service_json = MagicMock()
         self.mock_patch_database_resource = MagicMock()
+        self.mock_patch_database_resource_merge = MagicMock()
+        self.mock_patch_database_resource_json = MagicMock()
         self.mock_patch_desktop_resource = MagicMock()
+        self.mock_patch_desktop_resource_merge = MagicMock()
+        self.mock_patch_desktop_resource_json = MagicMock()
         self.mock_patch_file_share_service = MagicMock()
+        self.mock_patch_file_share_service_merge = MagicMock()
+        self.mock_patch_file_share_service_json = MagicMock()
         self.mock_patch_printer = MagicMock()
+        self.mock_patch_printer_merge = MagicMock()
+        self.mock_patch_printer_json = MagicMock()
         self.mock_patch_service_forwarder = MagicMock()
+        self.mock_patch_service_forwarder_merge = MagicMock()
+        self.mock_patch_service_forwarder_json = MagicMock()
         self.mock_patch_ssh_resource = MagicMock()
+        self.mock_patch_ssh_resource_merge = MagicMock()
+        self.mock_patch_ssh_resource_json = MagicMock()
         self.mock_replace_application_service = MagicMock()
         self.mock_replace_database_resource = MagicMock()
         self.mock_replace_desktop_resource = MagicMock()
@@ -269,11 +283,35 @@ class ApplicationServicesApiMock:
         """
         return self.mock_patch_application_service(self, *args, **kwargs)
 
+    def patch_application_service_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_application_service_merge with MagicMock.
+        """
+        return self.mock_patch_application_service_merge(self, *args, **kwargs)
+
+    def patch_application_service_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_application_service_json with MagicMock.
+        """
+        return self.mock_patch_application_service_json(self, *args, **kwargs)
+
     def patch_database_resource(self, *args, **kwargs):
         """
         This method mocks the original api ApplicationServicesApi.patch_database_resource with MagicMock.
         """
         return self.mock_patch_database_resource(self, *args, **kwargs)
+
+    def patch_database_resource_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_database_resource_merge with MagicMock.
+        """
+        return self.mock_patch_database_resource_merge(self, *args, **kwargs)
+
+    def patch_database_resource_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_database_resource_json with MagicMock.
+        """
+        return self.mock_patch_database_resource_json(self, *args, **kwargs)
 
     def patch_desktop_resource(self, *args, **kwargs):
         """
@@ -281,11 +319,35 @@ class ApplicationServicesApiMock:
         """
         return self.mock_patch_desktop_resource(self, *args, **kwargs)
 
+    def patch_desktop_resource_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_desktop_resource_merge with MagicMock.
+        """
+        return self.mock_patch_desktop_resource_merge(self, *args, **kwargs)
+
+    def patch_desktop_resource_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_desktop_resource_json with MagicMock.
+        """
+        return self.mock_patch_desktop_resource_json(self, *args, **kwargs)
+
     def patch_file_share_service(self, *args, **kwargs):
         """
         This method mocks the original api ApplicationServicesApi.patch_file_share_service with MagicMock.
         """
         return self.mock_patch_file_share_service(self, *args, **kwargs)
+
+    def patch_file_share_service_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_file_share_service_merge with MagicMock.
+        """
+        return self.mock_patch_file_share_service_merge(self, *args, **kwargs)
+
+    def patch_file_share_service_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_file_share_service_json with MagicMock.
+        """
+        return self.mock_patch_file_share_service_json(self, *args, **kwargs)
 
     def patch_printer(self, *args, **kwargs):
         """
@@ -293,17 +355,53 @@ class ApplicationServicesApiMock:
         """
         return self.mock_patch_printer(self, *args, **kwargs)
 
+    def patch_printer_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_printer_merge with MagicMock.
+        """
+        return self.mock_patch_printer_merge(self, *args, **kwargs)
+
+    def patch_printer_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_printer_json with MagicMock.
+        """
+        return self.mock_patch_printer_json(self, *args, **kwargs)
+
     def patch_service_forwarder(self, *args, **kwargs):
         """
         This method mocks the original api ApplicationServicesApi.patch_service_forwarder with MagicMock.
         """
         return self.mock_patch_service_forwarder(self, *args, **kwargs)
 
+    def patch_service_forwarder_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_service_forwarder_merge with MagicMock.
+        """
+        return self.mock_patch_service_forwarder_merge(self, *args, **kwargs)
+
+    def patch_service_forwarder_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_service_forwarder_json with MagicMock.
+        """
+        return self.mock_patch_service_forwarder_json(self, *args, **kwargs)
+
     def patch_ssh_resource(self, *args, **kwargs):
         """
         This method mocks the original api ApplicationServicesApi.patch_ssh_resource with MagicMock.
         """
         return self.mock_patch_ssh_resource(self, *args, **kwargs)
+
+    def patch_ssh_resource_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_ssh_resource_merge with MagicMock.
+        """
+        return self.mock_patch_ssh_resource_merge(self, *args, **kwargs)
+
+    def patch_ssh_resource_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationServicesApi.patch_ssh_resource_json with MagicMock.
+        """
+        return self.mock_patch_ssh_resource_json(self, *args, **kwargs)
 
     def replace_application_service(self, *args, **kwargs):
         """

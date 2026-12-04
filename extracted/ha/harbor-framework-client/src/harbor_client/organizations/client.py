@@ -4,14 +4,18 @@ from ..services.utils.base_service import BaseService
 from ..types.utils.cast_models import cast_models
 from ..types.utils.base_model import construct_lenient
 from ..types import (
+    BadGatewayEncoded,
     BadRequestEncoded,
     ConflictEncoded,
     EnsureOrganizationResponse,
     ForbiddenEncoded,
+    GatewayTimeoutEncoded,
     InternalServerErrorEncoded,
     NotFoundEncoded,
     OrganizationDetail,
     OrganizationsEnsureRequest,
+    ServiceUnavailableEncoded,
+    TooManyRequestsEncoded,
     UnauthorizedEncoded,
 )
 from ..net.transport.serializer import Serializer
@@ -109,8 +113,13 @@ class OrganizationsClient(BaseService):
             )
             .add_path("organization_id", organization_id)
             .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("GET")
         )
@@ -158,8 +167,13 @@ class OrganizationsClient(BaseService):
             )
             .add_path("name", name)
             .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("GET")
         )
@@ -211,7 +225,11 @@ class OrganizationsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("POST")
             .set_body(request_body)

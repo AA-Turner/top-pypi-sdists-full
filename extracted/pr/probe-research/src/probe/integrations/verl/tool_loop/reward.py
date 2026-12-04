@@ -18,7 +18,7 @@ import weakref
 from collections.abc import Mapping, MutableMapping
 from typing import Any
 
-from ..wrapping import guard, is_wrapped, make_install, set_wrapped
+from ..wrapping import bind_joined, guard, is_wrapped, make_install, set_wrapped, wait_for_join
 from .executor import run_in_executor
 from .stamps import FILES_FIELD, HANDLE_FIELD, read_stamp
 
@@ -31,6 +31,8 @@ COMPUTE_SCORE = "compute_score"
 REWARD_PRODUCER = "verl-reward"
 #: How long one scoring waits for this process to join the run (started when the worker is made), then runs as is.
 JOIN_WAIT_SECONDS = 5.0
+#: What a scoring that ran before the join landed leaves out (counted on `run.losses`, N2).
+UNJOINED_SCORE = "reward files left out: the scoring ran before this verl reward worker joined the run"
 
 _JOIN: concurrent.futures.Future | None = None
 _LOCK = threading.Lock()
@@ -138,19 +140,17 @@ async def get_reward_run() -> Any:
     started = guard(start_join)
     if started is None:
         return None
-    if started.done():
-        return started.result()
-    try:
-        return await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(started)), JOIN_WAIT_SECONDS)
-    except asyncio.TimeoutError:
-        return None
+    return await wait_for_join(started, JOIN_WAIT_SECONDS, unrecorded=UNJOINED_SCORE)
 
 
 def _join_run(started: concurrent.futures.Future) -> None:
     try:
         from probe.sdk.run.samples import attach_producer
 
-        started.set_result(attach_producer(REWARD_PRODUCER, should_sample_hardware=False, should_capture_logs=False))
+        run = attach_producer(REWARD_PRODUCER, should_sample_hardware=False, should_capture_logs=False,
+                              should_wait_for_server=False)  # N2: a slow server never leaves it unjoined
+        bind_joined(run)
+        started.set_result(run)
     except Exception as exc:  # noqa: BLE001 -- fail open: rewards score with nothing attached
         logger.warning("Probe could not join this verl reward worker to the run; its rewards attach no files: %s", exc)
         started.set_result(None)

@@ -71,6 +71,8 @@ enum RulesCommand {
     Run(RunArgs),
     /// Map the files of a project: imports, definitions and their members, with line numbers.
     Outline(OutlineArgs),
+    /// Verify that rule fixes produce valid code and converge in memory.
+    VerifyFixes(crate::verify_fixes::Args),
 }
 
 #[derive(Debug, clap::Args)]
@@ -146,6 +148,10 @@ struct CheckArgs {
     format: Option<CheckFormat>,
     #[command(flatten)]
     fixes: FixArgs,
+    /// Apply workspace Python codemods across local callers after single-file fixes.
+    /// Requires --fix and --unsafe-fixes.
+    #[arg(long, requires_all = ["fix", "unsafe_fixes"], conflicts_with = "review")]
+    workspace: bool,
     /// Run only this package or rule, as `pandas`, `chained-assignment` or
     /// `pandas/chained-assignment`. Repeat it to name several.
     #[arg(long = "rule", value_name = "NAME")]
@@ -230,6 +236,10 @@ enum Cmd {
   xpd check . --fix --unsafe-fixes")]
     #[command(visible_alias = "scan")]
     Check(CheckArgs),
+    /// Apply Ruff, xpd and ty fixes, then format the changed Python files.
+    Fix(crate::fix_driver::FixOptions),
+    /// Apply safe fixes and report remaining warnings and errors after a Python edit.
+    Hook,
     /// Profile a data file (csv, parquet, feather, json, xlsx). Needs pandas.
     Profile {
         /// The data file.
@@ -378,7 +388,12 @@ pub fn run() -> ExitCode {
     let cli = Cli::parse();
     if uses_thread_pool(&cli.cmd) {
         let requested_jobs = match &cli.cmd {
+            Cmd::Rules(RulesOptions {
+                command: Some(RulesCommand::VerifyFixes(args)),
+                ..
+            }) => args.jobs,
             Cmd::Check(args) => args.jobs,
+            Cmd::Fix(args) => args.jobs,
             Cmd::Audit(args) => args.jobs,
             _ => None,
         };
@@ -389,6 +404,11 @@ pub fn run() -> ExitCode {
     }
     match cli.cmd {
         Cmd::Check(args) => command_result(check(args, default_format)),
+        Cmd::Fix(args) => command_result(crate::fix_driver::run(&args, default_format)),
+        Cmd::Hook => {
+            crate::hook::run();
+            ExitCode::SUCCESS
+        }
         Cmd::Find(args) => unit_result(find(args)),
         Cmd::Api {
             name,
@@ -605,6 +625,7 @@ fn rules(options: RulesOptions, default: Format) -> Result<ExitCode> {
         Some(RulesCommand::Test(options)) => return crate::cases::run(&options),
         Some(RulesCommand::Run(args)) => return args.run(),
         Some(RulesCommand::Outline(args)) => return args.run(),
+        Some(RulesCommand::VerifyFixes(args)) => return args.run(default),
         None => {}
     }
     let format = format.unwrap_or(default);
@@ -685,6 +706,7 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
         fail_on,
         config,
         category_summary,
+        workspace: workspace_fixes,
         jobs: _,
     } = args;
     let format = format.unwrap_or(match default_format {
@@ -701,11 +723,33 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
     } else {
         FixMode::Apply(fix.then_some(allowed))
     };
-    let workspace = Workspace::open(
-        std::env::current_dir()?,
-        config.as_deref(),
-        &Filters { rules, severity },
-    )?;
+    let root = std::env::current_dir()?;
+    let filters = Filters { rules, severity };
+    let (workspace, report) = match fixes {
+        FixMode::Apply(fix) => {
+            let (workspace, scanned) =
+                Workspace::scan_check_with_fix(root, config.as_deref(), &filters, &paths, fix)?;
+            let report = if workspace_fixes {
+                workspace.fix_workspace(&paths, scanned.fixed)?
+            } else {
+                let count = scanned.fixed;
+                workspace.check_report(scanned, count)?
+            };
+            (workspace, report)
+        }
+        FixMode::Review(allowed) => {
+            let (workspace, scanned) = Workspace::scan_check_with_review(
+                root,
+                config.as_deref(),
+                &filters,
+                &paths,
+                allowed,
+            )?;
+            let count = scanned.fixed;
+            let report = workspace.check_report(scanned, count)?;
+            (workspace, report)
+        }
+    };
     let policy = category_summary
         .then(|| {
             catalog::load_categories(
@@ -717,7 +761,6 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
             )
         })
         .transpose()?;
-    let report = workspace.check(&paths, fixes)?;
     match format {
         CheckFormat::Json => println!("{}", report.to_json(allowed)),
         CheckFormat::Sarif => println!("{}", report.sarif()),
@@ -734,19 +777,7 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
         }
     }
     if let Some(policy) = policy {
-        let mut counts = std::collections::BTreeMap::new();
-        for issue in &report.issues {
-            for category in issue.category.resolve(&policy, &issue.id) {
-                *counts.entry(category).or_insert(0) += 1;
-            }
-        }
-        eprintln!(
-            "xpd: {} remaining issues by category (categories can overlap)",
-            report.issues.len()
-        );
-        for (category, count) in counts {
-            eprintln!("  {category}: {count}");
-        }
+        print_category_summary(&policy, &report);
     }
     if report.skipped > 0 {
         Ok(ExitCode::from(CHECK_FAILED))
@@ -754,6 +785,22 @@ fn check(args: CheckArgs, default_format: Format) -> Result<ExitCode> {
         Ok(ExitCode::FAILURE)
     } else {
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+fn print_category_summary(policy: &crate::category::Categories, report: &crate::report::Report) {
+    let mut counts = std::collections::BTreeMap::new();
+    for issue in &report.issues {
+        for category in issue.category.resolve(policy, &issue.id) {
+            *counts.entry(category).or_insert(0) += 1;
+        }
+    }
+    eprintln!(
+        "xpd: {} remaining issues by category (categories can overlap)",
+        report.issues.len()
+    );
+    for (category, count) in counts {
+        eprintln!("  {category}: {count}");
     }
 }
 
@@ -1098,6 +1145,8 @@ fn check_ranking(index: Option<&std::path::Path>, path: &std::path::Path) -> Res
 fn uses_thread_pool(cmd: &Cmd) -> bool {
     match cmd {
         Cmd::Check(_)
+        | Cmd::Fix(_)
+        | Cmd::Hook
         | Cmd::Audit(_)
         | Cmd::Present(_)
         | Cmd::Charts(_)

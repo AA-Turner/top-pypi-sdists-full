@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 
 class CliCreateSessionParams(TypedDict, total=False):
@@ -13,6 +13,8 @@ class CliCreateSessionParams(TypedDict, total=False):
     "Key scope.\n\n'project' (default) returns a project-level API key; 'user' returns a user-level\nAPI key valid across projects."
     source: str
     "Free-form string describing the source, e.g. 'Johns MacBook (darwin, v1.2.3)'"
+    code_challenge: NotRequired[str]
+    code_challenge_method: NotRequired[Literal["S256"]]
 
 
 __all__ = [

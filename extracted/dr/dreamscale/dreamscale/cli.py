@@ -363,6 +363,11 @@ class SimTransport(StrEnum):
     relay = "relay"
 
 
+class ImageCache(StrEnum):
+    jpeg = "jpeg"
+    png = "png"
+
+
 app = typer.Typer(
     add_completion=False,
     context_settings=_CONTEXT_SETTINGS,
@@ -875,6 +880,7 @@ def sim(
         BENCHMARK_LABELS,
         BENCHMARK_MODELS,
         default_task_horizon,
+        libero_runner,
         validate_selection,
     )
 
@@ -918,12 +924,11 @@ def sim(
         from dreamscale import errors
 
         _ensure_extras(["sim"], label="LIBERO", setup_command=errors.COMMAND_SIM)
-    from dreamscale.sim.isaac_libero import is_isaac_libero
-    from dreamscale.sim.sana_libero import is_sana_libero
     from dreamscale.sim.sim_arm import _sim_contract, run_sim
-    from dreamscale.sim.verne_libero import is_verne_libero
 
-    if sim_mode is not None and not (benchmark == "libero" and is_sana_libero(model)):
+    runner = libero_runner(model) if benchmark == "libero" else None
+    default_mode = runner.default_mode if runner is not None else None
+    if sim_mode is not None and default_mode is None:
         raise typer.BadParameter(f"--mode doesn't apply to {model} on {benchmark}",
                                  param_hint="--mode")
     if sim_mode not in (None, "sync", "async"):
@@ -932,35 +937,12 @@ def sim(
 
     def run_one(pick, root: Path | None):
         """One task (MolmoSpaces: its selection of episodes); returns the runner's result."""
-        if benchmark == "libero" and is_sana_libero(model):
-            # SANA-Robot-AR LIBERO: the authors' loop on an episode its unit keeps, its absolute
-            # end-effector targets through LIBERO's controller, sync or async (memory RTC).
-            from dreamscale.sim.sana_libero import run_sana_libero
-
-            return run_sana_libero(
-                model=model, task_suite=pick.suite, task_id=pick.task, task_seed=task_seed,
-                mode=sim_mode or "sync", max_steps=libero_steps, region=region,
-                json_output=non_interactive, output_root=root, view=view,
-            )
-        if benchmark == "libero" and is_verne_libero(model):
-            # Verne V0.5 LIBERO (a catalog model on Verne deployments): upstream's own loop,
-            # its 30 Hz poses driving LIBERO's 20 Hz OSC_POSE controller.
-            from dreamscale.sim.verne_libero import run_verne_libero
-
-            return run_verne_libero(
-                model=model, task_suite=pick.suite, task_id=pick.task, task_seed=task_seed,
-                max_steps=libero_steps, region=region, real_time=True,
-                json_output=non_interactive, output_root=root, view=view,
-            )
-        if benchmark == "libero" and is_isaac_libero(model):
-            # Isaac 0.5 LIBERO (a catalog model on Isaac 0.5 deployments): Perceptron's
-            # protocol, a synchronous chunk of 10 planned, 8 played, at LIBERO's 20 Hz.
-            from dreamscale.sim.isaac_libero import run_isaac_libero
-
-            return run_isaac_libero(
+        if runner is not None:
+            return runner.run(
                 model=model, task_suite=pick.suite, task_id=pick.task, task_seed=task_seed,
                 max_steps=libero_steps, region=region, json_output=non_interactive,
                 output_root=root, view=view,
+                **({"mode": sim_mode or default_mode} if default_mode is not None else {}),
             )
         if benchmark == "abc":
             # The YAM robot's simulator: the robot's own session and run loop (sim/abc.py),
@@ -1288,6 +1270,12 @@ def deployments_create(
     token_length: int | None = typer.Option(
         None, "--token-length", help="π0.5: prompt length in tokens (default 200)."
     ),
+    image_resize: str | None = typer.Option(
+        None, "--image-resize", help="Override frame resizing: letterbox224 or center_crop224.",
+    ),
+    clip_state: bool | None = typer.Option(
+        None, "--clip-state/--no-clip-state", help="Override normalized state clipping.",
+    ),
     no_state_in_prompt: bool = typer.Option(
         False, "--no-state-in-prompt", help="π0.5: the checkpoint was trained without the "
         "state in its prompt."
@@ -1386,6 +1374,8 @@ def deployments_create(
         "image_size": image_size, "action_dim": action_dim, "state_dim": state_dim,
         "chunk": chunk, "dataset": dataset, "context": context, "path": path,
         "horizon": horizon, "executed": executed, "token_length": token_length,
+        **({"image_resize": image_resize} if image_resize is not None else {}),
+        **({"clip_state": clip_state} if clip_state is not None else {}),
         "no_state_in_prompt": no_state_in_prompt or None, "delta_mask": delta_mask, "rtc": rtc,
         "rtc_max_delay": rtc_max_delay, "gripper_range": gripper_range or None,
         "asset_id": asset_id, "joint_frame": joint_frame, "tag": tag,
@@ -1794,10 +1784,17 @@ def train_create(
         False, "--json", help="Print the run (with --quote: the quote) as JSON."
     ),
     no_clean: bool = typer.Option(
-        False, "--no-clean", help="Train every episode as recorded: no auto-clean (it cuts out "
-        "faulty stretches, trims idle starts and ends, and drops episodes that can't be trained "
-        "on)."
+        False, "--no-clean", help="Skip heuristic cleaning and idle trimming (structural checks "
+        "for NaN, corrupt videos, and broken timestamps still run)."
     ),
+    allow_high_drop_rate: bool = typer.Option(
+        False, "--allow-high-drop-rate", help="Proceed with training even if auto-clean removes "
+        "more than 30% of episodes or 40% of frames."
+    ),
+    image_cache: Annotated[ImageCache, typer.Option(
+        "--image-cache",
+        help="Cache training images as lossless PNG on supported bases (uses more storage).",
+    )] = ImageCache.jpeg,
     learning_rate: float | None = typer.Option(
         None, "--learning-rate", min=0, max=0.01,
         help="Peak learning rate. Default: the recipe's for the batch (continuing from one of "
@@ -1821,8 +1818,33 @@ def train_create(
         "(at most 20 a run; the last step always saves). Default: 5 a run.",
     ),
     prompt: str | None = typer.Option(None, "--prompt", hidden=True),
+    obs_hz: float | None = typer.Option(
+        None, "--obs-hz", help="Observation rate in Hz, up to the recorded rate (default: 10).",
+    ),
+    image_resize: str | None = typer.Option(
+        None, "--image-resize", help="Frame resize: letterbox224 (default) or center_crop224.",
+    ),
+    clip_state: bool | None = typer.Option(
+        None, "--clip-state/--no-clip-state", help="Clip normalized state values (default: off).",
+    ),
+    state_dropout: float | None = typer.Option(
+        None, "--state-dropout", help="Probability of omitting the state, from 0 to below 1.",
+    ),
+    aug_rotation: bool | None = typer.Option(
+        None, "--aug-rotation/--no-aug-rotation", help="Use rotation augmentation (default: on).",
+    ),
+    weight_decay: float | None = typer.Option(
+        None, "--weight-decay", help="Nonnegative optimizer weight decay (default: 1e-10).",
+    ),
+    ema_decay: str | None = typer.Option(
+        None, "--ema-decay", help="Moving-average decay in [0, 1), or none (default: 0.99).",
+    ),
+    seed: int | None = typer.Option(None, "--seed", help="Random seed (default: 0)."),
     no_hardware_check: bool = typer.Option(False, "--no-hardware-check", hidden=True),
-    no_trim_idle: bool = typer.Option(False, "--no-trim-idle", hidden=True),
+    no_trim_idle: bool = typer.Option(
+        False, "--no-trim-idle", help="Keep idle starts and ends of episodes while still running "
+        "auto-clean."
+    ),
     state: str | None = typer.Option(
         None, "--state", help="The state's columns, joined in order (a+b). Default: "
         "observation.state."
@@ -1865,6 +1887,8 @@ def train_create(
     ),
 ) -> None:
     """Quote and fine-tune a base model on a dataset (one confirm)."""
+    from dreamscale_core.training_inputs import TrainingOptions
+
     from dreamscale import errors
     from dreamscale.train_cmd import run_create
     from dreamscale.trainings import parse_inputs, parse_mapping, upload_first
@@ -1898,12 +1922,30 @@ def train_create(
     no_hardware_check = no_hardware_check or no_clean  # the older, hidden spelling
     no_trim_idle = no_trim_idle or no_clean
     inputs = _run_train(parse_inputs, specs=run_input) if run_input else None
+    training_options = {key: value for key, value in {
+        "obs_hz": obs_hz, "image_resize": image_resize,
+        "clip_state": clip_state, "state_dropout": state_dropout, "aug_rotation": aug_rotation,
+        "weight_decay": weight_decay, "seed": seed,
+    }.items() if value is not None}
+    if ema_decay is not None:
+        try:
+            training_options["ema_decay"] = (
+                None if ema_decay.lower() == "none" else float(ema_decay)
+            )
+        except ValueError:
+            raise typer.BadParameter("use a decay in [0, 1), or none",
+                                     param_hint="--ema-decay") from None
+    try:
+        TrainingOptions.model_validate(training_options)
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
     run = _run_train(
         run_create, dataset=dataset[0] if len(dataset) == 1 else dataset, base=base,
         steps=steps, max_usd=max_usd,
         rtc=_rtc_choice(rtc, no_rtc),
         name=name, hf_token=hf_token, learning_rate=learning_rate, prompt=prompt,
-        hardware_check=not no_hardware_check, trim_idle=not no_trim_idle, yes=yes,
+        hardware_check=not no_hardware_check, trim_idle=not no_trim_idle,
+        allow_high_drop_rate=allow_high_drop_rate, yes=yes,
         wait=not no_wait, json_output=json_output, quote_only=quote, eval_fraction=eval_fraction,
         mapping=_run_train(
             parse_mapping, state=state, action=action, cameras=camera, weight=sample_weight,
@@ -1912,9 +1954,38 @@ def train_create(
         inputs=inputs,
         base_step=base_step, normalization=normalization, batch_size=batch_size,
         warmup_steps=warmup_steps, lr_schedule=schedule, checkpoint_every=checkpoint_every,
+        image_cache=image_cache.value,
+        **({"training_options": training_options} if training_options else {}),
     )
     if run.get("status") == "failed":
         raise typer.Exit(code=1)
+
+
+@datasets_app.command("check")
+def datasets_check(
+    folder: str = typer.Argument(..., help="The LeRobot dataset's root folder."),
+    no_clean: bool = typer.Option(
+        False, "--no-clean", help="Only run structural integrity checks (skip heuristic cleaning)."
+    ),
+    no_trim_idle: bool = typer.Option(
+        False, "--no-trim-idle", help="Keep idle starts and ends of episodes."
+    ),
+    allow_high_drop_rate: bool = typer.Option(
+        False, "--allow-high-drop-rate", help="Suppress the >30% episode / >40% frame tripwire."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print the check report as JSON."),
+) -> None:
+    """Check a local LeRobot folder with auto-clean before uploading or training."""
+    from dreamscale.datasets_cmd import run_check
+
+    _run_train(
+        run_check,
+        folder=folder,
+        hardware_check=not no_clean,
+        trim_idle=not (no_trim_idle or no_clean),
+        allow_high_drop_rate=allow_high_drop_rate,
+        json_output=json_output,
+    )
 
 
 @datasets_app.command("upload")

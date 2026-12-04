@@ -59,6 +59,7 @@ DOCS_BUILD_MODULES = (
     "sphinx_autodoc_typehints",
     "sphinx_copybutton",
     "sphinx_design",
+    "sphinx_sitemap",
     "sphinxcontrib.mermaid",
     "sphinxext.opengraph",
 )
@@ -87,9 +88,9 @@ pytestmark = [
         not all(map(importable, DOCS_BUILD_MODULES)),
         reason="needs the docs dependency group to build the docs",
     ),
-    # Sphinx crashes with a FileNotFoundError on searchindex.js.tmp when
-    # concurrent builds share the same output directory (sphinx-doc/sphinx#13702).
-    # Force all tests in this module onto a single xdist worker.
+    # Keep the tests of this module on one xdist worker, which then reads a single
+    # build. With pytest 9.2.0 and pytest-xdist 3.8.0 the grouping has no effect
+    # (pytest-dev/pytest-xdist#1407), so built_docs also serializes the build.
     pytest.mark.xdist_group("sphinx"),
 ]
 
@@ -102,24 +103,35 @@ DOCS_HTML_DIR = Path(__file__).parent.parent / "docs" / "_build"
 # entry to re-arm anchor checks the day its module joins the documentation.
 UNRENDERED_MODULES = frozenset((
     "extra_platforms/__main__.py",
+    "extra_platforms/_deprecated.py",
     "extra_platforms/_docs.py",
     "extra_platforms/_process_tree.py",
 ))
 
 
 @pytest.fixture(scope="module")
-def built_docs() -> Path:
+def built_docs(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Ensure the documentation is built and return the path to the HTML directory.
 
-    This fixture builds the documentation if it doesn't exist or is outdated.
+    Builds the documentation when no build exists yet. Each xdist worker takes an
+    exclusive lock first, so one builds while the others wait for its result:
+    Sphinx crashes with a `FileNotFoundError` on `searchindex.js.tmp` when
+    concurrent builds share one output directory
+    ([sphinx-doc/sphinx#13702](https://github.com/sphinx-doc/sphinx/issues/13702)).
     """
-    if not DOCS_HTML_DIR.exists():
-        # Build the documentation with the interpreter the module gate checked.
-        subprocess.run(
-            [sys.executable, "-m", "sphinx", "-b", "html", "./docs", "./docs/_build"],
-            check=True,
-            cwd=Path(__file__).parent.parent,
-        )
+    # POSIX only, like the Linux runs of this module.
+    fcntl = pytest.importorskip("fcntl")
+    # The parent of a worker's base directory is shared by all the workers.
+    lock_path = tmp_path_factory.getbasetemp().parent / "sphinx-build.lock"
+    with lock_path.open("w", encoding="UTF-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not DOCS_HTML_DIR.exists():
+            # Build the documentation with the interpreter the module gate checked.
+            subprocess.run(
+                [sys.executable, "-m", "sphinx", "-b", "html", "./docs", DOCS_HTML_DIR],
+                check=True,
+                cwd=Path(__file__).parent.parent,
+            )
     return DOCS_HTML_DIR
 
 
@@ -313,8 +325,8 @@ def get_expected_page_for_symbol(role: str, symbol: str) -> str:
     if role == "func" and (symbol_clean.startswith(("is_", "current_"))):
         return "detection.html"
 
-    # Cache management functions go to detection.html
-    if role == "func" and symbol_clean == "invalidate_caches":
+    # Cache management and the machine architecture go to detection.html.
+    if role == "func" and symbol_clean in ("invalidate_caches", "machine_architecture"):
         return "detection.html"
 
     # Platform information helpers are documented in platforms.html, next to
@@ -326,6 +338,7 @@ def get_expected_page_for_symbol(role: str, symbol: str) -> str:
         "linux_info",
         "macos_info",
         "os_release_id",
+        "webos_info",
         "windows_info",
     ):
         return "platforms.html"
@@ -334,6 +347,11 @@ def get_expected_page_for_symbol(role: str, symbol: str) -> str:
     # examples.
     if role == "func" and symbol_clean == "shell_from_path":
         return "shells.html"
+
+    # The type of nested trait and group references goes to groups.html, next to
+    # the operations that accept it.
+    if symbol_clean == "NestedReferences":
+        return "groups.html"
 
     # Trait and group operations functions go to groups.html
     if role == "func" and symbol_clean in (
@@ -722,6 +740,7 @@ def test_all_crossreferences_point_to_correct_pages(
             "shlex.",
             "subprocess.",
             "sys.",
+            "sysconfig.",
             "types.",
             "typing.",
         ))
@@ -914,11 +933,11 @@ def test_no_links_to_generic_api_page(built_docs, page):
 def test_generic_api_page_no_stolen_targets(built_docs):
     """The extra_platforms.html page steals no target from a specialized page.
 
-    The ``docs/extra_platforms.md`` page uses ``:noindex:`` and ``:no-members:``
+    The ``docs/extra_platforms.md`` page uses ``:no-index:`` and ``:no-members:``
     on all submodule ``automodule`` directives to prevent members documented
     in specialized pages from appearing on the generic page. This test checks
     both anchors (``id=``) and rendered member signatures (``sig-name``) to
-    catch leaks even when ``:noindex:`` suppresses the anchor.
+    catch leaks even when ``:no-index:`` suppresses the anchor.
     """
     html = read_html(built_docs, "extra_platforms.html")
 
@@ -956,7 +975,7 @@ def test_generic_api_page_no_stolen_targets(built_docs):
     )
 
     # Check 2: No rendered member signatures from submodule automodules.
-    # With :noindex:, Sphinx omits the id= attribute but still renders
+    # With :no-index:, Sphinx omits the id= attribute but still renders
     # visible content. Detect leaked members by their sig-name spans.
     sig_pattern = (
         r'<span class="sig-prename descclassname">'

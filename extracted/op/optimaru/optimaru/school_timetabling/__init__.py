@@ -53,6 +53,7 @@ from .constraints import (
     Constraint,
     CourseMaxPeriodsPerDayCost,
     DisallowedSlotCost,
+    DisruptionCost,
     FixedSlotsCost,
     NonPreferredPeriodCost,
     ParallelGroupsCost,
@@ -76,7 +77,7 @@ from .convert import (
     inject_solution,
     selection_weights,
 )
-from .models import _picks_only, parameter_uses, solve_request, with_initial_solution
+from .models import _picks_only, disruption, parameter_uses, solve_request, with_initial_solution
 
 # The canonical domain, re-exported from the compiled `_core.canon` submodule.
 CONSTRAINT_NAMES = canon.CONSTRAINT_NAMES
@@ -92,6 +93,8 @@ prepare = canon.prepare
 #: ``{name: {costs, weight, exponent, hard, global, level, reward,
 #: level_flippable, name, label}}``, in list_constraints() order.
 constraint_costs = canon.constraint_costs
+explain_placements = canon.explain_placements
+recommend_placements = canon.recommend_placements
 # The settings by stage of the solve (optimaru._config): config.stop, config.cost, ...
 SolverConfig = _grouped(canon.SolverConfig, module=__name__)
 del canon
@@ -109,6 +112,7 @@ __all__ = [
     "CourseMaxPeriodsPerDayCost",
     "DecomposedCalculator",
     "DisallowedSlotCost",
+    "DisruptionCost",
     "FixedSlotsCost",
     "Lesson",
     "NonPreferredPeriodCost",
@@ -133,12 +137,15 @@ __all__ = [
     "convert_problem",
     "convert_solution",
     "default_calculator",
+    "disruption",
+    "explain_placements",
     "get_constraints",
     "inject_solution",
     "list_constraints",
     "parameter_uses",
     "prepare",
     "quickstart",
+    "recommend_placements",
     "selection_weights",
     "solve",
     "solve_request",

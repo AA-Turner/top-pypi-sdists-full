@@ -320,9 +320,19 @@ class DashboardCapture:
         self._thread.start()
 
     def close(self, timeout: float = 5):
+        """Stop the worker after its final export; one that has not finished in ``timeout`` s keeps its dumps and
+        cursors, and the warning names the command that publishes them (I2). True when it finished."""
         self._stop.set()
         self._thread.join(timeout)
-        return not self._thread.is_alive()
+        if self._thread.is_alive():
+            logger.warning("Probe's Miles dashboard export did not finish in %.0f s; its dumps are kept. Publish "
+                           "them with: %s", timeout, self.get_repair_command())
+            return False
+        return True
+
+    def get_repair_command(self) -> str:
+        """The command that publishes what this export kept (`main` below)."""
+        return f"python -m probe.integrations.miles.dashboard --run {self.run_id} --dump-details {self.dump_dir}"
 
     def _run_loop(self):
         from probe.sdk import Client, Run
@@ -354,8 +364,8 @@ class DashboardCapture:
                             publisher.sync_once()
                     except Exception:
                         logger.warning(
-                            "Final Miles dashboard export is pending; rerun the dashboard repair command to publish retained dumps",
-                            exc_info=True,
+                            "Final Miles dashboard export is pending; publish the retained dumps with: %s",
+                            self.get_repair_command(), exc_info=True,
                         )
                     break
         finally:

@@ -39,6 +39,9 @@ class WebSocketTimeoutException(WebSocketException):
 class WebSocketConnectionClosedException(WebSocketException):
     pass
 
+class WebSocketNormalClosureException(WebSocketConnectionClosedException):
+    pass
+
 class WebSocket(object):
     """
     Minimal RFC 6455 client exposing the websocket-client subset used by sqlmap: settimeout(), connect(),
@@ -58,7 +61,7 @@ class WebSocket(object):
         if self.sock is not None:
             self.sock.settimeout(timeout)
 
-    def connect(self, url, header=None, cookie=None):
+    def connect(self, url, header=None, cookie=None, hostHeader=None):
         parts = _urllib.parse.urlsplit(url)
         secure = parts.scheme == "wss"
         host = parts.hostname
@@ -73,8 +76,10 @@ class WebSocket(object):
         self.sock.settimeout(self._timeout)
 
         hostport = "[%s]" % host if ":" in host else host       # bracket IPv6 literals
-        if port not in (80, 443):
+        if port != (443 if secure else 80):    # Note: only the scheme's own default port gets omitted
             hostport = "%s:%d" % (hostport, port)
+        if hostHeader is not None:
+            hostport = getText(hostHeader)
 
         key = getText(base64.b64encode(os.urandom(16)))
         lines = ["GET %s HTTP/1.1" % resource,
@@ -157,10 +162,14 @@ class WebSocket(object):
 
     def recv(self):
         data = bytearray()
+        receivedFragment = False
         while True:
             fin, opcode, payload = self._recvFrame()
             if opcode == OPCODE_CLOSE:
                 self._closed = True
+                normal = not payload or (len(payload) >= 2 and struct.unpack("!H", bytes(payload[:2]))[0] in (1000, 1001))
+                if normal and not receivedFragment:
+                    raise WebSocketNormalClosureException("WebSocket connection closed")
                 raise WebSocketConnectionClosedException("WebSocket connection closed")
             elif opcode == OPCODE_PING:
                 self._sendFrame(bytes(payload), OPCODE_PONG)
@@ -169,6 +178,7 @@ class WebSocket(object):
                 continue
 
             data += payload
+            receivedFragment = True
             if fin:
                 break
 

@@ -30,6 +30,9 @@ class EvalLiveSummary(BaseModel):
   cancelled_rollouts: int
   """Attempts whose cancellation is complete."""
 
+  timed_out_rollouts: int | None = None
+  """Attempts with a recorded TIMEOUT ending. Includes timeouts counted as scored."""
+
   provisional_reward_mean: float | None
   """Mean of the scored attempts; null before the first score."""
 

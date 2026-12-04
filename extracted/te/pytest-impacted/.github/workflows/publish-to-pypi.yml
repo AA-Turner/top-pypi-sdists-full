@@ -3,7 +3,21 @@ name: Publish to PyPI
 permissions:
   contents: read
 
-on: push
+# Builds on every pull request (the `build` job is a required check) and on pushes to main and tags; publishes only
+# from a tag push, through the pypi and testpypi environments, which accept only version tags.
+on:
+  push:
+    branches: [ "main" ]
+    tags: [ "**" ]
+  # Every base, a fork's pull request included, as in CI. Never `push` to every branch: a same-repo pull request then
+  # built twice, and a fork's not at all.
+  pull_request:
+
+# A new commit pushed to a pull request cancels the runs for its previous one. Every other event groups by its own run
+# ID, so no run on main, a tag or the schedule is ever cancelled or kept waiting.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -21,6 +35,14 @@ jobs:
         python3 -m pip install build --user
     - name: Build a binary wheel and a source tarball
       run: python3 -m build
+    - name: Check the wheel holds only the plugin's package
+      # Anything else lands at the top of site-packages for every user: a `tests` package there shadows a project's
+      # own `tests/` without an `__init__.py` (pyproject.toml's packages.find).
+      run: >-
+        python3 -c "import sys, zipfile;
+        tops = {name.split('/')[0] for name in zipfile.ZipFile(sys.argv[1]).namelist()};
+        extra = sorted(top for top in tops if top != 'pytest_impacted' and not top.endswith('.dist-info'));
+        sys.exit(f'the wheel ships {extra}' if extra else 0)" dist/*.whl
     - name: Smoke-test the wheel
       # Installed alone in a fresh environment, it must select the one test an edit impacts, before it can reach
       # PyPI: a wheel missing a module or a dependency would fail every user's run.

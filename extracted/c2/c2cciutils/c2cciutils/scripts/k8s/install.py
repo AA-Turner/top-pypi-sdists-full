@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
+# Copyright (c) 2020-2026, Camptocamp SA
 
 import argparse
 import subprocess  # nosec
 import sys
 
+import applications_download
+
 import c2cciutils
 import c2cciutils.configuration
-import c2cciutils.scripts.download_applications
 
 
 def _print(message: str) -> None:
@@ -22,7 +24,8 @@ def main() -> None:
     config = c2cciutils.get_config()
 
     _print("::group::Install")
-    c2cciutils.scripts.download_applications.download_c2cciutils_applications("k3d-io/k3d")
+    apps = applications_download.Applications()
+    apps.install("k3d-io/k3d")
     _print("::endgroup::")
 
     _print("::group::Create cluster")
@@ -31,7 +34,7 @@ def main() -> None:
         .get("k3d", {})
         .get("install-commands", c2cciutils.configuration.K3D_INSTALL_COMMANDS_DEFAULT)
     ):
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True)  # noqa: S603
     _print("::endgroup::")
 
 

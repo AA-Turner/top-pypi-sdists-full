@@ -59,6 +59,27 @@ class UsersApiMock:
         self.mock_list_user_requests = MagicMock()
         self.mock_list_user_resource_access_info = MagicMock()
         self.mock_list_users = MagicMock()
+        self.mock_patch_challenge_method = MagicMock()
+        self.mock_patch_challenge_method_merge = MagicMock()
+        self.mock_patch_challenge_method_json = MagicMock()
+        self.mock_patch_org_upstream_user_identity = MagicMock()
+        self.mock_patch_org_upstream_user_identity_merge = MagicMock()
+        self.mock_patch_org_upstream_user_identity_json = MagicMock()
+        self.mock_patch_service_account = MagicMock()
+        self.mock_patch_service_account_merge = MagicMock()
+        self.mock_patch_service_account_json = MagicMock()
+        self.mock_patch_upstream_user_identity = MagicMock()
+        self.mock_patch_upstream_user_identity_merge = MagicMock()
+        self.mock_patch_upstream_user_identity_json = MagicMock()
+        self.mock_patch_user = MagicMock()
+        self.mock_patch_user_merge = MagicMock()
+        self.mock_patch_user_json = MagicMock()
+        self.mock_patch_user_metadata = MagicMock()
+        self.mock_patch_user_metadata_merge = MagicMock()
+        self.mock_patch_user_metadata_json = MagicMock()
+        self.mock_patch_user_request = MagicMock()
+        self.mock_patch_user_request_merge = MagicMock()
+        self.mock_patch_user_request_json = MagicMock()
         self.mock_replace_challenge_method = MagicMock()
         self.mock_replace_org_upstream_user_identity = MagicMock()
         self.mock_replace_service_account = MagicMock()
@@ -408,6 +429,132 @@ class UsersApiMock:
         This method mocks the original api UsersApi.list_users with MagicMock.
         """
         return self.mock_list_users(self, *args, **kwargs)
+
+    def patch_challenge_method(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_challenge_method with MagicMock.
+        """
+        return self.mock_patch_challenge_method(self, *args, **kwargs)
+
+    def patch_challenge_method_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_challenge_method_merge with MagicMock.
+        """
+        return self.mock_patch_challenge_method_merge(self, *args, **kwargs)
+
+    def patch_challenge_method_json(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_challenge_method_json with MagicMock.
+        """
+        return self.mock_patch_challenge_method_json(self, *args, **kwargs)
+
+    def patch_org_upstream_user_identity(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_org_upstream_user_identity with MagicMock.
+        """
+        return self.mock_patch_org_upstream_user_identity(self, *args, **kwargs)
+
+    def patch_org_upstream_user_identity_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_org_upstream_user_identity_merge with MagicMock.
+        """
+        return self.mock_patch_org_upstream_user_identity_merge(self, *args, **kwargs)
+
+    def patch_org_upstream_user_identity_json(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_org_upstream_user_identity_json with MagicMock.
+        """
+        return self.mock_patch_org_upstream_user_identity_json(self, *args, **kwargs)
+
+    def patch_service_account(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_service_account with MagicMock.
+        """
+        return self.mock_patch_service_account(self, *args, **kwargs)
+
+    def patch_service_account_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_service_account_merge with MagicMock.
+        """
+        return self.mock_patch_service_account_merge(self, *args, **kwargs)
+
+    def patch_service_account_json(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_service_account_json with MagicMock.
+        """
+        return self.mock_patch_service_account_json(self, *args, **kwargs)
+
+    def patch_upstream_user_identity(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_upstream_user_identity with MagicMock.
+        """
+        return self.mock_patch_upstream_user_identity(self, *args, **kwargs)
+
+    def patch_upstream_user_identity_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_upstream_user_identity_merge with MagicMock.
+        """
+        return self.mock_patch_upstream_user_identity_merge(self, *args, **kwargs)
+
+    def patch_upstream_user_identity_json(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_upstream_user_identity_json with MagicMock.
+        """
+        return self.mock_patch_upstream_user_identity_json(self, *args, **kwargs)
+
+    def patch_user(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user with MagicMock.
+        """
+        return self.mock_patch_user(self, *args, **kwargs)
+
+    def patch_user_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user_merge with MagicMock.
+        """
+        return self.mock_patch_user_merge(self, *args, **kwargs)
+
+    def patch_user_json(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user_json with MagicMock.
+        """
+        return self.mock_patch_user_json(self, *args, **kwargs)
+
+    def patch_user_metadata(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user_metadata with MagicMock.
+        """
+        return self.mock_patch_user_metadata(self, *args, **kwargs)
+
+    def patch_user_metadata_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user_metadata_merge with MagicMock.
+        """
+        return self.mock_patch_user_metadata_merge(self, *args, **kwargs)
+
+    def patch_user_metadata_json(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user_metadata_json with MagicMock.
+        """
+        return self.mock_patch_user_metadata_json(self, *args, **kwargs)
+
+    def patch_user_request(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user_request with MagicMock.
+        """
+        return self.mock_patch_user_request(self, *args, **kwargs)
+
+    def patch_user_request_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user_request_merge with MagicMock.
+        """
+        return self.mock_patch_user_request_merge(self, *args, **kwargs)
+
+    def patch_user_request_json(self, *args, **kwargs):
+        """
+        This method mocks the original api UsersApi.patch_user_request_json with MagicMock.
+        """
+        return self.mock_patch_user_request_json(self, *args, **kwargs)
 
     def replace_challenge_method(self, *args, **kwargs):
         """

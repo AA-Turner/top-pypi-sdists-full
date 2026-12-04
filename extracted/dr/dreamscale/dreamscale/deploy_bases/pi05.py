@@ -21,15 +21,14 @@ from dreamscale_core.pi05_deploy import (
 from dreamscale import errors
 from dreamscale.control import ControlPlaneClient
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     Fact,
-    Rtc,
+    Presentation,
     Session,
     SessionBase,
-    Show,
     cli,
     cmd,
     create_flags,
@@ -94,9 +93,9 @@ def pi05_robot_line(checkpoint: dict) -> str:
     executed, horizon = embodiment.get("executed_actions"), embodiment.get("action_horizon")
     geometry = f"{executed} of {horizon}" if horizon else f"{executed}"
     return (
-        f"{label} · {cmd._widths(embodiment)} · {geometry} actions at "
-        f"{cmd._hz(embodiment.get('action_hz'))} Hz · cameras "
-        f"{cmd._cameras_line(embodiment.get('cameras') or [])} · RTC {_pi05_rtc(checkpoint)}"
+        f"{label} · {cmd.widths_text(embodiment)} · {geometry} actions at "
+        f"{cmd.hz_text(embodiment.get('action_hz'))} Hz · cameras "
+        f"{cmd.cameras_line(embodiment.get('cameras') or [])} · RTC {_pi05_rtc(checkpoint)}"
     )
 
 
@@ -106,7 +105,7 @@ def _pi05_facts(checkpoint: dict) -> list[Fact]:
     geometry = f"executes {executed} of {horizon} actions" if horizon else (
         f"executes {executed} actions"
     )
-    geometry += f" at {cmd._hz(embodiment.get('action_hz'))} Hz"
+    geometry += f" at {cmd.hz_text(embodiment.get('action_hz'))} Hz"
     if embodiment.get("token_length"):
         geometry += f" · prompt {embodiment['token_length']} tokens"
     if embodiment.get("state_in_prompt") is not None:
@@ -114,7 +113,7 @@ def _pi05_facts(checkpoint: dict) -> list[Fact]:
     fmt = checkpoint.get("source_format")
     runs = cmd.non_joint_line(embodiment.get("state_dim"), embodiment.get("action_dim"))
     facts = [
-        Fact("cameras", "cameras", cmd._cameras_line(embodiment.get("cameras") or [])),
+        Fact("cameras", "cameras", cmd.cameras_line(embodiment.get("cameras") or [])),
         Fact("geometry", "geometry", geometry),
         *([Fact("runs", "runs", runs)] if runs else []),
         *([Fact("format", "format", fmt)] if fmt else []),
@@ -141,7 +140,7 @@ def pi05_inspect_lines(found: dict) -> list[str]:
         where = ""
     lines = [f"π0.5 checkpoint ({found.get('format') or 'unknown format'})"
              + (f" in {where}" if where else "")]
-    checkpoints = cmd._checkpoint_paths(found)
+    checkpoints = cmd.checkpoint_paths(found)
     latest = cmd.latest_checkpoint(found)
     if checkpoints:
         lines.append("Checkpoints:")
@@ -166,12 +165,12 @@ def pi05_inspect_lines(found: dict) -> list[str]:
     }
     if detected:
         lines.append("Detected (each editable at create):")
-        width = max(len(cmd._FIELD_LABELS.get(field, field)) for field in detected)
+        width = max(len(cmd.FIELD_LABELS.get(field, field)) for field in detected)
         for field, value in detected.items():
-            label = cmd._FIELD_LABELS.get(field, field)
+            label = cmd.FIELD_LABELS.get(field, field)
             origin = provenance.get(field)
             lines.append(
-                f"  {label:<{width}}  {cmd._field_value(field, value)}"
+                f"  {label:<{width}}  {cmd.field_value(field, value)}"
                 + (f"  ({origin})" if origin else "")
             )
         line = cmd.non_joint_line(detected.get("state_dim"), detected.get("action_dim"))
@@ -186,7 +185,7 @@ def pi05_inspect_lines(found: dict) -> list[str]:
     if "upload" in found:
         lines.append(f"Uploads at create: {cmd.local_checkpoint.describe(found)} (only what the "
                      "build reads)")
-    return lines + cmd._rtc_autofill_lines(found)
+    return lines + cmd.rtc_autofill_lines(found)
 
 
 # The embodiment fields a π0.5 create sends (the control plane's spec keys).
@@ -220,6 +219,8 @@ def build_pi05_embodiment(
     executed: int | None = None,
     token_length: int | None = None,
     state_in_prompt: bool | None = None,
+    image_resize: str | None = None,
+    clip_state: bool | None = None,
     delta_mask: list[bool] | str | None = None,
     asset_id: str | None = None,
     assets: dict | None = None,
@@ -307,6 +308,7 @@ def build_pi05_embodiment(
         "cameras": cameras, "action_hz": hz, "action_horizon": horizon,
         "executed_actions": executed, "token_length": token_length,
         "state_in_prompt": state_in_prompt,
+        "image_resize": image_resize, "clip_state": clip_state,
         "delta_action_mask": None if delta_mask == cmd.CLEAR else delta_mask,
         "asset_id": asset_id,
     }
@@ -355,7 +357,7 @@ def _check_pi05(view: dict) -> None:
 
 async def pi05_base(client_factory: Callable[..., Any]) -> dict:
     """The control plane's π0.5 base descriptor, or a clear error where it has none."""
-    listed = await cmd._call(client_factory, "list_checkpoints", None)
+    listed = await cmd.call_control_plane(client_factory, "list_checkpoints", None)
     for base in listed.get("bases") or []:
         if isinstance(base, dict) and internal_model(str(base.get("id"))) == "pi05":
             return base
@@ -377,6 +379,8 @@ def run_add_pi05(
     executed: int | None = None,
     token_length: int | None = None,
     state_in_prompt: bool | None = None,
+    image_resize: str | None = None,
+    clip_state: bool | None = None,
     delta_mask: list[bool] | str | None = None,
     asset_id: str | None = None,
     rtc: str | None = None,
@@ -394,29 +398,29 @@ def run_add_pi05(
     local folder, which is then uploaded) where it can be, and any flag on top."""
     folder = cmd.local_checkpoint.scan(repo) if cmd.local_checkpoint.is_local_folder(repo) else None
     if folder is not None and (revision is not None or hf_token is not None):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "--revision and --hf-token apply to Hugging Face repos", "drop them for a folder"
         )
     token = cmd.hugging_face.token(hf_token) if folder is None else None
     base = asyncio.run(pi05_base(client_factory))
     regions = base.get("regions")
     if region == cmd.AUTO_REGION:
-        region = cmd._nearest_region(client_factory, list(regions) if regions else None,
+        region = cmd.nearest_offered_region(client_factory, list(regions) if regions else None,
                                      print_fn)
     elif regions and region not in regions:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"π0.5 deployments can't run in {region} yet",
             f"create it in {' or '.join(regions)} with --region",
         )
     if folder is not None:
-        found = cmd._inspect_local(client_factory, folder, print_fn, path=path)
+        found = cmd.inspect_local(client_factory, folder, print_fn, path=path)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME, path=path
         )
-    paths = [c.get("path") for c in cmd._checkpoint_paths(found)]
+    paths = [c.get("path") for c in cmd.checkpoint_paths(found)]
     if path and paths and path not in paths:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{path} is not a checkpoint in {repo}",
             "pass one of --path " + ", ".join(map(str, paths)),
         )
@@ -457,15 +461,16 @@ def run_add_pi05(
             detected_presets=found.get("presets"), lerobot=found.get("format") == "lerobot",
             cameras=cameras, hz=hz, horizon=horizon, executed=executed,
             token_length=token_length, state_in_prompt=state_in_prompt, delta_mask=delta_mask,
+            image_resize=image_resize, clip_state=clip_state,
             asset_id=asset_id, assets=found_assets,
         )
     except ValueError as error:
-        raise cmd._invalid(str(error), "rerun create with the flag named above") from None
+        raise cmd.invalid_deployment(str(error), "rerun create with the flag named above") from None
     detected_rtc = found.get("rtc") or {}
     try:
         method = cmd.parse_rtc(rtc) or detected_rtc.get("method") or "test_time"
     except ValueError as error:
-        raise cmd._invalid(str(error), "use --rtc off, test-time or trained") from None
+        raise cmd.invalid_deployment(str(error), "use --rtc off, test-time or trained") from None
     delay = rtc_max_delay
     if method == "trained" and delay is None:
         delay = detected_rtc.get("max_delay") or None
@@ -473,22 +478,22 @@ def run_add_pi05(
         isinstance(delay, int) and 1 <= delay <= MAX_TRAINED_RTC_DELAY
         and delay < view["action_horizon"]
     ):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "trained RTC needs the maximum delay the checkpoint was trained with",
             f"add --rtc-max-delay N (1-{MAX_TRAINED_RTC_DELAY}), or use --rtc test-time",
         )
     if method != "trained" and rtc_max_delay is not None:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "--rtc-max-delay is the trained RTC's delay", "add --rtc trained, or drop it"
         )
     label = CLI.presets.get(embodiment["preset"], "Custom")
     print_fn(
         f"π0.5 {(found.get('format') or '') + ' ' if found.get('format') else ''}"
         f"checkpoint {source_path or '.'} for {label}: "
-        f"cameras {cmd._cameras_line(view['cameras'])} · "
-        f"{cmd._widths({'state_dim': '?', **view})} · "
+        f"cameras {cmd.cameras_line(view['cameras'])} · "
+        f"{cmd.widths_text({'state_dim': '?', **view})} · "
         f"{view['executed_actions']} of {view['action_horizon']} actions at "
-        f"{cmd._hz(view['action_hz'])} Hz · RTC {cmd.rtc_line(method, delay)}"
+        f"{cmd.hz_text(view['action_hz'])} Hz · RTC {cmd.rtc_line(method, delay)}"
     )
     line = cmd.non_joint_line(view.get("state_dim"), view.get("action_dim"))
     if line:
@@ -497,7 +502,7 @@ def run_add_pi05(
     if folder is not None:
         # Detect said which files the build reads (for this checkpoint): upload just those.
         local = {
-            "upload_id": cmd._upload_checkpoint(client_factory, folder, found, print_fn),
+            "upload_id": cmd.upload_checkpoint(client_factory, folder, found, print_fn),
             "source_format": found.get("format"),
             "shown": str(folder.root),
         }
@@ -537,10 +542,10 @@ def _pi05_runner_model(embodiment: Any, checkpoint_id: str, row: dict,
     preset = cmd.RUNNER_PRESETS.get(embodiment.name)
     if preset is not None and robot == preset:
         return "pi05"
-    if robot is None and cmd._recorded_on(embodiment, cameras, state_dim, action_dim):
+    if robot is None and cmd.recorded_on(embodiment, cameras, state_dim, action_dim):
         return "pi05"
     if embodiment.name in cmd.RECORDED_RUNNERS:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} wasn't fine-tuned on a {embodiment.label} recording",
             f"`dreamscale run {embodiment.name}` runs deployments with "
             f"{embodiment.recording_words}",
@@ -556,7 +561,7 @@ def _pi05_runner_model(embodiment: Any, checkpoint_id: str, row: dict,
             f'drive it from Python: dreamscale.connect("pi0.5", deployment="{checkpoint_id}"), '
             f"with observations from {helper}(…)"
         )
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a π0.5 deployment for {built_for}, not {embodiment.label}",
         fix,
         cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
@@ -570,14 +575,18 @@ def _set_pi05_rtc(row, checkpoint_id, method, max_delay, client_factory, print_f
     if method == "trained":
         max_delay = max_delay or row.get("trained_rtc_max_delay") or None
         if not isinstance(max_delay, int) or not 1 <= max_delay <= MAX_TRAINED_RTC_DELAY:
-            raise cmd._invalid(
+            raise cmd.invalid_deployment(
                 "trained RTC needs the maximum delay the checkpoint was trained with",
                 f"add --max-delay N (1-{MAX_TRAINED_RTC_DELAY})",
             )
     elif max_delay is not None:
-        raise cmd._invalid("--max-delay is the trained RTC's delay", "use it with trained")
+        raise cmd.invalid_deployment(
+            "--max-delay is the trained RTC's delay", "use it with trained",
+        )
     result = asyncio.run(
-        cmd._call(client_factory, "set_deployment_rtc", checkpoint_id, method, max_delay=max_delay)
+        cmd.call_control_plane(
+            client_factory, "set_deployment_rtc", checkpoint_id, method, max_delay=max_delay,
+        )
     )
     print_fn(
         f"{checkpoint_id}: RTC {cmd.rtc_line(method, max_delay)} for new sessions. An idle server "
@@ -605,18 +614,14 @@ async def inspect(client, repo: str, revision: str | None, token: str | None, ba
     return NAME, found
 
 
-def create(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
-           rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
-           region_fallback=None) -> None:
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
     """`deployments create --base pi0.5` (or with no --base): its robot flags are its create
     fields' (create_flags), and --rtc-prefix is refused by name."""
     if rtc_prefix is not None:
         raise cli.typer.BadParameter(f"--rtc-prefix doesn't apply to {BASE.label} deployments.",
                                      param_hint="'--rtc-prefix'")
-    if keep_warm is not None and keep_warm not in cmd.KEEP_WARM_VALUES:
-        raise cli.typer.BadParameter(
-            f"use one of {', '.join(cmd.KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
-        )
+    create_flags.validate_keep_warm(keep_warm)
     robot = create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz,
                                     executed=executed, steps=steps, joint_unit=joint_unit)
     try:
@@ -630,19 +635,21 @@ def create(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit
     delta_mask = robot.get("delta_action_mask")
     if delta_mask is None and "delta_action_mask" in robot:
         delta_mask = cmd.CLEAR
-    result: dict = {}
-    cli._run(
-        lambda **kwargs: result.update(run_add_pi05(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, preset=robot.get("preset"),
-        path=path, cameras=robot.get("cameras"), hz=robot.get("action_hz"),
-        horizon=robot.get("action_horizon"), executed=robot.get("executed_actions"),
-        token_length=robot.get("token_length"), state_in_prompt=robot.get("state_in_prompt"),
-        delta_mask=delta_mask, asset_id=robot.get("asset_id"),
-        rtc=rtc, rtc_max_delay=given.get("rtc_max_delay"), region=region,
-        wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
-    )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "preset": robot.get("preset"),
+        "cameras": robot.get("cameras"),
+        "hz": robot.get("action_hz"),
+        "horizon": robot.get("action_horizon"),
+        "executed": robot.get("executed_actions"),
+        "token_length": robot.get("token_length"),
+        "state_in_prompt": robot.get("state_in_prompt"),
+        **{k: robot[k] for k in ("image_resize", "clip_state") if k in robot},
+        "delta_mask": delta_mask,
+        "asset_id": robot.get("asset_id"),
+        "rtc": rtc,
+        "rtc_max_delay": given.get("rtc_max_delay"),
+        "region": region,
+    }
 
 
 def run_command(deployment: dict) -> str:
@@ -669,23 +676,34 @@ def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> 
 
 
 BASE = DeployBase(
-    family="pi05", name=NAME, label="π0.5", cli=CLI, aliases=("pi05",),
+    family="pi05",
+    name=NAME,
+    label="π0.5",
+    cli=CLI,
+    aliases=("pi05",),
     default=True,
-    create=Create(command=create),
-    show=Show(robot_line=robot_line, facts=_pi05_facts, describe_rtc=_pi05_rtc, lists_rtc=True,
-              row_steps=row_steps),
-    detect=Detect(found_lines=pi05_inspect_lines, inspect=inspect, claims_rows=True),
-    rtc=Rtc(set=set_rtc),
-    session=Session(
-        hooks=SessionBase(
-            "dreamscale.policy.pi05_deployment:SessionDeployment",
-            "dreamscale.policy.pi05_deployment:runtime_contract",
-            "dreamscale.policy.pi05_deployment:control_hz",
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=robot_line,
+            facts=_pi05_facts,
+            describe_rtc=_pi05_rtc,
+            row_steps=row_steps,
+            found_lines=pi05_inspect_lines,
         ),
-        preview_contract=PREVIEW_CONTRACT, unavailable="pi05_deployments_unavailable",
-        robot_presets=PRESET_LAYOUTS, runner=runner, run_command=run_command,
-        # Fine-tunes on a LeRobot recording of these rigs (their cameras keep the recording's
-        # names).
-        robots=("ur", "xarm7", "openarm"),
+        runtime=Session(
+            hooks=SessionBase(
+                "dreamscale.policy.pi05_deployment:SessionDeployment",
+                "dreamscale.policy.pi05_deployment:runtime_contract",
+                "dreamscale.policy.pi05_deployment:control_hz",
+            ),
+            preview_contract=PREVIEW_CONTRACT, unavailable="pi05_deployments_unavailable",
+            robot_presets=PRESET_LAYOUTS, runner=runner, run_command=run_command,
+            # Fine-tunes on a LeRobot recording of these rigs (their cameras keep the recording's
+            # names).
+            robots=("ur", "xarm7", "openarm"),
+        ),
+        checkpoint=CheckpointImport(f"{__name__}:run_add_pi05", _create_options),
+        inspect=inspect,
+        rtc_setter=set_rtc,
     ),
 )

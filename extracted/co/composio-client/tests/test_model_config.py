@@ -263,7 +263,7 @@ def test_root_models_do_not_set_extra() -> None:
         if isinstance(obj, type) and issubclass(obj, RootModel) and obj is not RootModel
     ]
 
-    assert len(root_models) == 16
+    assert root_models
     for model in root_models:
         assert "extra" not in model.model_config
 

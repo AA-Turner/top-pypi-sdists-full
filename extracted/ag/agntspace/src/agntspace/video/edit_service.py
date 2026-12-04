@@ -140,7 +140,8 @@ class VideoEditService:
     # ── upload ────────────────────────────────────────────────────────
 
     async def receive_upload(self, project: dict[str, Any], role: str, filename: str, chunks: AsyncIterator[bytes], *,
-                             declared_size: int | None, replace: bool = False) -> dict[str, Any]:
+                             declared_size: int | None, replace: bool = False,
+                             trust_reason: str | None = None) -> dict[str, Any]:
         """Stream ``chunks`` to a temporary file inside the destination folder,
         hashing as it writes, then rename it into place. Refusals carry a
         catalog reason. A failed upload leaves no partial file."""
@@ -172,7 +173,10 @@ class VideoEditService:
         logical = f"{self.source_dir_logical(project['project'], project['id'])}/{stored_name}"
         if self._writer is not None:
             # The same runtime contract guard + confinement as every vault write.
-            final = confine(self._writer.authorize_stream(logical, contract_action="edit_video"), dest_dir)
+            # A background job that makes the recording itself (VID1-13
+            # narration) passes its trust reason, like the render does.
+            auth = {"trust_reason": trust_reason} if trust_reason else {"contract_action": "edit_video"}
+            final = confine(self._writer.authorize_stream(logical, **auth), dest_dir)
         else:
             final = confine(dest_dir / stored_name, dest_dir)
         tmp = confine(dest_dir / f".{stored_name}.{os.getpid()}.part", dest_dir)

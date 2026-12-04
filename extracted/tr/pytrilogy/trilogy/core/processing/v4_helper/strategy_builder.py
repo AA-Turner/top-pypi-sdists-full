@@ -423,7 +423,8 @@ def _lineage_existence_arg_groups(
 
     A FILTER with a semijoin where is often inlined into the BASIC concept
     that wraps it rather than built as its own node, so the existence arg can
-    live a few lineage hops down."""
+    live a few lineage hops down. A rowset handle's sets are its body's, a
+    statement of their own: the walk stops there."""
     out: list[tuple[BuildConcept, ...]] = []
     visited: set[str] = set()
     stack = list(concepts)
@@ -432,6 +433,8 @@ def _lineage_existence_arg_groups(
         if concept is None or concept.address in visited:
             continue
         visited.add(concept.address)
+        if isinstance(concept.lineage, BuildRowsetItem):
+            continue
         if isinstance(concept.lineage, BuildFilterItem):
             out.extend(concept.lineage.where.existence_arguments or ())
         # A BASIC concept whose lineage is (or wraps) a membership comparison
@@ -507,14 +510,6 @@ class _CleanFeederCache:
             c.is_aggregate for where in self._conditions for c in where.row_arguments
         )
 
-    def in_where(self, addresses: set[str]) -> bool:
-        """A set the WHERE itself reads defines the kept rows."""
-        return any(
-            addresses & {c.address for c in group}
-            for where in self._conditions
-            for group in where.existence_arguments
-        )
-
     def get(
         self, group: tuple[BuildConcept, ...], kept: bool = False
     ) -> StrategyNode | None:
@@ -558,6 +553,8 @@ class _CleanFeederCache:
         ]
         if not search:
             return None
+        if kept:
+            search = [_at_own_grain(concept) for concept in search]
         from .condition_placement import planning_a_set
 
         with planning_a_set():
@@ -587,6 +584,18 @@ class _CleanFeederCache:
             if sliced and len(sliced) < len(node.output_concepts):
                 node.set_output_concepts(sliced)
         return node
+
+
+def _at_own_grain(concept: BuildConcept) -> BuildConcept:
+    """A filter claims the grain of the select it was built in; planned
+    standalone under the WHERE it is a set of its content's values, and at the
+    select's grain the search pairs it with rows a summary does not hold."""
+    if not isinstance(concept.lineage, BuildFilterItem):
+        return concept
+    content = concept.lineage.content
+    if not isinstance(content, BuildConcept):
+        return concept
+    return concept.with_grain(BuildGrain(components={content.address}))
 
 
 def _covering_built_node(
@@ -646,11 +655,7 @@ def _existence_parents_for(
     existence_parents: list[StrategyNode] = []
     for group in arg_groups:
         addresses = {concept.address for concept in group}
-        under_where = (
-            frozenset(addresses) in kept
-            and feeder_cache is not None
-            and not feeder_cache.in_where(addresses)
-        )
+        under_where = frozenset(addresses) in kept and feeder_cache is not None
         if under_where and feeder_cache is not None and feeder_cache.gated:
             feeder = feeder_cache.get(group, kept=True)
             if feeder is not None:
@@ -731,6 +736,23 @@ def _iter_strategy_nodes(root: StrategyNode) -> Iterator[StrategyNode]:
 
 def _strategy_nodes(root: StrategyNode) -> list[StrategyNode]:
     return list(_iter_strategy_nodes(root))
+
+
+def _nodes_to_boundaries(root: StrategyNode) -> list[StrategyNode]:
+    """`root` and the nodes above it up to a region boundary (a rowset's),
+    the boundary included and its body not."""
+    seen: set[int] = set()
+    out: list[StrategyNode] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        out.append(node)
+        if not node.region_boundary:
+            stack.extend(node.parents)
+    return out
 
 
 def _feeds_only_aggregates(
@@ -868,8 +890,9 @@ def _wire_existence(
     group graph holds its lineage and builds it before the host, so this runs
     as soon as a node exists and before any consumer copies it. Idempotent: a
     node already wired (a shared parent, a nested plan's own tree) is left
-    alone."""
-    for current in _strategy_nodes(node):
+    alone. A rowset body is a statement of its own, wired when it was planned:
+    the walk stops at its boundary, whose sets are not this statement's."""
+    for current in _nodes_to_boundaries(node):
         _attach_existence_to_node(
             current,
             _node_existence_arg_groups(current),
@@ -1549,24 +1572,41 @@ def _parent_nodes_for(
         slice_demand = slice_addresses | _row_argument_addresses(
             attrs[pgid].condition_atoms
         )
-        if not (carries_wrong_side or _strict_leaf_subset_binds(node, slice_demand)):
+        asked = root_requests.get(pgid)
+        # a reader none of whose values exists on a region the parent pads
+        # reads a slice that pads none of it, whatever it prunes
+        absent = absent_spans(consumer, environment.span_scope.keyspace)
+        solid = (
+            asked is not None
+            and bool(absent - asked.scope.extent_free)
+            and _pads_keys(node, consumer)
+        )
+        if not (
+            carries_wrong_side or solid or _strict_leaf_subset_binds(node, slice_demand)
+        ):
             return node.copy()
         # A conditioned scan outputs its WHERE's arguments beyond what it was
         # asked for, so a slice of just the asked-for columns is the parent's
         # own request: it prunes nothing (`_strict_leaf_subset_binds` counts
         # binders, not join paths).
         conditions = _wrap_atoms(attrs[pgid].condition_atoms)
-        asked = root_requests.get(pgid)
         preexisting = asked.preexisting if asked else None
         # a slice is the parent's rows narrowed, so it is sourced under the
-        # parent's own scope: under the consumer's, a span a region domain owns
-        # is completed again, and the slice grows a join instead of losing one
+        # parent's own scope (under the consumer's, a span a region domain owns
+        # is completed again, and the slice grows a join instead of losing
+        # one), less what the consumer may not extend: an extent-free reader
+        # of a parent that pads would group the padding and pair it back
+        # null-safely (`_slice_scope`)
         # an aggregate's input slice may read one coalescing arm's rows
         arm_local = arms_delivered or consumer.derivation == Derivation.AGGREGATE
         request = RootRequest(
             frozenset(slice_addresses),
             conditions,
-            asked.scope if asked else environment.span_scope,
+            (
+                _slice_scope(asked.scope, absent)
+                if solid and asked
+                else asked.scope if asked else environment.span_scope
+            ),
             preexisting=preexisting,
             arm_local=arm_local,
         )
@@ -1607,6 +1647,7 @@ def _parent_nodes_for(
         _wire_existence(sliced, built, feeder_cache)
         if not (
             carries_wrong_side
+            or solid
             or set(_leaf_datasources(sliced)) < set(_leaf_datasources(node))
         ):
             return node.copy()
@@ -1935,7 +1976,12 @@ def _fold_passthrough_parents(
     dropped: set[int] = set()
     coalesced_merges = {id(a) for a in parents if _merges_coalesced_sides(a)}
     for b in parents:
-        if id(b) in dropped or not isinstance(b, SelectNode) or b.force_group:
+        if (
+            id(b) in dropped
+            or not isinstance(b, SelectNode)
+            or b.force_group
+            or b.limit is not None
+        ):
             continue
         available = parent_output_addresses(b)
         coalescing = b.environment.domain_graph.coalescing_relation_members()
@@ -1951,6 +1997,7 @@ def _fold_passthrough_parents(
             # CASE-WHEN virt-filter with no row-reducing WHERE or semijoin).
             if (
                 a.force_group
+                or a.limit is not None
                 or not _rows_passed(b, a.conditions, _relation_atoms(a))
                 or not (
                     isinstance(a, (SelectNode, MergeNode))
@@ -2003,6 +2050,7 @@ def _elide_single_parent_passthrough(node: StrategyNode) -> StrategyNode:
         or node.conditions is not None
         or node.preexisting_conditions is not None
         or node.ordering is not None
+        or node.limit is not None
         or node.existence_concepts
         or node.force_group
     ):
@@ -3928,13 +3976,53 @@ def _final_span_scope(scope: SpanScope) -> SpanScope:
     return dc_replace(scope, extent_free=scope.owned, extent_free_carried={})
 
 
+def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
+    """Whether `node` emits rows some key `group` groups by is NULL on by a
+    join's padding: the rows a GROUP_TO reader would group under one key."""
+    nullable = {c.address for c in node.copy().resolve().nullable_concepts}
+    return bool(nullable & group.grain_components)
+
+
+def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
+    """The scope a reader's slice of a ROOT parent is sourced under: the
+    parent's, less the spans none of the reader's values exists on
+    (`absent_spans`). Any other span the reader may not extend it reads as
+    the parent padded it: that padding is absence the reader's merge sheds."""
+    return dc_replace(parent, extent_free=parent.extent_free | absent)
+
+
 def _group_span_scope(
-    scope: SpanScope, ownership: ExtentOwnership, gid: str
+    scope: SpanScope, ownership: ExtentOwnership, gid: str, group: GroupAttrs
 ) -> SpanScope:
     return dc_replace(
         scope,
-        extent_free=ownership.suppressed_for(gid) | scope.owned,
+        extent_free=ownership.suppressed_for(gid)
+        | scope.owned
+        | absent_spans(group, scope.keyspace),
         extent_free_carried=ownership.suppressed_carried_for(gid),
+    )
+
+
+def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
+    """The spans of each live region none of a grouping's values is defined on
+    (`group(seats) by id` beside a model no flight reaches). Its padded rows
+    are NULL on every key it groups by, so grouping them makes one NULL group
+    of every extension member's values, which a reader pairing back on the key
+    null-safely reads as theirs. Such a group pads none of them, whoever owns
+    the extent."""
+    if group.derivation != Derivation.GROUP_TO or not group.primary_members:
+        return frozenset()
+    return (
+        frozenset().union(
+            *(
+                region.spans | region.live_completes
+                for region in keyspace.live_regions
+                if not any(
+                    keyspace.defined_on(m, region) for m in group.primary_members
+                )
+            )
+        )
+        & keyspace.in_play_spans
     )
 
 
@@ -6420,14 +6508,16 @@ def _merged_past_outputs(
     outputs do not determine: a shown property's grain is its key, so rows at
     `(city, species)` read as unique at `city, tree_form` though two species
     share a form (`SelectGrain.rows_past_a_property_key`). A key a shown
-    derived value is keyed by is the select's own (`sum(amt) by customer`)."""
+    derived value is keyed by is the select's own (`sum(amt) by customer`);
+    a rowset's column is a column of its rows, as a root one is, anchoring
+    them only while no shown aggregate groups by its value."""
     if not isinstance(node, MergeNode) or node.resolve().group_required:
         return False
     shown = {a for c in outputs for a in (c.address, *c.equivalent_addresses)}
     keyed = {
         k
         for c in outputs
-        if c.derivation != Derivation.ROOT
+        if c.derivation not in (Derivation.ROOT, Derivation.ROWSET)
         for k in c.grain.components
     }
     closure = strict_fd_closure(environment, shown | keyed)
@@ -6870,7 +6960,7 @@ def _resourced_root_contributor(
     # FINAL's scope.
     scope = environment.span_scope
     if not attrs[gid].extent_spans:
-        scope = _group_span_scope(scope, ownership, gid)
+        scope = _group_span_scope(scope, ownership, gid, attrs[gid])
     with under_span_scope(environment, scope):
         # a region domain's rows are identified by its spans: a
         # rename it carries (`group_id as g`) adds no grain of its own
@@ -7365,6 +7455,23 @@ def _elect_final_cover(
         group_graph, attrs, groups, cover.per_group, cover.projections, environment
     )
     return cover
+
+
+def _undetermined_output_keys(
+    outputs: Sequence[BuildConcept],
+    grain: frozenset[str],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """Output keys the suppliers' pins do not determine: a row stream supplies
+    them beside a grouped value, and the merge's rows are unique only with
+    them (`select city, species, city ? sum(h) by city > 2`)."""
+    return frozenset(
+        c.address
+        for c in outputs
+        if c.purpose == Purpose.KEY
+        and c.derivation == Derivation.ROOT
+        and not build_fd_determines_all(environment, grain, {c.address})
+    )
 
 
 def _assemble_final_node(
@@ -7890,7 +7997,11 @@ def _assemble_final_node(
     # force_group collapse back to the aggregate grain. Left None when there is
     # no grouping contributor, so plain row merges keep their current behavior.
     merge_grain = (
-        BuildGrain.from_concepts(final_merge_grain, environment=environment)
+        BuildGrain.from_concepts(
+            final_merge_grain
+            | _undetermined_output_keys(outputs, final_merge_grain, environment),
+            environment=environment,
+        )
         if final_merge_grain
         else None
     )
@@ -9197,7 +9308,7 @@ def build_strategy_node(
             (
                 _final_span_scope(plan_scope)
                 if a.extent_spans
-                else _group_span_scope(plan_scope, ownership, gid)
+                else _group_span_scope(plan_scope, ownership, gid, a)
             ),
         ):
             node = _build_group(gid, ctx)

@@ -9,7 +9,7 @@ from typing import Any, get_type_hints
 
 import anyio
 import anyio.to_thread
-from mcp.server.fastmcp.exceptions import ToolError
+from probe.foundation.mcp_sdk.mcp_sdk import ToolError, get_error_text
 from mcp.types import CallToolResult, TextContent
 from pydantic_core import to_jsonable_python
 from pydantic import BaseModel, ValidationError as PydanticValidationError, create_model
@@ -93,8 +93,9 @@ def _tool(
     """Run a sync tool body on a worker thread so the event loop — and the
     /healthz endpoint the kubelet probes — stays responsive.
 
-    FastMCP dispatches sync tools INLINE on the event loop (mcp
-    func_metadata.call_fn_with_arg_validation is a bare ``fn(...)``), and every
+    mcp 1.x's FastMCP dispatches sync tools INLINE on the event loop (mcp
+    func_metadata.call_fn_with_arg_validation is a bare ``fn(...)``; 2.x threads
+    them, without this admission), and every
     tool here does a blocking backend round-trip bounded only by the SDK's
     30s-per-attempt retry budget. One slow call therefore froze the whole
     process — the 2026-07-30 liveness-kill incident.
@@ -315,7 +316,7 @@ def _bounded_error_text(exc: BaseException, limit: int = 600, *, tool: str | Non
     said = _get_server_message_text(exc) or (_describe_bad_arguments(tool, exc) if tool else None)
     if said is not None:
         return said[:limit].encode("utf-8", errors="replace").decode("utf-8")
-    message = str(exc)
+    message = get_error_text(exc)
     hint = _limit_hint(exc)
     if hint:
         body = message.replace(hint, "").strip()

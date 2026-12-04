@@ -36,7 +36,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, Iterator, Optional, List, Callable, Set
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 try:
     import resource
@@ -797,7 +797,9 @@ def _walk_python_files(project_path: str, exclusions: List[str]) -> Iterator[str
 
 
 def handle_parse_project(params: dict) -> List[dict]:
-    """Handle a ParseProject RPC request."""
+    """Handle a ParseProject RPC request: list the project's files, each parsed only when it is
+    first fetched, so a caller gets its first tree without waiting on the rest and a peer that
+    evicts each tree it receives holds about one at a time."""
     project_path = params.get('projectPath', '.')
     exclusions = DEFAULT_PARSE_EXCLUSIONS + [
         excl for excl in (params.get('exclusions') or []) if excl not in DEFAULT_PARSE_EXCLUSIONS
@@ -818,8 +820,6 @@ def handle_parse_project(params: dict) -> List[dict]:
     project_language_level = detect_from_project(project_path)
     ty_version = ty_python_version(language_level, project_language_level)
 
-    results = []
-
     ty_client = None
     try:
         from rewrite.python.ty_client import TyTypesClient
@@ -831,30 +831,99 @@ def handle_parse_project(params: dict) -> List[dict]:
     except (ImportError, RuntimeError):
         pass
 
+    project = _ProjectParse(relative_to, ty_client, language_level, project_language_level, check_print)
+    results = []
     try:
         for path in _walk_python_files(project_path, exclusions):
             try:
                 oversize = os.path.getsize(path) > MAX_PARSEABLE_SIZE_BYTES
             except OSError:
-                oversize = False  # let the normal path surface the read error
+                oversize = False  # let the parse surface the read error
             if oversize:
                 results.append(_create_quark(path, relative_to))
                 continue
-            try:
-                result = parse_python_file(path, relative_to, ty_client,
-                                           language_level=language_level,
-                                           project_language_level=project_language_level,
-                                           check_print=check_print)
-                results.append(result)
-            except Exception as e:
-                logger.exception(f"Error parsing {path}: {e}")
-                # Every file the walk finds is accounted for in the response.
-                results.append(_create_parse_error(str(_source_path(path, relative_to)), str(e)))
-    finally:
-        if ty_client is not None:
-            ty_client.shutdown()
-
+            obj_id = str(uuid4())
+            local_objects[obj_id] = _PendingParse(project, path)
+            project.pending += 1
+            results.append({
+                'id': obj_id,
+                # The parse may yet fail, but the receiver decodes the tree by the type it carries.
+                'sourceFileType': 'org.openrewrite.python.tree.Py$CompilationUnit',
+                'sourcePath': str(_source_path(path, relative_to)),
+            })
+    except BaseException:
+        # The caller never learns these ids, so nothing would fetch them and end the ty session.
+        for result in results:
+            local_objects.pop(result['id'], None)
+        project.close()
+        raise
+    project.close_if_done()
     return results
+
+
+class _ProjectParse:
+    """The settings and ty session that one ParseProject's files are parsed with."""
+
+    def __init__(self, relative_to, ty_client, language_level, project_language_level, check_print):
+        self.relative_to = relative_to
+        self.ty_client = ty_client
+        self.language_level = language_level
+        self.project_language_level = project_language_level
+        self.check_print = check_print
+        self.pending = 0
+        if ty_client is not None:
+            _open_project_parses.add(self)
+
+    def parse(self, path: str, obj_id: str):
+        try:
+            result = parse_python_file(path, self.relative_to, self.ty_client,
+                                       language_level=self.language_level,
+                                       project_language_level=self.project_language_level,
+                                       check_print=self.check_print)
+        except Exception as e:
+            logger.exception(f"Error parsing {path}: {e}")
+            result = _create_parse_error(str(_source_path(path, self.relative_to)), str(e))
+        finally:
+            self.pending -= 1
+            self.close_if_done()
+        return local_objects.pop(result['id']).replace(id=UUID(obj_id))
+
+    def close_if_done(self) -> None:
+        if self.pending == 0:
+            self.close()
+
+    def forget(self) -> None:
+        """Account for a listed file that was evicted before anything fetched it."""
+        self.pending -= 1
+        self.close_if_done()
+
+    def close(self) -> None:
+        _open_project_parses.discard(self)
+        if self.ty_client is not None:
+            self.ty_client.shutdown()
+            self.ty_client = None
+
+
+class _PendingParse:
+    """A file ParseProject listed, parsed when its tree is first fetched."""
+
+    __slots__ = ('project', 'path')
+
+    def __init__(self, project: _ProjectParse, path: str):
+        self.project = project
+        self.path = path
+
+
+# Reset closes the ty sessions of callers that stopped taking files.
+_open_project_parses: Set[_ProjectParse] = set()
+
+
+def resolve_local_object(obj_id: str) -> Any:
+    """The object this side holds under ``obj_id``, parsing it first when ParseProject listed it."""
+    obj = local_objects.get(obj_id)
+    if isinstance(obj, _PendingParse):
+        obj = local_objects[obj_id] = obj.project.parse(obj.path, obj_id)
+    return obj
 
 
 def _richness(cls) -> int:
@@ -927,10 +996,8 @@ def _enumerate_artifact(artifact: str, root: str, client, by_fqn: Dict[str, Any]
     plus a synthetic per-module class carrying its module-level functions and
     constants (see ``PythonTypeMapping.module_type``).
 
-    ty has no module enumeration, so walk the package's own .py/.pyi, run the
-    per-file type extraction, and keep the classLiteral descriptors whose module
-    is the package's own — mapping each via the classLiteral branch of
-    PythonTypeMapping, which builds a full class (supertypes, methods, members).
+    Per-file attribution includes referenced classes in its registry. Filter
+    by defining module so the listed definitions reflect the selected sources.
 
     ``processed_ids`` holds ty's session-stable type ids already enumerated. ty
     deduplicates descriptors across a session and back-fills them into later
@@ -1039,6 +1106,17 @@ def _write_stdlib_ty_config(stdlib: Path, python_version: Optional[str]) -> str:
     return ty_config_dir
 
 
+def _write_site_packages_ty_config(site_packages: str) -> str:
+    """Throwaway ty.toml dir making ``site_packages`` ty's first-party root. Rooted at the dir
+    itself, ty takes a ``pyproject.toml`` or ``ty.toml`` above it (``proj/.venv/lib/...``) as
+    the project and types none of the distribution's classes."""
+    ty_config_dir = tempfile.mkdtemp(prefix='ty-site-packages-')
+    # TOML forbids the surrogate-pair escapes ensure_ascii writes for characters outside the BMP.
+    with open(os.path.join(ty_config_dir, 'ty.toml'), 'w', encoding='utf-8') as f:
+        f.write('[environment]\nroot = [%s]\n' % json.dumps(site_packages, ensure_ascii=False))
+    return ty_config_dir
+
+
 def _dist_info_dir(site_packages: Path, name: str, version: str) -> Path:
     """The coordinate's dist-info dir: the exact ``<name>-<version>.dist-info``, else
     any whose dist name part normalizes to the requested name."""
@@ -1051,6 +1129,17 @@ def _dist_info_dir(site_packages: Path, name: str, version: str) -> Path:
         if dist_name and _normalize_package_name(dist_name) == target:
             return cand
     raise ValueError(f"{name}=={version} is not installed in the dependency environment")
+
+
+def _strip_data_scheme(record_path: str) -> str:
+    """Some installers leave RECORD entries as ``<dist>.data/purelib/<path>`` (or ``platlib``)
+    while installing the files at ``<path>`` in site-packages (libclang, tritonclient)."""
+    head, sep, rest = record_path.partition('/')
+    if sep and head.endswith('.data'):
+        scheme, sep, tail = rest.partition('/')
+        if sep and scheme in ('purelib', 'platlib'):
+            return tail
+    return record_path
 
 
 def _resolve_dist_artifacts(name: str, version: str, site_packages: Path) -> List[str]:
@@ -1066,12 +1155,15 @@ def _resolve_dist_artifacts(name: str, version: str, site_packages: Path) -> Lis
                 for row in csv.reader(fh):
                     if not row or not row[0].endswith(('.py', '.pyi')):
                         continue
-                    p = (site_packages / row[0]).resolve()
-                    if p.is_file() and p.is_relative_to(sp):
-                        own.append(p)
+                    for candidate in (_strip_data_scheme(row[0]), row[0]):
+                        p = (site_packages / candidate).resolve()
+                        if p.is_file() and p.is_relative_to(sp):
+                            own.append(p)
+                            break
                 # Stubs ahead of runtime siblings, matching _artifact_files ordering.
                 own.sort(key=lambda f: (str(f.with_suffix('')), f.suffix != '.pyi'))
-                return [str(f) for f in own]
+                if own:
+                    return [str(f) for f in own]
         except OSError:
             pass
     try:
@@ -1088,13 +1180,58 @@ def _resolve_dist_artifacts(name: str, version: str, site_packages: Path) -> Lis
     return own
 
 
+def _enumerate_library_api(artifacts: List[str], root: str, client) -> Dict[str, Any]:
+    from rewrite.java import JavaType
+    from rewrite.python.type_mapping import PythonTypeMapping
+
+    # Keep RECORD files as individual roots so a shared namespace stays scoped to the wheel.
+    files = []
+    for artifact in artifacts:
+        path = Path(artifact)
+        files.extend(_artifact_files(path) if path.is_dir() else [artifact])
+    roots = []
+    sources = {}
+    for fp in files:
+        if not os.path.isfile(fp) or (fp.endswith('.py') and os.path.isfile(fp + 'i')):
+            continue
+        module = _module_name(fp, root)
+        if 'tests' in module.split('.'):
+            continue
+        roots.append(fp)
+        package, sep, rest = module.partition('.')
+        sources[package.removesuffix('-stubs') + sep + rest] = Path(fp)
+    if not roots:
+        return {}
+
+    api = client.get_library_api(roots)
+    if api is None:
+        raise RuntimeError("ty-types did not return the dependency's library API")
+    mapping = PythonTypeMapping.from_type_registry(api['types'])
+    by_fqn: Dict[str, Any] = {}
+    for tid, descriptor in mapping._type_registry.items():
+        if descriptor.get('kind') != 'classLiteral':
+            continue
+        java_type = mapping._resolve_type(tid)
+        if not isinstance(java_type, JavaType.Class):
+            continue
+        fqn = java_type.fully_qualified_name
+        existing = by_fqn.get(fqn)
+        if fqn and (existing is None or _richness(java_type) > _richness(existing)):
+            by_fqn[fqn] = java_type
+
+    for module_type in mapping.library_module_types(api['modules'], sources):
+        by_fqn.setdefault(module_type.fully_qualified_name, module_type)
+    return by_fqn
+
+
 def _build_exported_types_data(own_artifacts: List[str], root: str, virtual_env: Optional[str],
                                stdlib: Optional[Path],
                                python_version: Optional[str] = None) -> List[dict]:
     """Enumerate the public types ``own_artifacts`` define into the full ref-deduplicated
     RpcObjectData list terminated by END_OF_OBJECT (see ``handle_dependency_types``).
     ``root`` anchors module names: the typeshed stdlib dir, or the venv's site-packages
-    so dotted paths resolve fully (e.g. google.cloud.storage for a namespace package)."""
+    so dotted paths resolve fully (e.g. google.cloud.storage for a namespace package).
+    ``python_version`` picks the stdlib surface ty types against."""
     import shutil
     from rewrite.python.ty_client import TyTypesClient
     from rewrite.rpc.send_queue import RpcSendQueue, RpcObjectState
@@ -1103,23 +1240,30 @@ def _build_exported_types_data(own_artifacts: List[str], root: str, virtual_env:
     ty_config_dir = None
     if stdlib is not None:
         ty_config_dir = _write_stdlib_ty_config(stdlib, python_version)
-        ty_project_root = ty_config_dir
-    else:
-        ty_project_root = root
+    elif virtual_env is None:
+        # With no environment, root is a search path only as ty's first-party root.
+        ty_config_dir = _write_site_packages_ty_config(root)
+    ty_project_root = ty_config_dir or root
 
     by_fqn: Dict[str, Any] = {}
     if root and os.path.isdir(root):
         client = None
         try:
             try:
-                client = TyTypesClient(virtual_env=virtual_env)
+                # The stdlib ty.toml already pins the version, and a project config outranks the
+                # client's user-level one, so passing it there only adds a retry that cannot help.
+                client = TyTypesClient(virtual_env=virtual_env,
+                                       python_version=python_version if stdlib is None else None)
                 client.initialize(ty_project_root)
             except (ImportError, RuntimeError):
                 client = None
             if client is not None and client.is_available:
-                processed_ids: Set[int] = set()  # ty type ids are per-session
-                for artifact in own_artifacts:
-                    _enumerate_artifact(artifact, root, client, by_fqn, processed_ids)
+                if stdlib is None:
+                    by_fqn = _enumerate_library_api(own_artifacts, root, client)
+                else:
+                    processed_ids: Set[int] = set()
+                    for artifact in own_artifacts:
+                        _enumerate_artifact(artifact, root, client, by_fqn, processed_ids)
         finally:
             if client is not None:
                 client.shutdown()
@@ -1143,13 +1287,17 @@ def handle_dependency_types(params: dict) -> List[dict]:
     """Handle a DependencyTypes request: enumerate the public types of one dependency, named by
     its pip coordinate (a null version names a standard-library module), streamed back terminated
     by END_OF_OBJECT. Built once, returned in ``_DEPENDENCY_TYPES_BATCH_SIZE`` slices across the
-    client's repeated pulls. An optional ``pythonVersion`` ("3.12") picks the stdlib stub surface.
-    An optional ``path`` is a site-packages-shaped directory holding the distribution, used in
-    place of the last parse's dependency environment.
+    client's repeated pulls. An optional ``pythonVersion`` ("3.12") picks the stdlib stub surface
+    for a stdlib module or a ``path`` request. An optional ``path`` is a site-packages-shaped
+    directory holding the distribution. Without one, the last parse's dependency environment
+    supplies the distribution and, through its interpreter, the version.
     """
     name = params.get('name')
     version = params.get('version')
     path = params.get('path')
+    if path:
+        # A symlinked root yields no types, as _typeshed_stdlib_dir notes for its own root.
+        path = str(Path(path).resolve())
     # Stdlib stubs are version-conditioned; a malformed value falls back to the interpreter minor.
     python_version = requested_python_version(params.get('pythonVersion'))
     if not name:
@@ -1169,11 +1317,13 @@ def handle_dependency_types(params: dict) -> List[dict]:
                                               python_version=python_version)
         elif path:
             own_artifacts = _resolve_dist_artifacts(name, version, Path(path))
-            data = _build_exported_types_data(own_artifacts, path, None, None)
+            data = _build_exported_types_data(own_artifacts, path, None, None,
+                                              python_version=python_version)
         else:
             dependency_path = _last_dependency_path or os.environ.get('VIRTUAL_ENV')
             if not dependency_path:
                 raise ValueError("no dependency environment: parse with dependencyPath or set VIRTUAL_ENV")
+            dependency_path = str(Path(dependency_path).resolve())
             site_packages = _site_packages(dependency_path)
             if site_packages is None:
                 raise ValueError(f"no site-packages under {dependency_path}")
@@ -1202,7 +1352,7 @@ def handle_get_object(params: dict) -> List[dict]:
     source_file_type = params.get('sourceFileType')
     if obj_id is None:
         return [{'state': 'DELETE'}, {'state': 'END_OF_OBJECT'}]
-    obj = local_objects.get(obj_id)
+    obj = resolve_local_object(obj_id)
     logger.debug(f"handle_get_object: id={obj_id}, type={type(obj).__name__ if obj else 'None'}")
 
     if obj is None:
@@ -1328,6 +1478,8 @@ def handle_print(params: dict) -> str:
 def handle_reset(params: dict) -> bool:
     """Handle a Reset RPC request - clears all cached state."""
     global local_objects, remote_objects, remote_refs
+    for project in list(_open_project_parses):
+        project.close()
     local_objects.clear()
     remote_objects.clear()
     remote_refs.clear()
@@ -1370,7 +1522,8 @@ def handle_evict(params: dict) -> bool:
     obj_id = params.get('id')
     if obj_id is None:
         return True
-    local_objects.pop(obj_id, None)
+    if isinstance(evicted := local_objects.pop(obj_id, None), _PendingParse):
+        evicted.project.forget()
     remote_objects.pop(obj_id, None)
     checkpoint = _ref_checkpoints.pop(obj_id, None)
     if checkpoint is not None:

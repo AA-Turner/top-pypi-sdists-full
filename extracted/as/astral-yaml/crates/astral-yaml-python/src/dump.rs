@@ -1,33 +1,43 @@
 //! Serialize Python built-ins to a YAML document.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use astral_yaml::emit::{FlowWrite, LimitedWriter, non_finite_float, plain_block_string_key};
+use astral_yaml::emit::{
+    Collection, FlowWrite, Layout, LimitedWriter, Position, SerializationPolicy as Policy,
+    non_finite_float, separate,
+};
 use astral_yaml::{Budget, CollectionStyle, ParseOptions};
-use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyOSError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
 use crate::YAMLError;
+use crate::policy::SerializationPolicy;
 
 /// Serialize a Python value as a YAML 1.2 document.
-///
-/// Use style="flow" for compact collections with brackets and braces.
-#[pyfunction(signature = (obj, *, style = "block"))]
-pub(super) fn dumps(obj: &Bound<'_, PyAny>, style: &str) -> PyResult<String> {
-    Dumper::serialize(obj, ParseOptions::default(), parse_style(style)?)
+#[pyfunction(signature = (obj, *, policy=None))]
+pub(super) fn dumps(
+    obj: &Bound<'_, PyAny>,
+    policy: Option<&SerializationPolicy>,
+) -> PyResult<String> {
+    Dumper::serialize(
+        obj,
+        ParseOptions::default(),
+        policy.map(Policy::from).unwrap_or_default(),
+    )
 }
 
 /// Serialize a Python value and write the document to a text stream.
-///
-/// Use style="flow" for compact collections with brackets and braces.
-#[pyfunction(signature = (obj, fp, *, style = "block"))]
-pub(super) fn dump(obj: &Bound<'_, PyAny>, fp: &Bound<'_, PyAny>, style: &str) -> PyResult<()> {
-    let style = parse_style(style)?;
+#[pyfunction(signature = (obj, fp, *, policy=None))]
+pub(super) fn dump(
+    obj: &Bound<'_, PyAny>,
+    fp: &Bound<'_, PyAny>,
+    policy: Option<&SerializationPolicy>,
+) -> PyResult<()> {
     let write = fp
         .getattr_opt(pyo3::intern!(fp.py(), "write"))?
         .ok_or_else(|| PyTypeError::new_err("expected a text stream with a write method"))?;
-    let text = Dumper::serialize(obj, ParseOptions::default(), style)?;
+    let text = dumps(obj, policy)?;
     let text = PyString::new(obj.py(), &text);
     let written = write.call1((&text,))?;
     if let Ok(count) = written.cast::<PyInt>()
@@ -38,14 +48,6 @@ pub(super) fn dump(obj: &Bound<'_, PyAny>, fp: &Bound<'_, PyAny>, style: &str) -
         ));
     }
     Ok(())
-}
-
-fn parse_style(style: &str) -> PyResult<CollectionStyle> {
-    match style {
-        "block" => Ok(CollectionStyle::Block),
-        "flow" => Ok(CollectionStyle::Flow),
-        _ => Err(PyValueError::new_err("style must be 'block' or 'flow'")),
-    }
 }
 
 // Avoid building a PyO3 cast error while trying the other builtin types.
@@ -65,52 +67,17 @@ fn output_limit() -> PyErr {
 
 type Output = LimitedWriter<fn() -> PyErr>;
 
-#[derive(Clone, Copy)]
-enum Position {
-    Inline(usize),
-    AfterKey(usize),
-}
-
-impl Position {
-    fn depth(self) -> usize {
-        match self {
-            Self::Inline(depth) | Self::AfterKey(depth) => depth,
-        }
-    }
-
-    fn indent(self) -> usize {
-        (self.depth() - 1) * 2
-    }
-
-    fn start(self, output: &mut Output, block_indent: Option<usize>) -> PyResult<()> {
-        if let Self::AfterKey(_) = self {
-            separate(output, block_indent)?;
-        }
-        Ok(())
-    }
-}
-
-fn separate(output: &mut Output, block_indent: Option<usize>) -> PyResult<()> {
-    match block_indent {
-        Some(indent) => newline(output, indent),
-        None => output.push_str(" "),
-    }
-}
-
-fn newline(output: &mut Output, mut indent: usize) -> PyResult<()> {
-    const SPACES: &str = "                ";
-    output.push_str("\n")?;
-    while indent > SPACES.len() {
-        output.push_str(SPACES)?;
-        indent -= SPACES.len();
-    }
-    output.push_str(&SPACES[..indent])
-}
-
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 struct AnchorSite {
     offset: usize,
-    block_indent: Option<usize>,
+    placement: Placement,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Placement {
+    Inline,
+    AfterKey,
+    Block(usize),
 }
 
 // Hold a reference to each container so its identity stays valid.
@@ -120,26 +87,77 @@ type Visit<'py> = (Bound<'py, PyAny>, AnchorSite);
 struct Visits<'py> {
     // Keep short documents allocation-free for identity tracking.
     inline: [Option<Visit<'py>>; 2],
-    overflow: BTreeMap<usize, Option<Visit<'py>>>,
+    overflow: Option<HashMap<usize, Option<Visit<'py>>>>,
 }
 
 impl<'py> Visits<'py> {
-    #[inline(never)]
+    #[inline]
     fn slot(&mut self, value: &Bound<'py, PyAny>) -> &mut Option<Visit<'py>> {
         for slot in &mut self.inline {
             if slot.as_ref().is_none_or(|(seen, _)| seen.is(value)) {
                 return slot;
             }
         }
-        self.overflow.entry(value.as_ptr() as usize).or_default()
+        self.overflow
+            .get_or_insert_with(|| HashMap::with_capacity(64))
+            .entry(value.as_ptr() as usize)
+            .or_default()
     }
 }
 
-struct Dumper<'py> {
+type Entry<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+// Store snapshots in reverse order. Child mappings reuse the slots
+// already popped by their parent.
+#[derive(Default)]
+struct Entries<'py> {
+    inline: [Option<Entry<'py>>; 4],
+    used: usize,
+    extra: Vec<Entry<'py>>,
+}
+
+impl<'py> Entries<'py> {
+    fn len(&self) -> usize {
+        self.used + self.extra.len()
+    }
+
+    #[inline]
+    fn snapshot(&mut self, dict: &Bound<'py, PyDict>) -> usize {
+        let len = dict.len();
+        if self.extra.is_empty() && len <= self.inline.len() - self.used {
+            let start = self.used;
+            self.used += len;
+            for (slot, pair) in self.inline[start..self.used]
+                .iter_mut()
+                .rev()
+                .zip(dict.iter())
+            {
+                *slot = Some(pair);
+            }
+        } else {
+            let start = self.extra.len();
+            self.extra.extend(dict.iter());
+            self.extra[start..].reverse();
+        }
+        len
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Entry<'py> {
+        self.extra.pop().unwrap_or_else(|| {
+            self.used -= 1;
+            self.inline[self.used].take().expect("pending entry")
+        })
+    }
+}
+
+// Select the collection style once for the entire traversal.
+struct Dumper<'py, const FLOW: bool = false> {
+    entries: Entries<'py>,
     output: Output,
     nodes: Budget,
     max_depth: usize,
-    style: CollectionStyle,
+    policy: Policy,
     seen: Visits<'py>,
     // First occurrences need an anchor only when we encounter an alias later.
     // Source order lets us insert all anchors with one linear copy.
@@ -150,31 +168,68 @@ impl<'py> Dumper<'py> {
     fn serialize(
         value: &Bound<'py, PyAny>,
         options: ParseOptions,
-        style: CollectionStyle,
+        policy: Policy,
+    ) -> PyResult<String> {
+        if policy.collection_style == CollectionStyle::Flow {
+            Dumper::<true>::document(value, options, policy)
+        } else {
+            Self::document(value, options, policy)
+        }
+    }
+}
+
+impl<'py, const FLOW: bool> Dumper<'py, FLOW> {
+    #[inline]
+    fn policy(&self) -> Policy {
+        Policy {
+            collection_style: if FLOW {
+                CollectionStyle::Flow
+            } else {
+                CollectionStyle::Block
+            },
+            ..self.policy
+        }
+    }
+
+    fn document(
+        value: &Bound<'py, PyAny>,
+        options: ParseOptions,
+        policy: Policy,
     ) -> PyResult<String> {
         let mut dumper = Self {
+            entries: Entries::default(),
             output: LimitedWriter::new(options.max_input_bytes, output_limit),
             nodes: Budget::new(options.max_nodes),
             max_depth: options.max_depth,
-            style,
+            policy,
             seen: Visits::default(),
             anchors: BTreeMap::new(),
         };
-        dumper.node(value, Position::Inline(1))?;
+        dumper.node(value, Position::Inline(0), 1)?;
         dumper.output.push_str("\n")?;
         if !dumper.anchors.is_empty() {
             let mut anchored = Output::new(options.max_input_bytes, output_limit);
+            let labels = dumper.anchors.len().saturating_mul(16);
+            anchored.reserve(dumper.output.as_ref().len().saturating_add(labels));
             let mut start = 0;
             for (site, label) in dumper.anchors {
                 anchored.push_str(&dumper.output.as_ref()[start..site.offset])?;
-                anchored.display(format_args!("&id{label}"))?;
-                separate(&mut anchored, site.block_indent)?;
+                if site.placement == Placement::AfterKey {
+                    anchored.display(format_args!(" &id{label}"))?;
+                } else {
+                    anchored.display(format_args!("&id{label}"))?;
+                    let indent = match site.placement {
+                        Placement::Block(indent) => Some(indent),
+                        _ => None,
+                    };
+                    separate(&mut anchored, indent)?;
+                }
                 start = site.offset;
             }
             anchored.push_str(&dumper.output.as_ref()[start..])?;
             dumper.output = anchored;
         }
-        // A plain key can start the stream with a non-ASCII character.
+        // A plain scalar can start the stream with a non-ASCII character.
         // Check after inserting anchors, which can supply an ASCII prefix.
         if !dumper.output.as_ref().as_bytes()[0].is_ascii() {
             dumper.nodes.try_charge(1).ok_or_else(node_limit)?;
@@ -193,17 +248,25 @@ impl<'py> Dumper<'py> {
         self.nodes.try_charge(1).ok_or_else(node_limit)
     }
 
-    fn node(&mut self, value: &Bound<'py, PyAny>, position: Position) -> PyResult<()> {
-        self.enter(position.depth())?;
-        if let Some(list) = as_builtin::<PyList>(value) {
-            self.sequence(value, list.iter(), position)
+    fn node(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        position: Position,
+        depth: usize,
+    ) -> PyResult<()> {
+        self.enter(depth)?;
+        if let Some(text) = as_builtin::<PyString>(value) {
+            position.start(&mut self.output, None)?;
+            self.string(text, false)
+        } else if let Some(list) = as_builtin::<PyList>(value) {
+            self.sequence(value, list.iter(), position, depth)
         } else if let Some(tuple) = as_builtin::<PyTuple>(value) {
-            self.sequence(value, tuple.iter_borrowed(), position)
+            self.sequence(value, tuple.iter_borrowed(), position, depth)
         } else if let Some(dict) = as_builtin::<PyDict>(value) {
-            self.mapping(dict, position)
+            self.mapping(dict, position, depth)
         } else {
             position.start(&mut self.output, None)?;
-            if self.scalar(value, false)? {
+            if self.scalar(value)? {
                 return Ok(());
             }
             Err(PyTypeError::new_err(format!(
@@ -213,19 +276,19 @@ impl<'py> Dumper<'py> {
         }
     }
 
+    #[inline]
+    fn string(&mut self, text: &Bound<'_, PyString>, key: bool) -> PyResult<()> {
+        // CPython may allocate a UTF-8 copy on the first conversion.
+        if text.code_point_len()? > self.output.remaining() {
+            return Err(output_limit());
+        }
+        let text = crate::unicode_text(text)?;
+        self.policy().string(&mut self.output, text, key)
+    }
+
     #[inline(never)]
-    fn scalar(&mut self, value: &Bound<'_, PyAny>, block_key: bool) -> PyResult<bool> {
-        if let Some(text) = as_builtin::<PyString>(value) {
-            // CPython may allocate a UTF-8 copy on the first conversion.
-            self.output
-                .check(text.code_point_len()?.saturating_add(2))?;
-            let text = crate::unicode_text(text)?;
-            if block_key && plain_block_string_key(text) {
-                self.output.push_str(text)?;
-            } else {
-                self.output.quote(text)?;
-            }
-        } else if value.is_none() {
+    fn scalar(&mut self, value: &Bound<'_, PyAny>) -> PyResult<bool> {
+        if value.is_none() {
             self.output.push_str("null")?;
         } else if let Some(boolean) = as_builtin::<PyBool>(value) {
             self.output
@@ -240,6 +303,7 @@ impl<'py> Dumper<'py> {
         Ok(true)
     }
 
+    #[inline]
     fn integer(&mut self, integer: &Bound<'_, PyInt>) -> PyResult<()> {
         if let Ok(small) = integer.extract::<i64>() {
             return write_decimal(&mut self.output, small, 0);
@@ -263,44 +327,42 @@ impl<'py> Dumper<'py> {
         &mut self,
         value: &Bound<'py, PyAny>,
         position: Position,
-        (opening, closing): (&str, &str),
-        prepare: impl FnOnce(&Budget, &mut Output) -> PyResult<I>,
-        mut write_entry: impl FnMut(&mut Self, I::Item) -> PyResult<()>,
+        kind: Collection,
+        prepare: impl FnOnce(&Budget, &mut Output, &mut Entries<'py>) -> PyResult<I>,
+        mut write_entry: impl FnMut(&mut Self, Layout, Position, I::Item) -> PyResult<()>,
     ) -> PyResult<()> {
+        let policy = self.policy();
         let slot = self.seen.slot(value);
         if let Some((_, site)) = slot {
             let site = *site;
             return self.alias(site, position);
         }
 
-        let mut entries = prepare(&self.nodes, &mut self.output)?;
+        let mut entries = prepare(&self.nodes, &mut self.output, &mut self.entries)?;
         let first = entries.next();
-        let block = self.style == CollectionStyle::Block && first.is_some();
-        let block_indent = block.then_some(position.indent());
+        let layout = kind.layout(position, policy, first.is_none());
+        let block_indent = layout.indent();
+        // Keep the anchor on the key's line even when the dashes are unindented.
+        let before = self.output.as_ref().len();
         position.start(&mut self.output, block_indent)?;
-        let site = AnchorSite {
-            offset: self.output.as_ref().len(),
-            block_indent,
+        let site = match (position, block_indent) {
+            (Position::AfterKey(_), Some(_)) => AnchorSite {
+                offset: before + 1, // Immediately after the colon.
+                placement: Placement::AfterKey,
+            },
+            _ => AnchorSite {
+                offset: self.output.as_ref().len(),
+                placement: block_indent.map_or(Placement::Inline, Placement::Block),
+            },
         };
         *slot = Some((value.clone(), site));
 
-        if !block {
-            self.output.push_str(opening)?;
+        layout.open(&mut self.output)?;
+        for (index, entry) in first.into_iter().chain(entries).enumerate() {
+            let child = layout.entry(&mut self.output, index == 0)?;
+            write_entry(self, layout, child, entry)?;
         }
-        if let Some(first) = first {
-            write_entry(self, first)?;
-            for entry in entries {
-                match block_indent {
-                    Some(indent) => newline(&mut self.output, indent)?,
-                    None => self.output.push_str(", ")?,
-                }
-                write_entry(self, entry)?;
-            }
-        }
-        if !block {
-            self.output.push_str(closing)?;
-        }
-        Ok(())
+        layout.close(&mut self.output)
     }
 
     #[cold]
@@ -316,73 +378,88 @@ impl<'py> Dumper<'py> {
         value: &Bound<'py, PyAny>,
         items: impl Iterator<Item = impl AsRef<Py<PyAny>>>,
         position: Position,
+        depth: usize,
     ) -> PyResult<()> {
-        let child = Position::Inline(position.depth() + 1);
         self.collection(
             value,
             position,
-            ("[", "]"),
-            |_, _| Ok(items),
-            |dumper, item| {
-                if dumper.style == CollectionStyle::Block {
-                    dumper.output.push_str("- ")?;
-                }
-                dumper.node(item.as_ref().bind(value.py()), child)
-            },
+            Collection::Sequence,
+            |_, _, _| Ok(items),
+            |dumper, _, child, item| dumper.node(item.as_ref().bind(value.py()), child, depth + 1),
         )
     }
 
-    fn mapping(&mut self, dict: &Bound<'py, PyDict>, position: Position) -> PyResult<()> {
-        let prepare = |nodes: &Budget, output: &mut Output| {
+    fn mapping(
+        &mut self,
+        dict: &Bound<'py, PyDict>,
+        position: Position,
+        depth: usize,
+    ) -> PyResult<()> {
+        let prepare = |nodes: &Budget, output: &mut Output, entries: &mut Entries<'py>| {
             // Take strong references under the dictionary lock before recursing.
             // Serializing a child can run Python finalizers that mutate the original dictionary.
-            let entries = pyo3::sync::critical_section::with_critical_section(dict, || {
+            let len = pyo3::sync::critical_section::with_critical_section(dict, || {
                 if dict.len() > nodes.remaining() / 2 {
                     return Err(node_limit());
                 }
-                Ok(dict.iter().collect::<Vec<_>>())
+                Ok(entries.snapshot(dict))
             })?;
-            // Allow for the key, value, and their surrounding YAML syntax.
-            output.reserve(entries.len().saturating_mul(24).min(4096));
-            Ok(entries.into_iter())
+
+            // Grow early when several entries remain, including the parent's.
+            if output.as_ref().len() < 256 && entries.len() > 4 {
+                output.reserve(8192 - output.as_ref().len());
+            } else {
+                output.reserve(len.saturating_mul(32).min(4096));
+            }
+            Ok(0..len)
         };
 
         let mut has_nan = false;
         self.collection(
             dict.as_any(),
             position,
-            ("{", "}"),
+            Collection::Mapping,
             prepare,
-            |dumper, (key, value)| {
-                dumper.key(&key, position, &mut has_nan)?;
-                dumper.node(&value, Position::AfterKey(position.depth() + 1))
+            |dumper, layout, child, _| {
+                let (key, value) = dumper.entries.pop();
+                dumper.key(&key, layout, depth + 1, &mut has_nan)?;
+                if let Some(text) = as_builtin::<PyString>(&value) {
+                    // The key already passed the depth check for this entry.
+                    dumper.nodes.try_charge(1).ok_or_else(node_limit)?;
+                    child.start(&mut dumper.output, None)?;
+                    return dumper.string(text, false);
+                }
+                dumper.node(&value, child, depth + 1)
             },
         )
     }
 
+    #[inline]
     fn key(
         &mut self,
         key: &Bound<'py, PyAny>,
-        position: Position,
+        layout: Layout,
+        depth: usize,
         has_nan: &mut bool,
     ) -> PyResult<()> {
-        self.enter(position.depth() + 1)?;
+        self.enter(depth)?;
         let start = self.output.as_ref().len();
-        if !self.scalar(key, self.style == CollectionStyle::Block)? {
-            return Err(PyTypeError::new_err(
-                "mapping keys must be built-in strings, numbers, booleans, or None",
-            ));
+        if let Some(text) = as_builtin::<PyString>(key) {
+            self.string(text, true)?;
+        } else {
+            if !self.scalar(key)? {
+                return Err(PyTypeError::new_err(
+                    "mapping keys must be built-in strings, numbers, booleans, or None",
+                ));
+            }
+            if as_builtin::<PyFloat>(key).is_some_and(|n| n.value().is_nan())
+                && std::mem::replace(has_nan, true)
+            {
+                return Err(YAMLError::new_err("duplicate mapping key .nan"));
+            }
         }
-        if as_builtin::<PyFloat>(key).is_some_and(|n| n.value().is_nan())
-            && std::mem::replace(has_nan, true)
-        {
-            return Err(YAMLError::new_err("duplicate mapping key .nan"));
-        }
-
-        if self.output.mark_explicit_key(start)? && self.style == CollectionStyle::Block {
-            newline(&mut self.output, position.indent())?;
-        }
-        self.output.push_str(":")
+        layout.mark_key(&mut self.output, start)?;
+        Ok(())
     }
 }
 
@@ -399,6 +476,7 @@ fn write_float(output: &mut Output, number: f64) -> PyResult<()> {
     if !(1e-4..1e9).contains(&number.abs()) || (scaled / 1e6).to_bits() != number.to_bits() {
         return output.display(format_args!("{number:?}"));
     }
+
     #[allow(clippy::cast_possible_truncation)] // Rounded and bounded by 1e15.
     let mut value = scaled as i64;
     let mut places = 6;

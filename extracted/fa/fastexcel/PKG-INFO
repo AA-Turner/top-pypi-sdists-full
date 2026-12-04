@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fastexcel
-Version: 0.21.0
+Version: 0.22.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
@@ -8,17 +8,17 @@ Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Free Threading :: 1 - Unstable
 Requires-Dist: typing-extensions>=4.0.0 ; python_full_version < '3.10'
 Requires-Dist: pandas>=1.4.4 ; extra == 'pandas'
 Requires-Dist: pyarrow>=8.0.0 ; extra == 'pandas'
-Requires-Dist: polars>=1 ; extra == 'polars'
+Requires-Dist: polars>=1.3 ; extra == 'polars'
 Requires-Dist: pyarrow>=8.0.0 ; extra == 'pyarrow'
 Provides-Extra: pandas
 Provides-Extra: polars
@@ -26,7 +26,7 @@ Provides-Extra: pyarrow
 License-File: LICENSE
 Summary: A fast excel file reader for Python, written in Rust
 Home-Page: https://github.com/ToucanToco/fastexcel
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
 Project-URL: Issues, https://github.com/ToucanToco/fastexcel
 Project-URL: Source Code, https://github.com/ToucanToco/fastexcel
@@ -139,7 +139,7 @@ df = pl.DataFrame(table)  # Zero-copy via PyCapsule, no pyarrow needed
 
 You'll need:
 1. **[Rust](https://rustup.rs/)** - Rust stable or nightly
-2. **[uv](https://docs.astral.sh/uv/getting-started/installation/)** - Fast Python package manager (will install Python 3.10+ automatically)
+2. **[uv](https://docs.astral.sh/uv/getting-started/installation/)** - Fast Python package manager (will install Python 3.11+ automatically)
 3. **[git](https://git-scm.com/)** - For version control
 4. **[make](https://www.gnu.org/software/make/)** - For running development commands
 

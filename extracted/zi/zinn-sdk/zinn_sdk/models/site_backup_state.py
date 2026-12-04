@@ -36,6 +36,9 @@ class SiteBackupState:
         on_demand_next_at (datetime.datetime | None): When the next on-demand slot opens, as the oldest counted backup
             ages out of the rolling window. Null whenever `on_demand_remaining` is above zero.
         daily_backups (bool): The plan's `daily_backups` entitlement — whether the nightly sweep selects this site.
+        nightly_starts_when_paid (bool): True while the site's org is on a trial only (TRIALCUT, owner 2026-12-03). We
+            do not run nightly backups for a trial; they start, with an immediate first backup, the moment the org moves to
+            a paid plan. `daily_backups` is false while this is true.
         retention_days (int): The plan's `backup_retention_days` entitlement, clamped to the platform maximum.
         weekly_copies (int): Weekly copies this site's plan keeps on top of the daily backups (owner D52;
             `backup_weekly_copies`). Each lives one week longer per copy than a daily backup. 0 when the plan keeps none, or
@@ -110,6 +113,7 @@ class SiteBackupState:
     on_demand_remaining: int
     on_demand_next_at: datetime.datetime | None
     daily_backups: bool
+    nightly_starts_when_paid: bool
     retention_days: int
     weekly_copies: int
     monthly_copies: int
@@ -151,6 +155,8 @@ class SiteBackupState:
             on_demand_next_at = self.on_demand_next_at
 
         daily_backups = self.daily_backups
+
+        nightly_starts_when_paid = self.nightly_starts_when_paid
 
         retention_days = self.retention_days
 
@@ -198,6 +204,7 @@ class SiteBackupState:
                 "on_demand_remaining": on_demand_remaining,
                 "on_demand_next_at": on_demand_next_at,
                 "daily_backups": daily_backups,
+                "nightly_starts_when_paid": nightly_starts_when_paid,
                 "retention_days": retention_days,
                 "weekly_copies": weekly_copies,
                 "monthly_copies": monthly_copies,
@@ -258,6 +265,8 @@ class SiteBackupState:
         on_demand_next_at = _parse_on_demand_next_at(d.pop("on_demand_next_at"))
 
         daily_backups = d.pop("daily_backups")
+
+        nightly_starts_when_paid = d.pop("nightly_starts_when_paid")
 
         retention_days = d.pop("retention_days")
 
@@ -320,6 +329,7 @@ class SiteBackupState:
             on_demand_remaining=on_demand_remaining,
             on_demand_next_at=on_demand_next_at,
             daily_backups=daily_backups,
+            nightly_starts_when_paid=nightly_starts_when_paid,
             retention_days=retention_days,
             weekly_copies=weekly_copies,
             monthly_copies=monthly_copies,

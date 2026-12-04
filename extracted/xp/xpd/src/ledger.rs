@@ -18,7 +18,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use siphasher::sip::SipHasher13;
 
-use crate::catalog::{Filters, LocalRuleLanguages};
+use crate::catalog::LocalRuleLanguages;
 use crate::git;
 use crate::style::Style;
 use crate::workspace::Workspace;
@@ -28,6 +28,7 @@ mod chart_evidence;
 pub(crate) use chart_evidence::{MIN_REASON_LEN, MIN_WRONG_EXCEPTION_LEN, is_substantive_reason};
 pub(crate) mod durable;
 mod durable_store;
+pub(crate) mod fact_cache;
 mod feature_evidence;
 mod gate_judge;
 pub(crate) mod gix_source;
@@ -45,6 +46,8 @@ pub(crate) use durable_store::{RecordedDebt, recorded_ledger_debt};
 pub(crate) use question_catalog::QuestionCatalog;
 pub(crate) use run_journal::Goal;
 pub(crate) mod salsa_db;
+pub(crate) mod survey_engine;
+pub(crate) mod survey_snapshot;
 pub(crate) mod twins;
 pub(crate) mod workflow_registry;
 pub(crate) use workflow_registry::WorkflowId;
@@ -109,7 +112,7 @@ pub(crate) trait LedgerKind:
 }
 
 /// One place of a finding. Lines count from 1.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct FindingPlace {
     pub(crate) path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -786,7 +789,7 @@ fn survey_since<K: LedgerKind, R>(
     } else {
         commit.to_owned()
     };
-    let then = at_commit(paths, top, &commit, |then, files, resolved| {
+    let run_since = |then: &[PathBuf], files: Tree<'_>, resolved: &str| {
         Ok(survey(
             then,
             files,
@@ -796,7 +799,12 @@ fn survey_since<K: LedgerKind, R>(
             AdapterPolicy::BestEffort,
         )?
         .findings)
-    })?;
+    };
+    let then = if adapter.is_none() {
+        at_commit_in_memory(paths, top, &commit, run_since)?
+    } else {
+        at_commit(paths, top, &commit, run_since)?
+    };
     Ok(Some((commit, then.unwrap_or_default())))
 }
 
@@ -882,6 +890,12 @@ fn print_ledger_output<K: LedgerKind, R: Serialize>(
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if ledger.truncated {
+        eprintln!(
+            "xpd: output truncated by --limit {} (showing {} of {} findings); pass --limit 0 to list every finding",
+            view.listed.limit, ledger.shown, ledger.total
+        );
+    }
     if view.group_by != packets::GroupBy::None {
         ledger.clusters = Some(packets::build_clusters(
             &selected_findings,
@@ -905,6 +919,12 @@ pub(crate) struct Ledger<K: LedgerKind, R> {
     #[serde(skip_serializing_if = "Option::is_none")]
     since: Option<String>,
     pub(crate) summary: Summary<K>,
+    /// Whether the per-kind limit omitted any selected findings.
+    pub(crate) truncated: bool,
+    /// Number of findings in the output list.
+    pub(crate) shown: usize,
+    /// Number of findings matching the selected kinds before limiting.
+    pub(crate) total: usize,
     /// The strongest findings of each kind, up to the limit.
     findings: Vec<LedgerEntry<K>>,
     /// With `--since`: the findings of the commit that are gone today, up to the limit.
@@ -961,11 +981,20 @@ impl<K: LedgerKind, R> Ledger<K, R> {
                 .count()
         });
         summary.fixed = fixed.as_ref().map(Vec::len);
+        let total = findings
+            .iter()
+            .filter(|entry| listed.selects(entry.finding.kind))
+            .count();
+        let findings = listed.of(findings);
+        let shown = findings.len();
         Self {
             read,
             since,
             summary,
-            findings: listed.of(findings),
+            truncated: shown < total,
+            shown,
+            total,
+            findings,
             fixed: fixed.map(|fixed| listed.of(fixed)),
             checklist,
             packages,
@@ -1131,6 +1160,41 @@ impl Drop for Scratch {
     }
 }
 
+/// Surveys `paths` as they were at `commit` directly from the git object database without
+/// checking files out to disk. Safe whenever no external process needs a checked-out worktree.
+pub(crate) fn at_commit_in_memory<T>(
+    paths: &[PathBuf],
+    top: &Path,
+    commit: &str,
+    survey: impl FnOnce(&[PathBuf], Tree<'_>, &str) -> Result<T>,
+) -> Result<Option<T>> {
+    let resolved = git::output(
+        top,
+        &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
+    )
+    .with_context(|| format!("{commit} names no commit"))?;
+    let resolved = resolved.trim();
+    let source = gix_source::GixSource::open(top);
+    let then: Vec<PathBuf> = (paths.iter())
+        .filter_map(|path| {
+            let below = fs::canonicalize(path)
+                .ok()
+                .or_else(|| std::path::absolute(path).ok())?;
+            let rel = below.strip_prefix(top).ok()?;
+            source.has_entry_at(resolved, rel).then(|| top.join(rel))
+        })
+        .collect();
+    if then.is_empty() {
+        return Ok(None);
+    }
+    let here = std::env::current_dir().and_then(fs::canonicalize).ok();
+    let files = Tree {
+        top: Some(top),
+        shown_from: here.as_deref(),
+    };
+    survey(&then, files, resolved).map(Some)
+}
+
 /// What `survey` returns for the files under `paths` as they were at `commit`. `survey` gets
 /// the paths in a copy of the commit, the folders of that copy and the full hash of the commit.
 /// `None` when the commit holds none of the paths. The files of the commit are written to a
@@ -1219,17 +1283,36 @@ pub(crate) fn walk_code_files(paths: &[PathBuf]) -> Vec<(PathBuf, SupportLang)> 
     files.dedup_by(|a, b| a.0 == b.0);
     files
 }
-pub(crate) fn rules_workspace(paths: &[PathBuf], tree: Tree<'_>) -> Result<Workspace> {
-    open_rules_workspace(paths, tree, &Filters::default(), LocalRuleLanguages::All)
-}
-
-/// Opens local rules for a code-quality or chart survey using the ledger language policy.
-pub(crate) fn analysis_rules_workspace(
+/// Opens a workflow-narrowed rule workspace using the ledger language policy and active modules.
+pub(crate) fn workflow_rules_workspace(
     paths: &[PathBuf],
     tree: Tree<'_>,
-    filters: &Filters,
+    selection: &crate::pack::WorkflowRuleSelection<'_>,
+    needed: Option<&HashSet<&str>>,
 ) -> Result<Workspace> {
-    open_rules_workspace(paths, tree, filters, LocalRuleLanguages::Ledger)
+    Workspace::open_workflow_rules(
+        rules_workspace_root(paths, tree),
+        LocalRuleLanguages::Ledger,
+        selection,
+        needed,
+    )
+    .or_else(|_| Workspace::bundled_workflow(Style::Default, selection, needed))
+}
+
+/// Opens a track-narrowed rule workspace using the ledger language policy and active modules.
+pub(crate) fn track_rules_workspace(
+    paths: &[PathBuf],
+    tree: Tree<'_>,
+    track: crate::pack::TrackRuleSet,
+    needed: Option<&HashSet<&str>>,
+) -> Result<Workspace> {
+    Workspace::open_track_rules(
+        rules_workspace_root(paths, tree),
+        LocalRuleLanguages::Ledger,
+        track,
+        needed,
+    )
+    .or_else(|_| Workspace::bundled_track(Style::Default, track, needed))
 }
 
 pub(crate) fn analysis_pack_workspace(
@@ -1241,22 +1324,7 @@ pub(crate) fn analysis_pack_workspace(
         .or_else(|_| Workspace::bundled(Style::Default))
 }
 
-fn open_rules_workspace(
-    paths: &[PathBuf],
-    tree: Tree<'_>,
-    filters: &Filters,
-    languages: LocalRuleLanguages,
-) -> Result<Workspace> {
-    Workspace::open_with_local_languages(
-        rules_workspace_root(paths, tree),
-        None,
-        filters,
-        languages,
-    )
-    .or_else(|_| Workspace::bundled(Style::Default))
-}
-
-fn rules_workspace_root(paths: &[PathBuf], tree: Tree<'_>) -> PathBuf {
+pub(crate) fn rules_workspace_root(paths: &[PathBuf], tree: Tree<'_>) -> PathBuf {
     tree.top
         .map(Path::to_path_buf)
         .or_else(|| {
@@ -1349,20 +1417,25 @@ pub(crate) struct PackScanTarget<'a> {
     pub(crate) weight: usize,
 }
 
-/// Runs rule-pack analysis on one Python file and converts mapped matches into scope-anchored ledger findings.
+/// Runs rule-pack analysis on one already-parsed Python file using a shared `ScanCache`.
 pub(crate) fn scan_pack_rule_findings<K: Copy>(
     workspace: &Workspace,
+    scan_cache: &crate::scan::ScanCache<'_>,
     rules: &BTreeMap<String, K>,
-    parsed: &crate::syntax::Node<'_>,
+    parsed_root: &crate::syntax::Root,
     target: &PackScanTarget<'_>,
 ) -> Vec<(LedgerFinding<K>, String)> {
-    let linted = workspace.analyze(
+    let linted = scan_cache.report_parsed(
         crate::source::File {
             path: Path::new(target.file),
             disk: Some(target.absolute),
         },
         target.text,
+        parsed_root,
+        &workspace.settings,
+        crate::scan::ReportMode::FindingsOnly,
     );
+    let parsed = parsed_root.root();
     linted
         .found
         .into_iter()

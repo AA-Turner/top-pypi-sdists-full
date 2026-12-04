@@ -171,16 +171,17 @@ class TestDeployReActWithTool:
 class TestDeployBadImportRejected:
     """Deploy a program with a tool that references 'wookiepedia' (never imported).
 
-    Bypasses the SDK's get_callable_source validation by hand-crafting a
-    ZIP with the bad source. The deploy-side parser should reject the
-    program or the tool should fail at execution time.
+    Bypasses the SDK's get_callable_source validation by hand-crafting an
+    authored bundle with the bad source, in the format `cmpnd deploy <file>`
+    writes. The worker should reject the program or the tool should fail at
+    execution time.
     """
 
     # The fake LM answers a ReAct signature with `[[ ## completed ## ]]`, so the
     # adapter refuses before this test's own assertion is reached.
     @needs_a_real_lm
     def test_bad_import_deploy_fails(self, server_client):
-        """A hand-crafted ZIP with an undefined import should not produce a working deployment."""
+        """A hand-crafted bundle with an undefined import should not produce a working deployment."""
         source = (
             "import dspy\n"
             "\n"
@@ -188,24 +189,27 @@ class TestDeployBadImportRejected:
             '    """Search Wookiepedia."""\n'
             "    return wookiepedia.search(query)\n"
             "\n"
-            'module = dspy.ReAct("query -> result", tools=[wookiepedia_search])\n'
+            'program = dspy.ReAct("query -> result", tools=[wookiepedia_search])\n'
         )
         manifest = {
+            "authored": True,
+            "source_format": "authored",
+            "program": "program.py",
+            "entrypoint": "program",
+            "members": ["manifest.json", "program.py"],
             "dependency_versions": {
                 "python": platform.python_version(),
                 "dspy": dspy.__version__,
             },
-            "program": "program_source.py",
-            "metric": None,
         }
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("manifest.json", json.dumps(manifest))
-            zf.writestr("program_source.py", source)
+            zf.writestr("program.py", source)
         zip_bytes = buf.getvalue()
 
-        # Deploy using the raw ZIP, bypassing generate_source_zip
+        # Deploy the raw bundle, bypassing the SDK's packaging and its import check
         import httpx
 
         from cmpnd.configuration import require_config
@@ -225,16 +229,19 @@ class TestDeployBadImportRejected:
                     # serve refuses a deploy that declares none. The SDK sends the program's
                     # own model, and this hand-made request sends the suite's.
                     "lm": {"model": fake_lm.FAKE_MODEL},
+                    # Serve takes only authored bundles, and answers the format back.
+                    "source_format": "authored",
                 },
                 headers=headers,
             )
             create_resp.raise_for_status()
             data = create_resp.json()
+            assert data.get("source_format") == "authored", data
 
             deployment_id = data["deployment_id"]
             upload_url = data["upload_url"]
 
-            # Step 2: PUT the bad ZIP to the upload slot, which serve
+            # Step 2: PUT the bad bundle to the upload slot, which serve
             # authenticates with the API key.
             upload_resp = client.put(
                 upload_url,

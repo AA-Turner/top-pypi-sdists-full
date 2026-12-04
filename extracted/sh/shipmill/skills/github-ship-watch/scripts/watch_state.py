@@ -333,11 +333,12 @@ Intake (github-issue-triage's triage_state.py):
                   --projects alone, so no plan, goal, or retro is read, unless the item is
                   labelled goal-plan, goal-proposal, or opportunity, or --trusted-only is
                   given (#1831)
-  OPPORTUNITY_STATE  in an --item read only (#2009), from the same run: each accepted
-                  opportunity's state by the goal its accept names (ACCEPTED_INTO with its
-                  goal id, GOAL_PROPOSED with its proposal's number, GOAL_PROPOSAL_DUE,
-                  NEEDS_GOAL), its opener trusted as the PLANS row trusts it (D-16); `shipmill
-                  status --item` reads an accepted opportunity's condition from it
+  OPPORTUNITY_STATE  in an --item or --open-items read only (#2009, #2098), from the same
+                  run: each accepted opportunity's state by the goal its accept names
+                  (ACCEPTED_INTO with its goal id, GOAL_PROPOSED with its proposal's number,
+                  GOAL_PROPOSAL_DUE, NEEDS_GOAL), its opener trusted as the PLANS row trusts
+                  it (D-16); `shipmill status --item`, `status --summary`, and `queue` read an
+                  accepted opportunity's condition from it
   SPEC_DUE        from the same intake_state.py run (spec 074): `ACCEPTED #N ...`, every
                   opportunity the maintainer accepted that triage hasn't taken, oldest first;
                   the session runs github-issue-triage's spec gate on each. An agent's row at
@@ -487,7 +488,10 @@ Agents (all reported, never an action by itself):
                   the main checkout, else the checkout), <git rev-parse --git-common-dir>/
                   shipmill; oldest first. Subject the hand's `<kind> #<N>`; detail `idle since
                   <YYYY-MM-DD HH:MM> UTC (<age> ago): session <id> wrote nothing on it; waits
-                  for a change`. No file, or no idle hand, no row; a handed.json that isn't the
+                  for a change`, or, for a hand whose waits names the item its subject's newest
+                  waits-on marker by the bot named (D-111, S-092-14), `... session <id> wrote
+                  nothing on it; waits on <owner/repo>#<N>`, which shipmill queue and status
+                  --item read as a wait on that item. No file, or no idle hand, no row; a handed.json that isn't the
                   JSON object of hands the gate writes exits 2. In the full report and
                   --no-host, never --tier, --sweep, or --host. Reported, never an action
   GATE_PAUSED     spec 089: the credential the gate's sessions use (its job's --claude-token
@@ -501,8 +505,11 @@ Agents (all reported, never an action by itself):
                   resetsAt, or retry_hours after it began), `until the token changes: ...` for
                   an auth pause on a token file, `until claude auth status reports a login:
                   ...` on the login. Fix: the token's (`claude setup-token`) or `claude auth
-                  login` for auth, none for a limit. A lifted pause, a limit past its time, or
-                  a token file the gate refuses (CLAUDE_AUTH), no row. Spec 095: the host's
+                  login` for auth, none for a limit. Spec 100: a job with --anthropic-api-key
+                  names its key file's credential the same way; detail `until <YYYY-MM-DD
+                  HH:MM> UTC: ...` for a limit, `until the key changes: ...` for auth, whose
+                  fix creates a Console API key. A lifted pause, a limit past its time, or
+                  a token or key file the gate refuses (CLAUDE_AUTH), no row. Spec 095: the host's
                   pause too, read from $XDG_STATE_HOME/shipmill/host/<cause>.json: subject
                   github_limit, detail `until gh api rate_limit shows room, <YYYY-MM-DD HH:MM>
                   UTC by the clock: ...`, no fix; subject disk, detail `until 2.0 GiB free:
@@ -589,11 +596,12 @@ shipmill on this host (from `claude plugin list --json` and `claude plugin marke
                   /shipmill:<name>, is a person's in their home folder: an action, never an
                   agent's
 
-A gh read (the watch never writes GitHub) that fails on a server or network error (HTTP 5xx,
-a timeout, a reset or refused connection, an unexpected EOF) is run once more after 5
-seconds; when that fails too, the watch exits 2 with an error line ending "transient GitHub
-API error: rerun". An auth, not-found, or any other failure stops it at once, save a
-deployments read GitHub refuses the App, the DEPLOYMENTS_FORBIDDEN row (#973).
+Every gh call goes through gh_call.py, beside this script: a gh read (the watch never writes
+GitHub) that fails on a server or network error (HTTP 5xx, a timeout, a reset or refused
+connection, an unexpected EOF) is run once more after 5 seconds; when that fails too, the
+watch exits 2 with an error line ending "transient GitHub API error: rerun". An auth,
+not-found, rate-limit, or any other failure stops it at once, save a deployments read GitHub
+refuses the App, the DEPLOYMENTS_FORBIDDEN row (#973).
 
 --incident-label names the label the repo's incidents carry, in place of the config's
 [operate] incident_label (fleet.py passes a fleet file's incident_label this way).
@@ -730,7 +738,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -786,6 +793,9 @@ HELD_UNTIL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|release|(?:[\w.-]+/[\w.-]+)
 # Spec 096: intake_state.py's PLAN_OPEN note once the session asked about an unclear accept; the
 # plan's question is NEEDS_DECISION's then, never the PLAN_OPEN row's
 UNCLEAR_ACCEPT_ASKED = "unclear accept asked"
+# #2100: intake_state.py's PLAN_OPEN or PLAN_OVERDUE note of an accepted plan whose body was edited
+# after the accept, its answer date after it; the PLAN_STATE part marks it ` edited`
+EDITED_AFTER_ACCEPT = "edited after accept"
 GOAL_ID = re.compile(r"G-[1-9]\d*")
 # Spec 106: intake_state.py's --goals rows ("goal-state"), its --projects rows ("project"), and
 # its opportunity states that name a goal; each that starts a session is a PLANS action
@@ -819,7 +829,8 @@ GOAL_STATE = "GOAL_STATE"
 PLAN_STATE = "PLAN_STATE"
 PROJECT_STATE = "PROJECT_STATE"
 # #2009: an accepted opportunity's state by the goal its accept names (spec 106), in an --item
-# read only, so `shipmill status --item` reads ACCEPTED_INTO and GOAL_PROPOSED, no PLANS action
+# or (#2098) --open-items read only, so `shipmill status --item` and `queue` read ACCEPTED_INTO
+# and GOAL_PROPOSED alike, no PLANS action
 OPPORTUNITY_STATE = "OPPORTUNITY_STATE"
 OPPORTUNITY_ITEM_STATES = ("ACCEPTED_INTO", "GOAL_PROPOSAL_DUE", "GOAL_PROPOSED", "NEEDS_GOAL")
 # Spec 110: intake_state.py's --plans --goals "goal-report" lines, one per goal of the direction
@@ -941,6 +952,8 @@ SESSION_DEAD = "SESSION_DEAD: "  # the gate's last session ended dead and it sta
 AUTH_FIX = "claude auth login"  # shipmill's claude_auth.FIX
 # shipmill's claude_token.rejected_fix: a dead session's fix when the gate uses a token file (spec 035)
 TOKEN_FIX = re.compile(r"the token in (?P<path>.+) was not accepted; run claude setup-token and save it to (?P=path)")
+# shipmill's claude_token.key_rejected_fix: and when it uses an API key file (spec 100, S-100-12)
+KEY_FIX = re.compile(r"the key in (?P<path>.+) was not accepted; create a Console API key and save it to (?P=path)")
 VERSION_TAG = re.compile(r"^v\d+\.\d+")  # skips moving major tags such as v0
 ACTION = {
     "BOT_FAILED",
@@ -1054,17 +1067,6 @@ AVAILABLE = re.compile(r"^<!-- shipmill:available: (\S+) (\S+) -->\s*$")
 COMMENT_ID = re.compile(r"#issuecomment-(\d+)$")  # an issue comment's URL names its id
 GHOST = "ghost"  # the login GitHub shows for every deleted account
 ENV_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # shipmill's environments._NAME
-# a gh read that fails on one of these on its stderr is run once more (S-011-11): a server
-# error, a timeout, a reset or refused connection, or a cut-off response. shipmill's
-# status.GH_TRANSIENT is the same pattern (tests/test_ship_watch.py keeps the two equal)
-GH_TRANSIENT = re.compile(
-    r"\bHTTP 5\d\d\b|\btime(?:d )?out\b|deadline exceeded|connection (?:reset|refused)|unexpected EOF",
-    re.IGNORECASE,
-)
-GH_CLIENT_ERROR = re.compile(r"\bHTTP 4\d\d\b")  # auth, not found, a bad query: never retried
-GH_FIELDS = ("-f", "-F", "--field", "--raw-field", "--input")  # make gh api POST unless -X says otherwise
-GH_PAUSE = 5.0  # seconds before the one rerun
-GH_RERUN = "transient GitHub API error: rerun"  # ends the error line when the rerun failed too
 # uv's resolution error for a pinned shipmill its index doesn't list: PyPI doesn't serve the
 # release yet, or uv's cached index (kept up to 10 minutes) predates the upload (#597). Read
 # with the stderr's whitespace collapsed, since uv wraps it; any other failure never matches
@@ -1275,80 +1277,47 @@ class Tag:
     created: dt.datetime
 
 
+GH_CALL = Path(__file__).resolve().parent / "gh_call.py"  # the one way every script runs gh (#2117)
+
+
+def gh_call_module() -> ModuleType:
+    """gh_call.py, loaded once: S-011-11's rerun of a transient gh read, for every script"""
+    loaded = sys.modules.get("shipmill_gh_call")
+    if loaded is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location("shipmill_gh_call", GH_CALL)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"error: can't load {GH_CALL}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+gh_call = gh_call_module()
+gh_read = gh_call.gh_read
+GH_FIELDS = gh_call.GH_FIELDS
+
+
 def spawn(
     cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
+    """A child script run once; the script runs its own gh calls through gh_call"""
     return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False)
 
 
 def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> str:
-    return checked(cmd, retried(cmd, lambda c: spawn(c, cwd, env)))
+    return checked(cmd, gh_call.run(cmd, cwd, env))
 
 
 def capture(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return retried(cmd, spawn)
-
-
-def gh_read(cmd: Sequence[str]) -> bool:
-    """A gh command that only reads GitHub: a list or view, a GET through gh api (its
-    default unless a field is passed), or a GraphQL query, never a mutation (spec 046). Only a
-    read is ever run twice"""
-    if len(cmd) < 3 or cmd[0] != "gh":
-        return False
-    if list(cmd[1:3]) == ["api", "graphql"]:
-        queries = [word.partition("=")[2] for word in cmd if word.startswith("query=")]
-        return bool(queries) and not any(q.lstrip().startswith("mutation") for q in queries)
-    if cmd[1] != "api":
-        return cmd[2] in {"list", "view"}
-    words = list(cmd)
-    method = None  # the last -X wins, as gh reads it: "-X POST", "-XPOST", "--method=POST"
-    fields = False  # "-f x", "-fx", "--field=x", "--input=x"
-    for at, word in enumerate(words):
-        if word in ("-X", "--method"):
-            method = words[at + 1] if at + 1 < len(words) else ""
-        elif word.startswith("--method="):
-            method = word.partition("=")[2]
-        elif word.startswith("-X"):
-            method = word[2:]
-        elif word.split("=")[0] in GH_FIELDS or word[:2] in ("-f", "-F"):
-            fields = True
-    return method.upper() == "GET" if method is not None else not fields
-
-
-def transient(cmd: Sequence[str], proc: subprocess.CompletedProcess[str]) -> bool:
-    """A gh read that failed on a server or network error, never on auth, a missing
-    resource, or a bad query (S-011-11)"""
-    if proc.returncode == 0 or not gh_read(cmd) or GH_CLIENT_ERROR.search(proc.stderr):
-        return False
-    return GH_TRANSIENT.search(proc.stderr) is not None
-
-
-def retried(
-    cmd: list[str],
-    execute: Callable[[list[str]], subprocess.CompletedProcess[str]],
-    pause: Callable[[float], None] = time.sleep,
-) -> subprocess.CompletedProcess[str]:
-    """The command's result, a gh read that failed on a transient error run once more after
-    GH_PAUSE seconds (S-011-11)"""
-    proc = execute(cmd)
-    if transient(cmd, proc):
-        pause(GH_PAUSE)
-        proc = execute(cmd)
-    return proc
-
-
-def failure(cmd: Sequence[str], proc: subprocess.CompletedProcess[str]) -> str:
-    """A failed command's error for the watch's error line; a transient one, already rerun,
-    on one line that ends GH_RERUN"""
-    if transient(cmd, proc):
-        return f"{' '.join(proc.stderr.split())}; {GH_RERUN}"
-    return proc.stderr.strip()
+    return gh_call.run(cmd)
 
 
 def checked(cmd: list[str], proc: subprocess.CompletedProcess[str]) -> str:
     """The command's output; a failed command stops the watch (exit 2)"""
     if proc.returncode != 0:
-        sys.stderr.write(f"error: {shown_command(cmd)}: {failure(cmd, proc)}\n")
+        sys.stderr.write(f"error: {shown_command(cmd)}: {proc.stderr.strip()}\n")
         raise SystemExit(2)
     return proc.stdout
 
@@ -3610,12 +3579,24 @@ def queued_label_310(text: str, policy: Path) -> str | None:
 @dataclass(frozen=True)
 class Window:
     """What the watch reads of `shipmill window --json`: open now, the next opening when closed,
-    and when the spacing allows the next held merge, each in the window's zone"""
+    when the spacing allows the next held merge, each in the window's zone, and the last held
+    merge and the spacing that time comes from"""
 
     timezone: str
     open: bool
     opens: dt.datetime | None
-    next_merge: dt.datetime
+    next_merge: dt.datetime  # shown only: past the spacing it is that run's own now (#2089)
+    last_held_merge: dt.datetime | None
+    spacing_minutes: int
+
+    def due(self, now: dt.datetime) -> bool:
+        """Open, and the spacing lets the next held merge through at now, on the caller's clock:
+        no held merge, no spacing, or the last held merge plus the spacing at now or earlier"""
+        if not self.open:
+            return False
+        if self.last_held_merge is None or self.spacing_minutes == 0:
+            return True
+        return self.last_held_merge + dt.timedelta(minutes=self.spacing_minutes) <= now
 
 
 def parse_window(text: str) -> Window | None:
@@ -3647,7 +3628,14 @@ def parse_window(text: str) -> Window | None:
 
     next_merge = moment("next_merge", False)
     assert next_merge is not None  # moment() refuses a missing one
-    return Window(data["timezone"], data["open"], moment("opens", True), next_merge)
+    for key in ("spacing_minutes", "last_held_merge"):
+        if key not in data:
+            raise Refused(f"error: {what} printed no {key}: {text[:200]!r}")
+    spacing = data["spacing_minutes"]
+    if not isinstance(spacing, int) or isinstance(spacing, bool) or spacing < 0:
+        raise Refused(f"error: {what} printed spacing_minutes {spacing!r}, not a whole number of minutes")
+    opens, last = moment("opens", True), moment("last_held_merge", True)
+    return Window(data["timezone"], data["open"], opens, next_merge, last, spacing)
 
 
 def window_run(
@@ -3755,10 +3743,13 @@ def utc_stamp(moment: dt.datetime) -> str:
 def land_rows(queue: Queue, numbers: Sequence[int], repo: str) -> list[Row]:
     """S-056-9, S-056-10: the queued pull requests, oldest first by when queued_label was last
     added; while the window is open and next_merge is now or earlier, the oldest is LAND_DUE (an
-    action, the landing session's), and each other one LAND_QUEUED, report only, with why it waits"""
+    action, the landing session's), and each other one LAND_QUEUED, report only, with why it waits.
+    Whether next_merge has come is judged by Window.due on the watch's clock, never by next_merge
+    itself: `shipmill window` runs after the watch took now and, past the spacing, prints its own
+    later now as next_merge, which stays for the spacing reason only (#2089)"""
     entries = sorted((queue.entries[n] for n in numbers), key=lambda e: (e.since, e.number))
     window = queue.window
-    due = window.open and window.next_merge <= queue.now
+    due = window.due(queue.now)
     rows = []
     for i, entry in enumerate(entries):
         since = f"queued since {utc_stamp(entry.since)}"
@@ -4680,9 +4671,11 @@ def item_states(text: str, repo: str, bot_login: str | None = None, trusted_only
       GOAL_STATE     `G-<n> <STATE> holder=<h>[ by=<horizon>][ on=#P]` per goal of kind goal, on
                      the plan or project its note names; `#N GOAL_PROPOSED holder=maintainer` per
                      goal proposal
-      PLAN_STATE     `#N PLAN_OPEN answer_by=<date>`, `#N PLAN_OVERDUE answer_by=<date>`,
-                     `#N PLAN_REPLACED replaced_by=#M`, and `#N PLAN_ANSWERED answer=edit` (a plan
-                     sent back with an edit, #1925), per plan trusted as PLAN_OPEN's
+      PLAN_STATE     `#N PLAN_OPEN answer_by=<date>`, `#N PLAN_OVERDUE answer_by=<date>`, each
+                     ending ` edited` for a plan whose body was edited after its accept (intake's
+                     note "edited after accept", #2100), `#N PLAN_REPLACED replaced_by=#M`, and
+                     `#N PLAN_ANSWERED answer=edit` (a plan sent back with an edit, #1925), per
+                     plan trusted as PLAN_OPEN's
       PROJECT_STATE  `#N <STATE> holder=<h>[ check=#C][ held=label|check][ checked]` per head
                      (` checked` marks a closing head whose check issue is closed), then
                      `active K of N` under [agents] projects and `overdue <owner/repo>#P` per
@@ -4698,9 +4691,7 @@ def item_states(text: str, repo: str, bot_login: str | None = None, trusted_only
     for line in text.splitlines():
         found = goal_line(line)
         if found is not None and found["kind"] == "opportunity":
-            trusted = not trusted_only or opener_trusted(found, bot_login)  # D-16, as plans_rows trusts it
-            if found["state"] in OPPORTUNITY_ITEM_STATES and trusted:
-                opportunities.append(opportunity_part(line, found))
+            opportunities += opportunity_parts(line, found, bot_login, trusted_only)
             continue
         if found is not None and found["kind"] == "goal-state":
             holder = found["holder"] or "none"
@@ -4736,7 +4727,8 @@ def item_states(text: str, repo: str, bot_login: str | None = None, trusted_only
         if dated:  # an overdue plan always carries its date (S-106-8)
             if not isinstance(answer_by, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", answer_by) is None:
                 raise Refused(f"error: intake_state.py printed a malformed plan row: {line[:200]!r}")
-            plans.append(f"#{row['number']} {row['state']} answer_by={answer_by}")
+            edited = " edited" if note.startswith(EDITED_AFTER_ACCEPT) else ""  # #2100: its accept unread
+            plans.append(f"#{row['number']} {row['state']} answer_by={answer_by}{edited}")
             overdue += [f"{repo}#{row['number']}"] if row["state"] == PLAN_OVERDUE else []
         elif row["state"] == "PLAN_REPLACED":
             plans.append(f"#{row['number']} PLAN_REPLACED replaced_by=#{replaced_by(line, row)}")
@@ -4753,6 +4745,27 @@ def item_states(text: str, repo: str, bot_login: str | None = None, trusted_only
     heads += [f"overdue {ref}" for ref in sorted(once.values(), key=str.lower)]
     found_rows = [(GOAL_STATE, goals), (PLAN_STATE, plans), (PROJECT_STATE, heads), (OPPORTUNITY_STATE, opportunities)]
     return [Row(state, repo, "; ".join(parts)) for state, parts in found_rows if parts]
+
+
+def open_item_states(text: str, repo: str, bot_login: str | None = None, trusted_only: bool = False) -> list[Row]:
+    """#2098: in an --open-items read, of item_states' rows the OPPORTUNITY_STATE row alone, from
+    the same intake_state.py --plans run, so `shipmill queue` reads an accepted opportunity's goal
+    state as `shipmill status --item` does (S-094-8), GOAL_PROPOSED only where intake_state.py
+    reads it (S-106-24); no read of its own. It parses the opportunity rows alone, so a plan's,
+    a goal's, or a head's row it never prints can't stop the read"""
+    parts: list[str] = []
+    for line in text.splitlines():
+        found = goal_line(line)
+        if found is not None and found["kind"] == "opportunity":
+            parts += opportunity_parts(line, found, bot_login, trusted_only)
+    return [Row(OPPORTUNITY_STATE, repo, "; ".join(parts))] if parts else []
+
+
+def opportunity_parts(line: str, row: dict[str, Any], bot_login: str | None, trusted_only: bool) -> list[str]:
+    """#2009: an opportunity row's OPPORTUNITY_STATE part, none for a state that names no goal or,
+    with trusted_only, for an outsider's opportunity (D-16, as plans_rows trusts it)"""
+    trusted = not trusted_only or opener_trusted(row, bot_login)
+    return [opportunity_part(line, row)] if row["state"] in OPPORTUNITY_ITEM_STATES and trusted else []
 
 
 def opportunity_part(line: str, row: dict[str, Any]) -> str:
@@ -5761,7 +5774,7 @@ def dead_rows(label: str, log: str | None, log_path: str | None) -> list[Row]:
     """#500: GATE_SESSIONS_DEAD when the gate log's last decision is SESSION_DEAD, the gate's
     sessions ending right after they start (a run of them in a row when it says so). The fix is
     the one the gate wrote last on the line when it is `claude auth login`, a token file's
-    `claude setup-token` fix (spec 035), a `tail` of the
+    `claude setup-token` fix (spec 035), a key file's Console API key fix (spec 100), a `tail` of the
     session's log, or an interactive session's `claude logs <id>`, else a tail of the gate's
     own log"""
     decisions = gate_decisions(log or "")
@@ -5773,6 +5786,7 @@ def dead_rows(label: str, log: str | None, log_path: str | None) -> list[Row]:
     if (
         named == AUTH_FIX
         or TOKEN_FIX.fullmatch(named)
+        or KEY_FIX.fullmatch(named)
         or re.fullmatch(r"tail -n 20 \S+\.log|claude logs [\w-]+", named)
     ):
         fix = named
@@ -5821,9 +5835,10 @@ def moment_of(value: object) -> dt.datetime | None:
     return when if when is not None and when.tzinfo is not None else None
 
 
-def idle_hand(path: Path, key: object, entry: object) -> tuple[str, dt.datetime] | None:
-    """A hand of handed.json, checked as shipmill's walk.hand_of reads it: its session and at
-    when it is marked idle, None when it isn't; anything else the gate never writes is refused"""
+def idle_hand(path: Path, key: object, entry: object) -> tuple[str, dt.datetime, str | None] | None:
+    """A hand of handed.json, checked as shipmill's walk.hand_of reads it: its session, at, and
+    the item its waits names (None without one, #1981) when it is marked idle, None when it
+    isn't; anything else the gate never writes is refused"""
     where = f"error: {path}: {key}"
     if not isinstance(entry, dict) or not HAND_KEYS <= set(entry) <= HAND_KEYS | PULL_KEYS | HAND_EXTRA:
         raise Refused(
@@ -5863,7 +5878,7 @@ def idle_hand(path: Path, key: object, entry: object) -> tuple[str, dt.datetime]
         return None
     if not isinstance(key, str) or SUBJECT_KEY.fullmatch(key) is None:
         raise Refused(f"{where}: only a subject's hand, `<kind> #<N>`, is idle")
-    return session, when.astimezone(dt.timezone.utc)  # noqa: UP017 (dt.UTC needs 3.11)
+    return session, when.astimezone(dt.timezone.utc), entry.get("waits")  # noqa: UP017 (dt.UTC needs 3.11)
 
 
 def idle_rows(path: Path, now: dt.datetime) -> list[Row]:
@@ -5883,15 +5898,15 @@ def idle_rows(path: Path, now: dt.datetime) -> list[Row]:
     for key, entry in data.items():
         hand = idle_hand(path, key, entry)
         if hand is not None:
-            idle.append((hand[1], key, hand[0]))
+            idle.append((hand[1], key, hand[0], hand[2]))
     return [
         Row(
             "GATE_IDLE",
             key,
             f"idle since {at:%Y-%m-%d %H:%M} UTC ({ago(now - at)} ago): session {session} wrote nothing on it;"
-            " waits for a change",
+            + (" waits for a change" if waits is None else f" waits on {waits}"),  # S-092-14
         )
-        for at, key, session in sorted(idle)
+        for at, key, session, waits in sorted(idle, key=lambda h: (h[0], h[1]))
     ]
 
 
@@ -5914,6 +5929,16 @@ def pauses_folder(environ: dict[str, str], home: Path) -> Path:
 
 
 TOKEN_PREFIX = "sk-ant-oat"  # shipmill's claude_token.PREFIX
+KEY_PREFIX = "sk-ant-api"  # shipmill's claude_token.API_KEY (spec 100)
+KEY_FLAG = "--anthropic-api-key"  # shipmill's claude_token.KEY_FLAG
+
+
+def key_file(args: list[str]) -> Path | None:
+    """Spec 100: the API key file the gate's sessions use, its job's --anthropic-api-key; None
+    without the flag, as it has no default"""
+    if KEY_FLAG not in args[:-1]:
+        return None
+    return Path(args[args.index(KEY_FLAG) + 1]).expanduser()
 
 
 def token_file(args: list[str], home: Path) -> Path:
@@ -5928,26 +5953,28 @@ def token_named(args: list[str]) -> bool:
     return "--claude-token" in args[:-1]
 
 
-def token_refused(content: bytes) -> bool:
-    """Whether shipmill's claude_token.checked refuses the content; nothing of it is shown"""
+def token_refused(content: bytes, prefix: str = TOKEN_PREFIX) -> bool:
+    """Whether shipmill's claude_token.checked refuses the content, or with KEY_PREFIX its
+    read_key; nothing of it is shown"""
     if not content.strip() or any(b > 0x7E or (b < 0x20 and b not in b"\t\n\r") for b in content):
         return True
     text = content.decode("ascii")
     value = text[:-1] if text.endswith("\n") else text
     lines = [line for line in text.splitlines() if line.strip()]
-    return len(lines) > 1 or any(c.isspace() for c in value) or not value.startswith(TOKEN_PREFIX)
+    return len(lines) > 1 or any(c.isspace() for c in value) or not value.startswith(prefix)
 
 
-def credential_name(token: Path, named: bool = False) -> str | None:
+def credential_name(token: Path, named: bool = False, key: bool = False) -> str | None:
     """shipmill's claude_pause.credential_id: 16 hex digits of the SHA-256 of the token file's
-    content, or login without the default file; the token is read only to hash it, never shown.
-    None for a file the gate refuses as claude_token.read_token does (a named one missing, not
-    a regular file, another user's, group or others' to read, unreadable, or not a token): the
-    gate stops at CLAUDE_AUTH and reads no pause"""
+    content, or of the API key file's when key (spec 100, S-100-14), or login without the
+    default token file; the file is read only to hash it, never shown.
+    None for a file the gate refuses as claude_token.read_token or read_key does (a named one
+    missing, not a regular file, another user's, group or others' to read, unreadable, or not a
+    token or key): the gate stops at CLAUDE_AUTH and reads no pause"""
     try:
         found = token.stat()
     except FileNotFoundError:
-        return None if named else LOGIN_CREDENTIAL
+        return None if named or key else LOGIN_CREDENTIAL
     except OSError:
         return None
     if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid() or found.st_mode & 0o077:
@@ -5956,7 +5983,8 @@ def credential_name(token: Path, named: bool = False) -> str | None:
         content = token.read_bytes()
     except OSError:
         return None
-    return None if token_refused(content) else hashlib.sha256(content).hexdigest()[:16]
+    refused = token_refused(content, KEY_PREFIX if key else TOKEN_PREFIX)
+    return None if refused else hashlib.sha256(content).hexdigest()[:16]
 
 
 def pause_record(path: Path) -> dict[str, object] | None:
@@ -6014,14 +6042,18 @@ def parked_days(table: dict[str, str] | None) -> int:
     return int(value)
 
 
-def paused_rows(pauses: Path, token: Path, retry: int, now: dt.datetime, named: bool = False) -> list[Row]:
+def paused_rows(
+    pauses: Path, token: Path, retry: int, now: dt.datetime, named: bool = False, key: bool = False
+) -> list[Row]:
     """Spec 089 (S-089-13): GATE_PAUSED while a pause holds for the credential the gate's
     sessions use, its subject the cause and its detail `until <when>`: a limit's resetsAt, or
     retry_hours after it began without one, or sooner once /usage shows room; an auth pause
     until the token changes, or for the login until claude auth status reports one. A limit
     whose time has passed lifts on the gate's next tick: no row. The fix is the token's for
-    auth, none for a limit. Reported, never an agent's"""
-    credential = credential_name(token, named)
+    auth, none for a limit. Spec 100: with key, token is the gate's API key file, whose limit
+    lifts by the clock alone (no /usage probe runs for a key) and whose auth pause holds until
+    the key changes, its fix the key's (S-100-12, S-100-14). Reported, never an agent's"""
+    credential = credential_name(token, named, key)
     if credential is None:
         return []
     found = pause_record(pauses / f"{credential}.json")
@@ -6035,8 +6067,14 @@ def paused_rows(pauses: Path, token: Path, retry: int, now: dt.datetime, named: 
         lifts = resets if isinstance(resets, dt.datetime) else at + dt.timedelta(hours=retry)
         if lifts <= now:
             return []
+        if key:
+            detail = f"until {lifts:%Y-%m-%d %H:%M} UTC: a usage limit or the API credit stopped session {session}"
+            return [Row("GATE_PAUSED", "limit", detail)]
         detail = f"until {lifts:%Y-%m-%d %H:%M} UTC, or once /usage shows room: a usage limit stopped session {session}"
         return [Row("GATE_PAUSED", "limit", detail)]
+    if key:
+        fix = f"the key in {token} was not accepted; create a Console API key and save it to {token}"
+        return [Row("GATE_PAUSED", "auth", f"until the key changes: its key was refused for session {session}", fix)]
     if credential == LOGIN_CREDENTIAL:
         detail = f"until claude auth status reports a login: Claude Code refused session {session}'s login"
         return [Row("GATE_PAUSED", "auth", detail, "claude auth login")]
@@ -6180,12 +6218,11 @@ def gate_wait_rows(repo: str, repo_dir: Path, now: dt.datetime) -> list[Row]:
     args = plist.get("ProgramArguments") if plist else None
     job = [str(a) for a in args] if isinstance(args, list) else []
     pauses = pauses_folder(gate_environ(plist, os.environ), Path.home())
-    paused = paused_rows(
-        pauses,
-        token_file(job, Path.home()),
-        retry_hours(repo_dir),
-        now,
-        token_named(job),
+    key = key_file(job)  # spec 100: the job's key file, which the gate reads instead of any token
+    paused = (
+        paused_rows(pauses, token_file(job, Path.home()), retry_hours(repo_dir), now, token_named(job))
+        if key is None
+        else paused_rows(pauses, key, retry_hours(repo_dir), now, key=True)
     )
     hosted = host_paused_rows(pauses.parent.parent / HOST_PAUSES)  # spec 095: the host's, after the credential's
     return [*idle_rows(state / HANDED, now), *paused, *hosted, *retry_rows(state / HANDED, state / "gate.json", now)]
@@ -7940,8 +7977,8 @@ def arguments() -> argparse.ArgumentParser:
         "--open-items",
         action="store_true",
         help="print only the full report's rows `shipmill status --summary` and `shipmill queue` read: --item's"
-        " sections, for every open item at once, without the rows only an --item read prints (#1855), and"
-        " without the PLANS row's goal parts, as no goal's trigger is read (#1866)",
+        " sections, for every open item at once, without the rows only an --item read prints (#1855) save"
+        " OPPORTUNITY_STATE (#2098), and without the PLANS row's goal parts, as no goal's trigger is read (#1866)",
     )
     parser.add_argument(
         "--snapshot",
@@ -8153,12 +8190,24 @@ def item_arg(text: str) -> int | str:
     )
 
 
-def item_row(row: Row, number: int | str) -> bool:
+def item_row(row: Row, number: int | str, grouped: frozenset[int] = frozenset()) -> bool:
     """Whether `shipmill status --item <number>` reads the row: one of ITEM_WHOLE, or a row
     naming #number that is an agent's (its --json `agent`) or GATE_IDLE. For a goal id, the
-    hold, the gate's pause, the goals' states, and the PLANS row naming the goal (S-106-25)"""
+    hold, the gate's pause, the goals' states, and the PLANS row naming the goal (S-106-25).
+    #2101: for a request grouped into opportunities (item_grouped), the SPEC_DUE row and the
+    OPPORTUNITY_STATE parts naming one of them, and the gate's PLANS hand in backoff, whose
+    time an answered plan waits on"""
     if row.state == "GATE_PAUSED":  # spec 089: the whole gate waits, this item too
         return True
+    if row.state == "GATE_RETRY" and row.subject.split(" ")[0] == "PLANS":
+        return True
+    if isinstance(number, int) and grouped:
+        if row.state == "SPEC_DUE" and any(int(n) in grouped for n in OWN_NUMBER.findall(row.detail)):
+            return True
+        if row.state == OPPORTUNITY_STATE and any(
+            part.startswith(f"#{n} ") for part in row.detail.split("; ") for n in grouped
+        ):
+            return True
     if row.state in (GOAL_STATE, PLAN_STATE, PROJECT_STATE):  # S-106-25: read whole, in an --item read only
         return True
     if isinstance(number, str):
@@ -8197,7 +8246,37 @@ def item_plans(repo: str, item: int | str, read: Callable[[list[str]], str] = ru
     return isinstance(item, str) or bool(item_labels(repo, item, read) & PLAN_ROW_LABELS)
 
 
-def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> list[Row]:
+def item_grouped(triage: str, number: int | str) -> frozenset[int]:
+    """#2101: the opportunities triage_state.py's --json line of the item names it grouped into
+    ("grouped", #1643), from the one triage run; none for a goal id or an item not grouped"""
+    if not isinstance(number, int):
+        return frozenset()
+    for line in triage.splitlines():
+        row = json.loads(line)
+        if isinstance(row, dict) and row.get("number") == number:
+            grouped = row.get("grouped") or []
+            if not isinstance(grouped, list) or not all(type(n) is int and n > 0 for n in grouped):
+                raise Refused(f"error: triage_state.py printed a malformed grouped: {line[:200]!r}")
+            return frozenset(grouped)
+    return frozenset()
+
+
+def intake_again(item: int | str, projects_only: bool, triage: str) -> bool:
+    """#2101: whether an --item read whose intake read the heads alone (item_plans) reads the
+    plans after all: for a request grouped into opportunities, whose SPEC_DUE row and
+    OPPORTUNITY_STATE parts `shipmill status --item` reads its opportunities' states from"""
+    return projects_only and bool(item_grouped(triage, item))
+
+
+@dataclass(frozen=True)
+class ItemRows:
+    """--item's and --open-items' rows, and the opportunities the item is grouped into (#2101)"""
+
+    rows: list[Row]
+    grouped: frozenset[int] = frozenset()
+
+
+def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> ItemRows:
     """--item's rows (#1469): the full report's rows less the sections no row item_row keeps
     can come from, each kept one read as report_rows reads it, the independent ones at once,
     and listed in report_rows' order; main keeps the rows item_row reads. Left out, as no row
@@ -8212,8 +8291,9 @@ def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> lis
     goal id's intake read, whose goals' report reads origin/HEAD (#1975). With --open-items
     (#1855) the same sections are read for every open item at once, as `shipmill status
     --summary` and `shipmill queue` explain each: the intake reads the plans as the full
-    report does, and none of the rows only an --item read prints is added (the held plans,
-    the goals', plans', and project heads' states), so every row is the full report's, save
+    report does, and of the rows only an --item read prints (the held plans, the goals',
+    plans', project heads', and accepted opportunities' states) only OPPORTUNITY_STATE is
+    added (#2098, from the same intake read), so every other row is the full report's, save
     the PLANS row's parts naming a goal id. Neither --open-items nor an --item read of a
     number reads a goal's trigger or spec 027's report (#1866, intake_goals): the PLANS row
     has no PLAN_DUE or GOAL_OVERDUE part naming a goal, and an --item read of a number's
@@ -8264,7 +8344,8 @@ def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> lis
         # requests unread (D-16), so neither starts before the intake's lines say it's read
         triage_read = None if args.trusted_only else pool.submit(triage)
         # #1831: with --trusted-only the plans' read is what keeps an outsider's plan in UNTRUSTED (D-16)
-        every = args.item is None  # --open-items: every open item's rows, the full report's (#1866: no goal's)
+        # --open-items: every open item's rows, the full report's (#1866: no goal's) and OPPORTUNITY_STATE (#2098)
+        every = args.item is None
         projects_only = planned and not args.trusted_only and not every and not item_plans(args.repo, args.item)
         early = None if intake_after_fetch(args.item) else pool.submit(intake_lines, projects_only)
         view = json.loads(run(["gh", "repo", "view", args.repo, "--json", "defaultBranchRef,deleteBranchOnMerge"]))
@@ -8313,6 +8394,8 @@ def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> lis
         else:
             rows += [*bot_read.result(), *base_read.result()]
         lines = intake_read.result()
+        if triage_read is not None and intake_again(args.item, projects_only, triage_read.result()[1]):
+            lines = intake_lines(False)  # #2101: a grouped request reads its opportunities' states
         plans = Plans([], frozenset())
         feedback = Feedback([], frozenset())
         if not isinstance(lines, PypiWait):
@@ -8322,9 +8405,12 @@ def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> lis
         if planned and not isinstance(lines, PypiWait):  # S-098-13: a held plan's condition, in an --item read only
             rows += [] if every else plans_held(lines, args.repo, args.bot_login, args.trusted_only)
             rows += plans_filed(lines, args.repo, args.bot_login, args.trusted_only)  # #1724
-            rows += [] if every else item_states(lines, args.repo, args.bot_login, args.trusted_only)  # S-106-25
+            states = open_item_states if every else item_states  # S-106-25; #2098: --open-items' opportunities
+            rows += states(lines, args.repo, args.bot_login, args.trusted_only)
+        grouped: frozenset[int] = frozenset()
         if not (isinstance(lines, PypiWait) and args.trusted_only):
             code, triaged = triage_read.result() if triage_read is not None else triage()
+            grouped = frozenset() if every else item_grouped(triaged, args.item)
             directions = triage_directions(triaged) if table is not None else frozenset()
             rows += intake_rows(
                 args.repo,
@@ -8341,7 +8427,7 @@ def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> lis
             )
             rows += spec_rows(args.repo, repo_dir, branch, triaged)
         rows += idle_read.result()
-    return merged_waits(rows)
+    return ItemRows(merged_waits(rows), grouped)
 
 
 def main() -> int:
@@ -8407,9 +8493,10 @@ def main() -> int:
         known = None if args.known is None else read_known(args.known)
         rows = tier_rows(args.tier, args, repo_dir, known, now)
     elif args.item is not None:
-        rows = [r for r in item_rows(args, repo_dir, now) if item_row(r, args.item)]
-    elif args.open_items:  # #1855: every row item_rows reads is the full report's, but no goal's part (#1866)
-        rows = item_rows(args, repo_dir, now)
+        read = item_rows(args, repo_dir, now)
+        rows = [r for r in read.rows if item_row(r, args.item, read.grouped)]
+    elif args.open_items:  # #1855: the full report's rows, but no goal's part (#1866), and OPPORTUNITY_STATE (#2098)
+        rows = item_rows(args, repo_dir, now).rows
     else:
         rows = report_rows(args, repo_dir, now)
     for row in ordered(rows):

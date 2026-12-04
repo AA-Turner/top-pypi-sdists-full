@@ -96,6 +96,11 @@ def sync_detailed(
     assigns nameservers **per account**, so choosing your own account means your registrar must be
     pointed at that account's pair.
 
+    With no CDN account connected, the answer carries one `kind: own` row with `account_id: null` and
+    `reason: no_own_account`. The add-site form renders how to bring your own CDN from it (connect your
+    own CDN account, or point the site at any other CDN afterwards with a `passthrough` move); owner CDN
+    ruling 2026-11-25, DAY-0815.
+
     Advisory and read-only; the create itself re-checks everything. Requires `sites.create`.
 
     Args:
@@ -146,6 +151,11 @@ def sync(
     assigns nameservers **per account**, so choosing your own account means your registrar must be
     pointed at that account's pair.
 
+    With no CDN account connected, the answer carries one `kind: own` row with `account_id: null` and
+    `reason: no_own_account`. The add-site form renders how to bring your own CDN from it (connect your
+    own CDN account, or point the site at any other CDN afterwards with a `passthrough` move); owner CDN
+    ruling 2026-11-25, DAY-0815.
+
     Advisory and read-only; the create itself re-checks everything. Requires `sites.create`.
 
     Args:
@@ -190,6 +200,11 @@ async def asyncio_detailed(
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
     pointed at that account's pair.
+
+    With no CDN account connected, the answer carries one `kind: own` row with `account_id: null` and
+    `reason: no_own_account`. The add-site form renders how to bring your own CDN from it (connect your
+    own CDN account, or point the site at any other CDN afterwards with a `passthrough` move); owner CDN
+    ruling 2026-11-25, DAY-0815.
 
     Advisory and read-only; the create itself re-checks everything. Requires `sites.create`.
 
@@ -238,6 +253,11 @@ async def asyncio(
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
     pointed at that account's pair.
+
+    With no CDN account connected, the answer carries one `kind: own` row with `account_id: null` and
+    `reason: no_own_account`. The add-site form renders how to bring your own CDN from it (connect your
+    own CDN account, or point the site at any other CDN afterwards with a `passthrough` move); owner CDN
+    ruling 2026-11-25, DAY-0815.
 
     Advisory and read-only; the create itself re-checks everything. Requires `sites.create`.
 

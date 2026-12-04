@@ -1,6 +1,6 @@
 [project]
 name = "lib_detect_testenv"
-version = "3.0.8"
+version = "3.0.9"
 description = "Detect test environment - pytest, doctest, unittest, or regular execution"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -65,7 +65,7 @@ dev = [
 lib_detect_testenv = "lib_detect_testenv.cli:main"
 
 [build-system]
-requires = ["hatchling>=1.27.0,<1.28"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 

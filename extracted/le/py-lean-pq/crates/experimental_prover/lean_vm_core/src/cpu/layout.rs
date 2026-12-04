@@ -3,6 +3,7 @@
 //! sizes and public input. Plus the prover-side witness build.
 
 use super::*;
+pub use crate::witness::StackShape;
 use std::mem::MaybeUninit;
 
 // ---- column schema -----------------------------------------------------------
@@ -126,8 +127,8 @@ pub struct Layout {
     /// columns' log-sizes alone, so reconstructable by the verifier.
     pub placements: Vec<witness::Placement>,
     /// The stacked witness's shape: its announced `2^mu` size, plus how many lane
-    /// blocks of it the prover actually commits (see [`witness::StackShape`]).
-    pub shape: witness::StackShape,
+    /// blocks of it the prover actually commits (see [`StackShape`]).
+    pub shape: StackShape,
     /// Public input: the first two memory cells `m[0], m[1]` (each a 128-bit
     /// word), bound to the committed memory at verification (§sec:e2e-pi).
     pub pi: [F128; 2],
@@ -366,8 +367,8 @@ pub(crate) fn build(program: &Program, exec: &Execution, l: Layout, keccak_block
     let log_mem = crate::log2_strict_usize(cells);
 
     let sch = schema();
-    // g^0..g^{span-1}, so every pc/frame/operand/count fill is an O(1) lookup instead
-    // of an O(log) power: a frame base or an operand is below the cells the run used.
+    // g^0..g^{span-1}, so a pc/frame/offset/count fill is a lookup: a frame base or a frame
+    // offset is below the cells the run used (a DEREF's `o2` need not be, `FillCtx::g_at`).
     let span = exec.mem_used.max(bytecode_size).max(tr.counts);
     let gpow = primitives::field::g_powers(span);
 
@@ -446,7 +447,8 @@ pub(crate) fn build(program: &Program, exec: &Execution, l: Layout, keccak_block
             }
         } else {
             parallel::for_each_chunk(cells / BLOCK, |first, end| {
-                let stream = primitives::stream::Stream::new();
+                // SAFETY: the region drops at the end of this scope, before anything else accesses what it copies.
+                let stream = unsafe { primitives::stream::Stream::new() };
                 for b in first..end {
                     let at = b * BLOCK;
                     let page = exec.mem.page(at >> page_log);

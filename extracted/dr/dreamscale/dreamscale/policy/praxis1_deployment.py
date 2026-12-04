@@ -49,6 +49,7 @@ from dreamscale_core.praxis1_deploy import (
 from dreamscale_transport.images import WireImage
 
 from dreamscale.deploy_bases.session import build_runtime_contract, parse_deployment_core
+from dreamscale.policy.xarm7_observation import xarm7_observation
 
 WIRE_IMAGE = WireImage.from_layout(_WIRE_LAYOUT)
 WIRE_IMAGES = {mode: WireImage.from_layout(layout) for mode, layout in _WIRE_LAYOUTS.items()}
@@ -300,7 +301,6 @@ def xarm7_deployment_observe(rig, runner):
     connected deployment's keys, letterboxed as recorded, and the rig's state as read.
     ``runner``: () -> the task runner."""
     from dreamscale import errors
-    from dreamscale.policy.flux3_deployment import xarm7_observation
 
     def observe(ctx=None):
         keys = xarm7_camera_keys(getattr(runner().policy, "deployment", None))

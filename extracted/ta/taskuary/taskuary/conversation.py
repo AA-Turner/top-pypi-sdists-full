@@ -21,6 +21,8 @@ Ids never change once given, so the page keys by them and a turn that ends, or a
 import contextlib, functools, json, re, threading, time
 from datetime import datetime
 from pathlib import Path
+from loguru import logger
+from .store import CHAT_MOVED     # ...what moves a chat's name where its agent heard something (store.CHAT_INPUTS has no trigger for it)
 
 INF = float('inf')
 
@@ -264,9 +266,9 @@ def came(x: dict) -> tuple:
     return (int(ep(x.get('CreatedAt'))), _after(x.get('Body')), 1, x['CommentId'])
 
 
-def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing: bool = False, own: bool = False) -> int:
+def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing: bool = False, own: bool = False, said: str = '') -> int:
     """THE ONE HAND-OVER. Called ONCE at the moment a road gives the agent its input: `lines` - his lines it takes now, as they waited
-    (store.take_lines' rows), or the name (LineId) of one sent this moment; `turn` - a turn begins, and with it the agent is told everything
+    (store.take_lines' rows), or the name (LineId) of one sent this moment - its words `said`, not kept yet; `turn` - a turn begins, and with it the agent is told everything
     that came in or was pressed since its last one (its events, events.take), so those are heard here too, and the turn's own start is marked.
     `standing`: a line that begins a turn at the press - what already stood in the chat unheard is heard with it, before it, so nothing
     drawn moves under his line. `own`: the turn is his - his words a door filed itself, or his press (general.his_turn). Each input once,
@@ -284,8 +286,14 @@ def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing:
     refs = []
     if turn or standing:
         since = _since(store, tid) - 1
+        # ...AND EVERY MESSAGE THE CHAT DOES NOT HOLD YET, HOWEVER LONG AGO IT CAME (the owner's live task, 2026-12-03: a Teams message made a
+        # task, Taskuary's own note was filed before the agent's first turn, and `since` then read the message as older than the hand-over - it
+        # was drawn only once the turn was over, under all of it): a turn never begins above a message that came before it
+        from . import chatlog
+        drawn = chatlog.mail_in(store, tid)
         # ...a mail by when it CAME (came): a mail held up on its way was placed by its Date, above the line he typed before it came
-        refs += [((0, x['T'], x['MessageId']) if x['MessageId'] <= first else (1, *came(x)), 'mail', str(x['MessageId'])) for x in _mail(store, tid) if x['T'] >= since]
+        refs += [((0, x['T'], x['MessageId']) if x['MessageId'] <= first else (1, *came(x)), 'mail', str(x['MessageId'])) for x in _mail(store, tid)
+                 if x['T'] >= since or f"m:{x['MessageId']}" not in drawn]
         # ...a press stands where he made it (his stop is drawn the moment it is pressed): the lines that waited enter under it
         refs += [((0, ep(p[1]), i), 'press', str(p[0])) for i, p in enumerate(general.presses(store, tid)) if ep(p[1]) >= since]
     refs += [((1, *came(x)), 'line', str(x.get('LineId') or '')) if isinstance(x, dict) else ((2, i), 'line', str(x))
@@ -295,15 +303,18 @@ def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing:
     from .events import _ns
     if turn: refs += [('turn', ns := str(_ns()))] + ([('own', ns)] if own else [])
     if not refs: return 0
-    n = 0
     with store.lock:
         seq = (store.cx.execute('SELECT MAX(CommentId) AS m FROM comment WHERE TaskId=?', (tid,)).fetchone()['m'] or 0)
         grp = (store.cx.execute('SELECT MAX(HId) AS m FROM heard').fetchone()['m'] or 0) + 1
-        new = []
-        for k, r in refs:
-            if (c := store.cx.execute('INSERT OR IGNORE INTO heard (TaskId,Kind,Ref,At,Grp,Seq,Sid) VALUES (?,?,?,?,?,?,?)', (tid, k, r, now, grp, seq, sid or '')).rowcount): new.append((k, r))
-            n += c
+        # ...WRITTEN IN ONE STATEMENT, not one a line or a mail (his first line on a 60-mail thread wrote 60): what it already heard is left out
+        led = {(r['Kind'], r['Ref']) for r in store.cx.execute('SELECT Kind, Ref FROM heard WHERE TaskId=?', (tid,))}
+        new = [x for x in dict.fromkeys(refs) if x not in led]
+        for part in (new[o:o + 100] for o in range(0, len(new), 100)):
+            store.cx.execute(f"INSERT OR IGNORE INTO heard (TaskId,Kind,Ref,At,Grp,Seq,Sid) VALUES {','.join(['(?,?,?,?,?,?,?)'] * len(part))}",
+                             [v for k, r in part for v in (tid, k, r, now, grp, seq, sid or '')])
+        if new: store.cx.execute(CHAT_MOVED, (tid,))
         store.cx.commit()
+    n = len(new)
     # ...and written into the chat's log, in the order it was taken: its place there for good (chatlog.heard)
     if new:
         from . import chatlog
@@ -317,11 +328,18 @@ def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing:
     # ...each message greying only the cards it bears on (proposals.bears: to its sender, or on its thread); his line, every card
     joined = {str(x['MessageId']): x for x in _mail(store, tid)} if any(k == 'mail' for k, _ in new) else {}
     mails = [(joined[r]['T'], joined[r]) for k, r in new if k == 'mail' and r in joined]
-    if (line := any(k == 'line' for k, _ in new)) or mails:
+    if (line := [r for k, r in new if k == 'line']) or mails:
         from . import proposals
-        proposals.set_aside_drafts(store, tid, now if line else 0., mails)
+        proposals.set_aside_drafts(store, tid, now if line else 0., mails, line and _line_heard(store, tid, rows, line[-1], said, now))
     if n: store._poke('task-changed', task_id=tid)
     return n
+
+
+def _line_heard(store, tid: int, rows, lid: str, said: str, now: float) -> tuple:
+    "His line `lid` a hand-over heard, as (when he typed it, its words) - its row, else the words of one sent this moment, not kept yet (`said`)."
+    from .general import line_words
+    x = next((x for x in rows if str(x.get('LineId')) == lid), None) or store._one('SELECT * FROM comment WHERE TaskId=? AND LineId=?', (tid, lid))
+    return (ep(x['CreatedAt']), line_words(x)) if x else (now, said)
 
 
 def heard(store, tid: int, kind: str, refs) -> bool:
@@ -375,6 +393,7 @@ def take_back(store, tid: int, said: str = None, why: str = '', since: float = 0
         else: ref = str(c['CommentId']) if c and str(c.get('Body') or '')[:4000] == said[:4000] else nxt
         store._exec('INSERT OR IGNORE INTO heard (TaskId,Kind,Ref,At,Grp,Seq,Sid) VALUES (?,?,?,?,?,?,?)', (int(tid), 'back', ref, time.time(), 0, 0, why))
         if ahead and why: store._exec("UPDATE heard SET Sid=? WHERE TaskId=? AND Kind='back' AND (Ref=? OR (Ref LIKE '>%' AND At>=?))", (why, int(tid), ref, since - 1))
+        store._exec(CHAT_MOVED, (int(tid),))
         if ref[:1] != '>':                              # ...an answer already filed: its turn in the log says it in its own step, in place
             from . import chatlog
             chatlog.took_back(store, tid, int(ref), (store._one("SELECT Sid FROM heard WHERE TaskId=? AND Kind='back' AND Ref=?", (int(tid), ref)) or {}).get('Sid')
@@ -391,6 +410,7 @@ def handed_since(store, tid: int, at) -> bool:
 def unhear(store, tid: int, lines) -> None:
     "A start that was refused took nothing: its lines are pending again (general._start_line), never drawn as heard by nobody."
     for x in lines or []: store._exec("DELETE FROM heard WHERE TaskId=? AND Kind='line' AND Ref=?", (int(tid), str(x)))
+    if lines: store._exec(CHAT_MOVED, (int(tid),))
 
 
 def counts(store, tid: int) -> dict:
@@ -613,6 +633,7 @@ def failed_try(store, tid: int) -> None:
         seq = store.cx.execute('SELECT MAX(CommentId) AS m FROM comment WHERE TaskId=?', (int(tid),)).fetchone()['m'] or 0
         store.cx.execute('INSERT OR IGNORE INTO heard (TaskId,Kind,Ref,At,Grp,Seq,Sid) VALUES (?,?,?,?,?,?,?)',
                          (int(tid), FAILED_TRY, str(time.time_ns()), time.time(), 0, seq, ''))
+        store.cx.execute(CHAT_MOVED, (int(tid),))
         store.cx.commit()
     from . import chatlog
     chatlog.failed(store, tid)

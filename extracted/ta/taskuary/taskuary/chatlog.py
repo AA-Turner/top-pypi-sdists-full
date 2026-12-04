@@ -27,16 +27,20 @@ def _frozen(kind: str, state, old: dict, new: dict) -> list:
     return [k for k in keys if k in old and old[k] not in (None, '') and k in new and new[k] != old[k]]
 
 
+def _ends(body: dict) -> None:
+    """A TURN NEVER ENDS BEFORE IT STARTED (CI, 2026-12-04): its start is the clock's, its end often a stamp of whole seconds - an answer's
+    filing time, a run's - and read as given the turn ended up to a second before it began. Such an end is its start."""
+    try:
+        if body.get('ended') and body.get('started') and float(body['ended']) < float(body['started']): body['ended'] = body['started']
+    except (TypeError, ValueError): pass
+
+
 def _strict() -> bool: return 'PYTEST_CURRENT_TEST' in os.environ
 
 
 # EVERY USE OF THE WRITER'S CONNECTION IS UNDER THE STORE'S LOCK (walk 3, 2026-11-19, a py-spy dump of the freeze): a read
 # store.cx bare on a request thread while another held the lock mid-statement - sqlite's connection mutex on one side, the GIL on the
 # other, and every request stopped. The helpers take the (re-entrant) lock themselves, so no caller can forget it.
-def _bump(store, tid: int) -> None:
-    with store.lock: store.cx.execute('INSERT INTO chatlog_task (TaskId, Rev) VALUES (?, 1) ON CONFLICT(TaskId) DO UPDATE SET Rev = Rev + 1', (int(tid),))
-
-
 def _poke(store, tid: int) -> None:
     try: store._poke('task-changed', task_id=int(tid))
     except Exception: pass
@@ -73,6 +77,7 @@ def put(store, tid: int, kind: str, key: str, body: dict, parent=None, state=Non
             n = old['Id']
         else:
             body = dict(body or {})
+            if kind == 'turn': _ends(body)
             try:
                 cur = store.cx.execute('INSERT INTO chatlog (TaskId, Key, Kind, Parent, At, Src, Body, State) VALUES (?,?,?,?,?,?,?,?)',
                                        (int(tid), key, kind, _parent(store, tid, parent), _when(body.get('at') if at is None else at), src, json.dumps(body, default=str), state))
@@ -84,9 +89,9 @@ def put(store, tid: int, kind: str, key: str, body: dict, parent=None, state=Non
                 _update(store, tid, old, state, body); store.cx.commit(); n = old['Id']
             else:
                 n = cur.lastrowid
-                if kind != 'turn' and parent is None: _goes_on(store, tid, n)
+                if kind != 'turn' and parent is None and not _came_up(store, tid, kind, src): _goes_on(store, tid, n)
                 if kind == 'turn' and parent is None: n = _under_it(store, tid, n)
-                _bump(store, tid); store.cx.commit()
+                store.cx.commit()
     _poke(store, tid)
     return n
 
@@ -109,10 +114,19 @@ def _under_it(store, tid: int, n: int) -> int:
     return n
 
 
+def _came_up(store, tid: int, kind: str, src) -> bool:
+    """A CARD THAT WAITED BEHIND ANOTHER, COME UP AT THE FOOT, NEVER SPLITS THE TURN AT WORK (CI under load, 2026-12-04): written before the
+    turn's row it is moved under it (_under_it) and the turn stands whole above it; written a beat after, the turn was cut there and went on under
+    the card - where nothing of the agent's is drawn, so his line read with no turn at work under it. Either order is now the same."""
+    if kind != 'card' or not (rid := str(src or '').partition('review:')[2]).isdigit(): return False
+    from .cardqueue import waited
+    return waited(store, tid, int(rid))
+
+
 def forget(store, tid: int, key: str) -> None:
     "Take row `key` off task `tid`'s log: what it recorded never happened (a press withdrawn as it was made)."
     with store.lock:
-        if store.cx.execute('DELETE FROM chatlog WHERE TaskId=? AND Key=?', (int(tid), key)).rowcount: _bump(store, tid)
+        store.cx.execute('DELETE FROM chatlog WHERE TaskId=? AND Key=?', (int(tid), key))
         store.cx.commit()
     _poke(store, tid)
 
@@ -136,6 +150,11 @@ def _update(store, tid: int, old: dict, state, patch: dict) -> bool:
     with store.lock: return _update_(store, tid, old, state, patch)
 def _update_(store, tid: int, old: dict, state, patch: dict) -> bool:
     body = json.loads(old['Body'] or '{}')
+    # ...A CARD SETTLED IS WRITTEN ONCE (card.settle): nothing it holds moves after, by any road but its review's own write (advance: `rids`)
+    if old.get('View') and (state not in (None, old['State']) or any(body.get(k) != v for k, v in (patch or {}).items())):
+        msg = f"chatlog: {old['Key']} on task {tid} is a settled card - drawn as it settled, for good"
+        if _strict(): raise Frozen(msg)
+        logger.warning(msg); return False
     if (bad := _frozen(old['Kind'], old['State'], body, patch or {})):
         msg = f"chatlog: {old['Key']} on task {tid} keeps its {', '.join(bad)} - the record of what he saw"
         if _strict(): raise Frozen(msg)
@@ -143,10 +162,31 @@ def _update_(store, tid: int, old: dict, state, patch: dict) -> bool:
     new = {k: v for k, v in {**body, **(patch or {})}.items() if not (k in (patch or {}) and v is None)}     # ...a None in the patch takes that field off
     st = old['State'] if state is None else state
     if old['Kind'] == 'turn' and st == 'done' and not new.get('ended'): new['ended'] = time.time()      # ...every turn set done says when (turnend.close_row_)
+    if old['Kind'] == 'turn': _ends(new)
     if new == body and st == old['State']: return False
     store.cx.execute('UPDATE chatlog SET Body=?, State=?, Rev=Rev+1 WHERE Id=?', (json.dumps(new, default=str), st, old['Id']))
-    _bump(store, tid)
     return True
+
+
+def keep(store, tid: int, key: str, view: dict) -> bool:
+    """Card `key` is over: its view as it settled (card.final), the one copy its chat draws from then on - no step left on it, written once:
+    what comes of it later is a new line at the chat's foot (went). -> whether it settled now."""
+    j = json.dumps(view, default=str, sort_keys=True)
+    with store.lock:
+        if not (old := _row(store, tid, key)) or old.get('View'): return False
+        # ...its body keeps what it is (its review, its kind, where it stood); how it settled - when, the words it stood with - is its View's
+        b = {k: v for k, v in json.loads(old['Body'] or '{}').items() if k not in ('step', 'status', 'decided', 'was')}
+        store.cx.execute('UPDATE chatlog SET View=?, Body=?, Rev=Rev+1 WHERE Id=?', (j, json.dumps(b, default=str), old['Id']))
+        store.cx.executemany('INSERT OR REPLACE INTO kept (ReviewId, TaskId, Card) VALUES (?,?,?)', [(int(k), int(tid), old['Id']) for k in view])
+        store.cx.commit()
+    _poke(store, tid)
+    return True
+
+
+def went(store, tid: int, rid: int, said: str) -> None:
+    """What came of review `rid` after its card settled (a post that went up once the chat had moved past it: cardqueue._settle) is a new line at
+    the chat's foot, `said` - the settled card is never written again."""
+    put(store, tid, 'note', f'n:went{int(rid)}', {'at': time.time(), 'text': said}, src=f'review:{int(rid)}')
 
 
 def update(store, tid: int, key: str, state=None, **patch) -> bool:
@@ -168,11 +208,10 @@ def get(store, tid: int, key: str):
 def open_turn(store, tid: int):
     "The newest turn with nothing he or the world did appended after it - the one a step goes into - or None."
     with store.lock:
-        t = store.cx.execute("SELECT * FROM chatlog WHERE TaskId=? AND Kind='turn' AND Parent IS NULL ORDER BY Id DESC LIMIT 1", (int(tid),)).fetchone()
-        if not t: return None
+        if not (t := _newest_turn(store, tid)): return None
         after = store.cx.execute(f"SELECT 1 FROM chatlog WHERE TaskId=? AND Id>? AND Parent IS NULL AND Kind IN ({','.join('?' * len(INPUTS))}) LIMIT 1",
                                  (int(tid), t['Id'], *INPUTS)).fetchone()
-    return None if after else dict(t)
+    return None if after else t
 
 
 def step(store, tid: int, sid: str, ref: str, step: dict, state=None, turns: bool = False) -> int:
@@ -194,7 +233,7 @@ def step(store, tid: int, sid: str, ref: str, step: dict, state=None, turns: boo
         if old:
             _update(store, tid, old, state, step); store.cx.commit(); n = old['Id']
         else:
-            last = store.cx.execute("SELECT * FROM chatlog WHERE TaskId=? AND Kind='turn' AND Parent IS NULL ORDER BY Id DESC LIMIT 1", (int(tid),)).fetchone()
+            last = _newest_turn(store, tid)
             t = open_turn(store, tid)
             # ...WHAT THE CLI WRITES AFTER HIS STOP IS NOT DRAWN (decided 2026-11-20): the turn reads stopped, the agent's record keeps the rest -
             # no race between his Stop and its last words decides what he sees. Only his line or a message after the stop begins new work
@@ -213,7 +252,7 @@ def step(store, tid: int, sid: str, ref: str, step: dict, state=None, turns: boo
             if t.get('State') == 'starting': store.cx.execute("UPDATE chatlog SET State='working', Rev=Rev+1 WHERE Id=?", (t['Id'],))
             cur = store.cx.execute('INSERT INTO chatlog (TaskId, Key, Kind, Parent, At, Src, Body, State) VALUES (?,?,?,?,?,?,?,?)',
                                    (int(tid), key, 'step', t['Id'], time.time(), f'{sid}:{ref}', json.dumps(step, default=str), state))
-            _bump(store, tid); store.cx.commit(); n = cur.lastrowid
+            store.cx.commit(); n = cur.lastrowid
     return n            # ...a step is its road's news (run-tail), never a task-changed of its own
 
 
@@ -244,11 +283,19 @@ def _drawn(r: dict) -> bool:
     if r['Kind'] != 'card': return True
     if r['State'] == 'held': return False
     b = json.loads(r['Body'] or '{}')
-    return not (b.get('what') in ('draft', 'draft_reply', 'slot') and not b.get('was') and (b.get('status') or r['State']) not in ('pending', 'approved', 'edited', 'sent'))
+    was = b.get('was') or r.get('View') and (json.loads(r['View']).get(str(b.get('review'))) or {}).get('was')      # ...a settled one's, its View's
+    return not (b.get('what') in ('draft', 'draft_reply', 'slot') and not was and r['State'] not in ('pending', 'approved', 'edited', 'sent'))
 
 
 def _item(r: dict) -> dict:
     b = json.loads(r['Body'] or '{}')
+    if r['Kind'] == 'card':
+        b['status'] = r['State']                       # ...where a card stands is its row's State, its one copy
+        # ...a settled card is drawn as it settled (card.settle): its view as kept, never worked out again
+        if r.get('View') and (v := json.loads(r['View']).get(str(b.get('review')))):
+            from .card import shown
+            b['view'], b['decided'] = shown(v), (v.get('row') or {}).get('DecidedAt')
+            if v.get('was'): b['was'] = v['was']
     # ...a card carries what it said (`was`) only while that is what it shows (card.drawn): one he pressed is its pressed card
     if r['Kind'] == 'card' and b.get('was') and b.get('status') not in ('passed', 'withdrawn', 'pending', 'rejected'): b.pop('was')
     return {**b, 'id': r['Key'], 'kind': r['Kind'], **({'state': r['State']} if r['State'] is not None else {}), 'at': b.get('at', r['At'])}
@@ -257,6 +304,37 @@ def _item(r: dict) -> dict:
 def rev(store, tid: int) -> int:
     with store.lock: r = store.cx.execute('SELECT Rev FROM chatlog_task WHERE TaskId=?', (int(tid),)).fetchone()
     return r['Rev'] if r else 0
+
+
+def stamp(store, tid: int, level: str = '') -> str | None:
+    """THE NAME OF WHAT TASK `tid`'S CHAT DRAWS NOW, in one statement - None where there is no such task. Its log's and its inputs' Rev (every
+    write to what serve reads moves it, from any process: store.CHAT_INPUTS), who is trusted (change_gen), the level asked, and what its live
+    session is doing this moment (_moment). A page that holds this name holds the chat: its poll is answered "same" with nothing else read."""
+    r = store._one("SELECT (SELECT 1 FROM task WHERE TaskId=?) AS t, (SELECT Rev FROM chatlog_task WHERE TaskId=?) AS r, "
+                   "(SELECT Gen FROM change_gen WHERE Tbl='trust') AS g", (int(tid), int(tid)))
+    return f"{int(tid)}.{r['r'] or 0}.{r['g'] or 0}.{level or ''}.{_moment(int(tid))}" if r and r['t'] else None
+
+
+def _moment(tid: int) -> str:
+    "What no table holds and the chat draws: its session's state and trace, a routine at work, a call held at a card - '' with none of it."
+    from . import codingchat, general, presswait, workflows
+    s, lv = general._live_of(tid), codingchat._live(tid)
+    held = [str(r) for r in presswait._held_now()]
+    if not (s or lv or held or workflows.at_work(tid) or general.HANDED.get(tid) or general.PRESSED.get(tid)): return ''
+    owes = getattr(s, 'owes_stop', None)
+    now = [getattr(s, 'busy', False), getattr(s, 'turn_at', 0), general.PRESSED.get(tid), bool(general.HANDED.get(tid)), workflows.at_work(tid),
+           general.cold(tid), _now(tid, {}), codingchat.live_of(lv), bool(owes()) if callable(owes) else None, held]
+    return hashlib.sha1(json.dumps(now, default=str).encode()).hexdigest()[:8]
+
+
+def catch_up(store, tid: int, ending: bool = None) -> None:
+    """THE LOG CAUGHT UP WITH WHAT WAS WRITTEN (the one pass every write queues - advance_soon - and the first open runs): the turn at work's
+    state and its CLI's log (reconcile), what came in while nothing worked (came_in - never while a finished turn's session still lets go,
+    `ending`; unknown, while its session is busy), and the cards (advance)."""
+    from . import general
+    reconcile(store, tid)
+    if not (getattr(general._live_of(int(tid)), 'busy', False) if ending is None else ending): came_in(store, tid)
+    advance(store, tid)
 
 
 def reconcile(store, tid: int) -> None:
@@ -268,8 +346,11 @@ def reconcile(store, tid: int) -> None:
     # hand-over took and its session is busy with it - working from then on, `opening` (_now) until its prompt is out
     # ...and its hand-over written (a turn heard from the row's own time on): a session is busy from the moment it takes the floor, before it takes
     # what waits (send_prompt), and a hand-over held up there reads starting still
-    if (t := _live(store, tid)) and t['State'] == 'starting' and getattr(general._live_of(int(tid)), 'busy', False) and \
-            store._one("SELECT 1 AS x FROM heard WHERE TaskId=? AND Kind='turn' AND At>=? LIMIT 1", (int(tid), t['At'])): update(store, tid, t['Key'], state='working')
+    # ...READ AND SET IN ONE STEP under the store's lock (CI, 2026-12-04): an answer filed between the read of "starting" and the write of
+    # "working" ended the turn, and this write lit it again - the next answer then wrote over the one it had
+    with store.lock:
+        if (t := _live(store, tid)) and t['State'] == 'starting' and getattr(general._live_of(int(tid)), 'busy', False) and \
+                store._one("SELECT 1 AS x FROM heard WHERE TaskId=? AND Kind='turn' AND At>=? LIMIT 1", (int(tid), t['At'])): update(store, tid, t['Key'], state='working')
     logged(store, tid)
 
 
@@ -298,26 +379,27 @@ def steps_of(store, tid: int, sid: str, steps: list) -> None:
         step(store, tid, sid, ref, x, state=x.get('status'))
 
 
-def read(store, tid: int, level: str = None, ending: bool = False, also=None) -> dict:
+def read(store, tid: int, level: str = None, ending: bool = False, also=None, catch: bool = True) -> dict:
     """`level`: how much of each turn's work is shown (detailed) - the task's own, else its kind's setting.
     The task's chat in its one order: top-level rows by their place, each turn with its steps and its cards and failures, each card at
     the step it came after. `ending`: the turn's answer is filed and its session has not let
-    go (serve) - what came in under it waits by the box till it has: written at the foot then, the next read had it at work over that mail."""
-    reconcile(store, tid)
-    if not ending: came_in(store, tid)
-    advance(store, tid)
+    go (serve) - what came in under it waits by the box till it has: written at the foot then, the next read had it at work over that mail.
+    `catch`: the log is caught up with what was written first (catch_up) - a poll's read never is: the worker does it (advance_soon)."""
+    if catch: catch_up(store, tid, ending)
     # ...read on one reader snapshot, and built after it, never under the writer's lock (store.pinned_read): `also`, what else must be read
     # in the same view (serve: what waits by the box)
     with store.pinned_read():
         rows = store._rows('SELECT * FROM chatlog WHERE TaskId=? ORDER BY Id', (int(tid),))
-        n = (store._one('SELECT Rev FROM chatlog_task WHERE TaskId=?', (int(tid),)) or {}).get('Rev', 0)
         side = also() if also else None
-    kids, out = {}, []
+    kids, kept, out = {}, {}, []
     land = _land(store, tid)
+    w = waits_from(rows)[0]
     for r in rows:
-        if r['Parent'] is not None: kids.setdefault(r['Parent'], []).append(r)
+        if r['Parent'] is None: continue
+        (kept if r['Id'] > w and said_row(r) else kids).setdefault(r['Parent'], []).append(r)
     for r in rows:
         if r['Parent'] is not None or not _drawn(r): continue
+        if r['Kind'] == 'turn' and r['Id'] > w: continue                   # ...a turn begun under a card that waits: kept (waits_from)
         x = _item(r)
         if r['Kind'] == 'turn':
             ks = kids.get(r['Id'], [])
@@ -331,8 +413,11 @@ def read(store, tid: int, level: str = None, ending: bool = False, also=None) ->
             # answer only what they did not say is drawn under them (`tail`) - the answer itself kept whole, as he copies it - each message's
             # opener said once (conversation._said)
             from .conversation import _said, unsaid
+            # ...AND WHAT THE AGENT SAID IS DRAWN, WHEREVER ITS end_turn CAME (walk 4, 2026-12-03: on Codex the message after end_turn IS the answer,
+            # and hiding it left the chat with no closing line): the summary is drawn only where the turn said nothing (summary_ends)
             x['steps'] = _said(x['steps'])
-            if x.get('text'): x['tail'] = unsaid(str(x['text']), x['steps'])
+            # ...its words kept under a card that waits are said already: its answer does not draw them again (waits_from)
+            if x.get('text'): x['tail'] = unsaid(str(x['text']), x['steps'] + _said([_item(k) for k in kept.get(r['Id'], [])]))
             # ...and one taken back (took_back) says so as its step: its words and their summary are no answer
             if any(s.get('took') for s in x['steps']): x['text'] = ''; x.pop('summary', None); x.pop('tail', None)
             # ...AND ITS CARDS WHERE IT RAISED THEM (the owner, 2026-12-01: "just cards should show where the agent needs the user"), at work and
@@ -356,7 +441,12 @@ def read(store, tid: int, level: str = None, ending: bool = False, also=None) ->
             # (`stays`), that work is not drawn while it waits, and once it is settled stands under it, at the chat's foot
             by = {s['id']: s for s in x['steps']}
             for c in x['cards']:
-                if c['after'] != c['raised'] and not _work(by.get(c['raised'])): c.update(after=c['raised'], stays=True)
+                if c['after'] != c['raised'] and not _work(by.get(c['raised'])):
+                    # ...AND WHAT IT SAID WHILE THE CARD WAITED IS THAT WORK, FOLDED (walk 4, 2026-12-03: "Taskuary is still processing the grouped
+                    # card..." drawn as a line under the card once its last tab settled - an old line, after the fact): `under`, never a line of its own
+                    ids = [s['id'] for s in x['steps']]
+                    lo, hi = (ids.index(c['raised']) + 1 if c['raised'] in ids else 0), (ids.index(c['after']) + 1 if c['after'] in ids else len(ids))
+                    c.update(after=c['raised'], stays=True, under=[i for i in ids[lo:hi] if by[i].get('k') == 'said'])
             # ...THE LANDING CARD TOO (the design review, 2026-12-01: drawn at its turn's foot, under what its agent wrote after his press): it has no
             # row of its own (landing.record), so it stands after the step that came before it was raised, by when it was raised
             if land and land['turn'] == r['Id']:
@@ -365,6 +455,8 @@ def read(store, tid: int, level: str = None, ending: bool = False, also=None) ->
                 x['ran'] = run_of(x, ks)
                 # ...and one over with no answer to say when (a coding turn files none) ended at the last thing it did - never "still open"
                 if not x.get('ended') and (last := max((float(k['At']) for k in ks if k['Kind'] == 'step' and k.get('At')), default=0.)): x['ended'] = last
+            for c in x['cards']:
+                if c.get('under'): c['under'] = [i for i in c['under'] if i in by]
             # ...a turn that ended having said, done and left nothing is no item (a part a line cut off before it did anything)
             if r['State'] not in LIVE and not (x.get('text') or x['steps'] or x['cards'] or x.get('summary') or x.get('fail')): continue
         out.append(x)
@@ -372,9 +464,27 @@ def read(store, tid: int, level: str = None, ending: bool = False, also=None) ->
     from .origin import QUIET_LINE, quiet
     if any(x['kind'] == 'arrival' for x in out) and (q := quiet(store, tid)):
         for x in out:
-            if x['kind'] == 'arrival' and x.get('mid') in q: x['kept'] = QUIET_LINE
+            # ...with its way on (rule 4: no dead ends): his Trust on that line, the one Trust press, which hands its agent what was kept
+            if x['kind'] == 'arrival' and x.get('mid') in q: x['kept'], x['trust'] = QUIET_LINE, f"Trust {x.get('who') or 'this sender'}"
     lvl = level_of(store, store.get_task(int(tid)) or {}, level)
-    return {'rev': n, 'items': [detailed(x, lvl) for x in out], 'level': lvl, **({'also': side} if also else {})}
+    return {'items': [detailed(x, lvl) for x in out], 'level': lvl, **({'also': side} if also else {})}
+
+
+# NOTHING OF THE AGENT'S IS DRAWN AFTER A CARD THAT WAITS (locked rules 3 and 10: on a road whose calls do not block, the hold is Taskuary's; walk 5:
+# Codex's closing words stood under the four-network card while its tabs waited): what it writes once a card of the task is drawn waiting - its
+# words, its work, its answer, a turn begun - is KEPT in the log and drawn in its order once every waiting card is settled, under the card,
+# where the chat then grows. Read here and pushed here (pushed), so every road and every page has it the same
+def waits_from(rows: list) -> tuple:
+    """(log Id, time) of the first card drawn waiting among the log `rows` that no line of his, message or press came after - (inf, inf) where
+    none waits. His line moves the chat past it (rule 10: only his own line may come after it), and what follows his line is drawn."""
+    last = max((r['Id'] for r in rows if r['Parent'] is None and r['Kind'] in INPUTS), default=0)
+    c = next((r for r in rows if r['Kind'] == 'card' and r['State'] == 'pending' and r['Id'] > last and _drawn(r)), None)
+    return (c['Id'], _when(c.get('At'))) if c else (float('inf'), float('inf'))
+def said_row(r: dict) -> bool:
+    "Is log row `r` the agent's words - a step it said? (its work done while a card waits stands above the card, folded: read())"
+    if r.get('Kind') != 'step': return False
+    try: return (json.loads(r.get('Body') or '{}') or {}).get('k') == 'said'
+    except (TypeError, ValueError): return False
 
 
 def _land(store, tid: int) -> dict | None:
@@ -439,13 +549,21 @@ def _heard(store, tid: int, new: list, at: float) -> None:
     from .conversation import _mail
     tid = int(tid)
     mails = {str(x['MessageId']): x for x in _mail(store, tid)} if any(k == 'mail' for k, _ in new) else {}
-    # ...each heard as every input is (_chain): one an arrival already carries is in the chat there, never again on its own
+    # ...each heard as every input is (_chain): one the chat already holds - an arrival of its own, written as it came in (came_in), or on
+    # another's chain - is in the chat there, never again (the thirty-message burst: ten written as they landed, then all ten once more as the
+    # chain of the one the turn heard last)
     if mails:
-        for k in _carried(store._rows(f"SELECT Body FROM chatlog WHERE TaskId=? AND Kind='arrival' AND {CARRIES}", (tid,))): mails.pop(k[2:], None)
+        for k in mail_in(store, tid): mails.pop(k[2:], None)
         foot = (store._one('SELECT MAX(At) AS a FROM chatlog WHERE TaskId=? AND Parent IS NULL', (tid,)) or {}).get('a') or 0
         mails = {str(x['MessageId']): b for x, b in _chain(store, [mails[r] for k, r in new if k == 'mail' and r in mails
                                                                     and (mails[r].get('Channel') or '') != OWN], foot)}
     presses = {m['id'].split('-')[1]: m for m in general.press_lines(store, tid)} if any(k == 'press' for k, _ in new) else {}
+    # ...A PRESS IS FILED WHERE HE MADE IT (pressed, at its moment), so one this log never held and older than what it already draws is history from
+    # before it filed presses: heard, never drawn as news at the foot (the owner, 2026-12-03: his Trust on a task reopened by new mail drew "You
+    # marked it done" from two weeks before under that mail)
+    if presses:
+        top = (store._one('SELECT MAX(At) AS a FROM chatlog WHERE TaskId=? AND Parent IS NULL', (tid,)) or {}).get('a') or 0
+        presses = {r: m for r, m in presses.items() if _row(store, tid, f'p:{r}') or _when(m['createdAt']) >= top}
     # ...WHY A TURN BEGAN is kept on its row (data, drawn nowhere): the lines, messages and presses this hand-over took - none, a wake of its own
     why = {k: [r for kk, r in new if kk == k] for k in ('line', 'mail', 'press') if any(kk == k for kk, _ in new)}
     # ...the turn his lines were heard for at a press is the one that now begins (ahead, below): it takes them already heard
@@ -480,10 +598,22 @@ def _heard(store, tid: int, new: list, at: float) -> None:
     # an empty turn "starting" stood under the finished one - its key names the line it answers, t:<line>:<n>)
     lines = [r for k, r in new if k == 'line']
     answered = lines and all(store._one("SELECT 1 AS x FROM chatlog WHERE TaskId=? AND Kind='turn' AND Key LIKE ? LIMIT 1", (tid, f't:{r}:%')) for r in lines)
-    if not any(k == 'turn' for k, _ in new) and lines and not answered and not (open_turn(store, tid) or {}).get('State') in LIVE:
-        if (old := _live(store, tid)): turnend.close_row(store, tid, old['Key'], 'done')
-        from .events import _ns
-        put(store, tid, 'turn', f't:{_ns()}', {'started': at, 'ended': None, 'text': '', 'ahead': True, 'why': why}, state='starting', src='heard', at=at)
+    if not any(k == 'turn' for k, _ in new) and lines and not answered: _ahead(store, tid, at, why)
+
+
+def _ahead(store, tid: int, at: float, why: dict) -> None:
+    "The turn on its way under what was just pressed - the turn that begins takes this row over (_heard `ahead`); none where one is open already."
+    if (open_turn(store, tid) or {}).get('State') in LIVE: return
+    if (old := _live(store, tid)): turnend.close_row(store, tid, old['Key'], 'done')
+    from .events import _ns
+    put(store, tid, 'turn', f't:{_ns()}', {'started': at, 'ended': None, 'text': '', 'ahead': True, 'why': why}, state='starting', src='heard', at=at)
+
+
+@_safe
+def starting(store, tid: int) -> None:
+    """A START HIS PRESS QUEUED IS AT WORK UNDER IT FROM THAT PRESS (the owner, 2026-12-03: he pressed Trust and nothing said the agent was starting
+    for about five seconds): its turn stands starting at once, the one the start's hand-over then takes over - never a beat of nothing under it."""
+    with store.lock: _ahead(store, int(tid), time.time(), {})
 
 
 def _live(store, tid: int):
@@ -513,8 +643,7 @@ def answered(store, tid: int, cid: int, actor: str, body: str, created: str) -> 
     if actor == sessionrecord.NOTE_ACTOR: return void(put(store, tid, 'note', f'n:c{cid}', {'at': created, 'text': words}, src=f'comment:{cid}'))
     flush(store, tid)
     text, fail = general.failed_line(words)
-    with store.lock:
-        t = store.cx.execute("SELECT * FROM chatlog WHERE TaskId=? AND Kind='turn' AND Parent IS NULL ORDER BY Id DESC LIMIT 1", (tid,)).fetchone()
+    t = _newest_turn(store, tid)
     # ...A FAILURE IS ONE PLAIN LINE IN HIS WORDS (say.owner): the provider's raw error stood twice, once as the turn's words and once as its line
     if fail and (raw := fail.strip()):
         from . import say
@@ -584,7 +713,6 @@ def took_back(store, tid: int, cid: int, why: str) -> None:
         else:
             store.cx.execute('INSERT INTO chatlog (TaskId, Key, Kind, Parent, At, Src, Body, State) VALUES (?,?,?,?,?,?,?,?)',
                              (tid, f'back:c{int(cid)}', 'step', t['Id'], time.time(), f'comment:{int(cid)}', json.dumps({'k': 'note', 'text': why, 'took': True}), None))
-            _bump(store, tid)
         store.cx.commit()
     _poke(store, tid)
 
@@ -647,14 +775,14 @@ def left_on_him(store, tid: int, out: list, ask: dict = None, letters: str = Non
             waits = (ask and ask.get('turn') == x['id']) or letters == x['id'] or any(c.get('status') == 'pending' for c in x.get('cards') or [])
             under = any(y['kind'] in ('line', 'arrival') for y in out[i + 1:])
             if waits and not under:
-                if was is None: update(store, tid, x['id'], on_you_kept=KEPT_WAITS)
+                if was is None: update(store, tid, x['id'], on_you_kept=KEPT_WAITS); x['on_you_kept'] = KEPT_WAITS      # ...this read's item as the next read's
                 continue
             if not sm and len(out) == i + 1: continue
             # ...SETTLED FROM WHAT IS STILL OWED (the real walk, 2026-11-19: "Press Send on the notes to Erin and Marcus" drawn under one sent and
             # one not-sent card): a turn that waited on his press or answer left THAT on him - its cards and question say it, and once they are
             # settled nothing of it is owed; its to-do is never drawn late over what is done
             was = '1' if mine and mine != said and not waits and was != KEPT_WAITS else ''
-            update(store, tid, x['id'], on_you_kept=was)
+            update(store, tid, x['id'], on_you_kept=was); x['on_you_kept'] = was
         if was and was != KEPT_WAITS: x['on_you'], said = True, mine
 
 
@@ -907,17 +1035,15 @@ def flush(store, tid: int) -> None:
 
 
 def opened_only(store, tid: int) -> bool:
-    """Did the newest turn say its words only BEFORE its work - nothing after its first step (its own plumbing, conversation.machinery, is no
-    step)? Then those words are its opening - "I'll check..." - and no answer. Words after work began are what it found, wherever its card
-    and its end_turn come after them (words first, the card at the turn's end). False for a turn that did no work: its words are all of it."""
-    if not store or not tid: return False
-    from .conversation import machinery
+    "Did the newest turn of task `tid` say its words only BEFORE its work (turnend.opening)?"
+    return turnend.opening(_newest_steps(store, tid))
+def _newest_steps(store, tid: int) -> list:
+    "The steps of task `tid`'s newest turn, its held-back words written first (flush)."
+    if not store or not tid: return []
     flush(store, tid)
     with store.lock:
-        t = store.cx.execute("SELECT Id FROM chatlog WHERE TaskId=? AND Kind='turn' AND Parent IS NULL ORDER BY Id DESC LIMIT 1", (int(tid),)).fetchone()
-        steps = [json.loads(r['Body'] or '{}') for r in store.cx.execute("SELECT Body FROM chatlog WHERE Parent=? AND Kind='step' ORDER BY Id", (t['Id'],))] if t else []
-    began = next((i for i, s in enumerate(steps) if s.get('k') == 'tool' and not machinery(s)), None)
-    return began is not None and not any(s.get('k') == 'said' and str(s.get('text') or '').strip() for s in steps[began + 1:])
+        t = _newest_turn(store, tid)
+        return [json.loads(r['Body'] or '{}') for r in store.cx.execute("SELECT Body FROM chatlog WHERE Parent=? AND Kind='step' ORDER BY Id", (t['Id'],))] if t else []
 
 
 # ── HOW MUCH OF THE WORK IS SHOWN: the one place the detail setting is applied ──────────────────────────────────────────────────────────
@@ -1007,6 +1133,9 @@ def pushed(store, tid: int, n: int) -> dict:
     with store.lock:
         r = store.cx.execute('SELECT s.*, t.Key AS TurnKey FROM chatlog s JOIN chatlog t ON t.Id = s.Parent WHERE s.Id=?', (int(n),)).fetchone()
     if not r: return {}
+    with store.lock: rs = [dict(y) for y in store.cx.execute(f"SELECT * FROM chatlog WHERE TaskId=? AND (Kind='card' AND State='pending' OR Parent IS NULL AND Kind IN "
+                                                             f"({','.join('?' * len(INPUTS))})) ORDER BY Id", (int(tid), *INPUTS)).fetchall()]
+    if r['Id'] > waits_from(rs)[0] and said_row(dict(r)): return {}                  # ...written under a card that waits: kept, drawn once it is settled
     x = _item(dict(r))
     if x.get('k') == 'tool': x = tool_row(x)
     else:
@@ -1108,8 +1237,35 @@ def _unjoin(store, tid: int, rows: list) -> None:
         with store.lock:
             store.cx.execute('UPDATE chatlog SET Key=?, Body=?, Src=?, Rev=Rev+1 WHERE TaskId=? AND Key=?',
                              (f"m:{x['MessageId']}", json.dumps(b, default=str), f"message:{x['MessageId']}", int(tid), r['Key']))
-            _bump(store, tid); store.cx.commit()
+            store.cx.commit()
         _poke(store, tid)
+
+
+TRIAGE_HOLD = 60.0               # seconds a message still in triage holds later ones by the box (came_in)
+def card_waits(store, tid: int) -> bool: return card_from(store, tid) is not None
+def _card_rows(store, tid: int) -> list:
+    "The review rows of the cards of the one line that wait in task `tid`'s chat."
+    from . import cardqueue, proposals
+    return [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Status='pending' ORDER BY ReviewId", (int(tid),)) if cardqueue.in_line(r) and not proposals.passed(r)]
+def card_from(store, tid: int, foot: float = None):
+    """Does a card stand waiting for his press in task `tid`'s chat - a card of the one line (cardqueue.in_line) the chat has not
+    moved past (proposals.passed). Never worked out again from the thread: a message that came in since has not moved the chat past the card -
+    it waits by the box until the card is settled. -> since when the oldest of them waits (epoch; `foot`, else now, for one with no row), or
+    None: what came in BEFORE it is the thread it was raised on, written above it as ever (a task first opened with its card waiting)."""
+    from . import cardqueue, proposals
+    from .conversation import ep
+    if (at := [ep(r.get('DraftAt') or r['CreatedAt']) or 0. for r in _card_rows(store, tid)]): return min(at)
+    # ...EVERY KIND OF CARD THAT WAITS ON HIM, ONE RULE (walk 8, 2026-12-03: by the box at a reply card, chat bubbles under a hand-off's): its
+    # agent's question, and a step on a page handed to him, are cards with no review row (taskstate.standing)
+    from . import taskstate
+    try: return (time.time() if foot is None else foot) if taskstate.standing(store, int(tid)).get('ask') else None
+    except Exception: return None
+
+
+def mail_in(store, tid: int) -> set:
+    "The keys (m:<id>) of the messages task `tid`'s chat holds: each arrival's own, and the ones it carries as its chain."
+    rows = store._rows(f"SELECT Key, CASE WHEN {CARRIES} THEN Body END AS Body FROM chatlog WHERE TaskId=? AND Kind='arrival'", (int(tid),))
+    return {r['Key'] for r in rows} | _carried(rows)
 
 
 @_safe
@@ -1132,21 +1288,69 @@ def came_in(store, tid: int) -> None:
     # ...AND NEVER WHAT CAME AFTER A LINE OF HIS THAT STILL WAITS (the recorded flood, 2026-11-11 - "34, 31, 46"): from his oldest waiting line on,
     # what comes in waits by the box with it, and the hand-over that takes them writes each in the order it came
     if (first := _waits_from(store, tid)) is not None: new = [x for x in new if _when(x.get('CreatedAt') or x.get('SentAt')) < first]      # ...by when it CAME, never its Date
+    # ...NOR AHEAD OF A MESSAGE THE STORE TOOK BEFORE IT THAT TRIAGE STILL HOLDS (walk 8, 2026-12-03: a mail and a Teams line of one second,
+    # the Teams line drawn first twice - triage finished it first, and each was written as it landed): it waits by the box the moment that
+    # takes, and both are written in the order they came. A row stuck in triage holds nothing back past TRIAGE_HOLD
+    if new and (t := store._one("SELECT MessageId, CreatedAt FROM message WHERE Status='triaging' ORDER BY MessageId LIMIT 1")) \
+            and time.time() - _when(t['CreatedAt']) < TRIAGE_HOLD:
+        new = [x for x in new if x['MessageId'] < t['MessageId']]
+    if not new: return
+    # ...NOR UNDER A CARD THAT WAITS FOR HIS PRESS (locked rule 10: "only his own line may come after it"; walk 7b, 2026-12-03: two messages
+    # drawn under a waiting hand-off card): it waits by the box, as under a turn at work, and stands in the chat once the card is settled
+    # ...BY WHAT THE RECORDS HOLD, never a clock's second (a message of the card's own second came before it or after it): once the card
+    # stands in a chat that holds its thread, whatever is found waits; a chat with none of its thread written yet (a task first opened with
+    # its card waiting) writes the thread the card was raised on - what the ledger took before the card (events.came_after) - never sixty
+    # chips by the box. A card with no row of its own (his question) is measured by when it was asked
+    if (w := card_from(store, tid, foot)) is not None:      # ...asked only where something came in
+        from . import events
+        rids = [r['ReviewId'] for r in _card_rows(store, tid)]
+        if store._one("SELECT 1 AS x FROM chatlog WHERE TaskId=? AND Kind='card' AND (State IN ('pending','offer') OR Key IN (%s)) AND EXISTS "
+                      "(SELECT 1 FROM chatlog a WHERE a.TaskId=chatlog.TaskId AND a.Kind='arrival') LIMIT 1" % (','.join('?' * len(rids)) or "''"),
+                      (tid, *(f'r:{x}' for x in rids))): return
+        late = events.came_after(store, tid, rids)
+        new = [x for x in new if x['MessageId'] not in late and (rids or _when(x.get('CreatedAt') or x.get('SentAt')) < w)]
     if not new: return
     # ...UNDER WHAT MADE THE TASK (opener - his promise, an idea, a run): drawn first, before the first thing that came in, as a turn's hand-over
     # draws it (the owner, 2026-12-01: a promise task's chat opened on the thread's newest line, nothing of the promise above it)
     opener(store, tid, above=True)
-    for x, b in _chain(store, new, foot): put(store, tid, 'arrival', f"m:{x['MessageId']}", b, src=f"message:{x['MessageId']}")
+    # ...IN THE ORDER THEY CAME (walk 7b, 2026-12-03: a mail and a Teams line of one second, the Teams line drawn first - triage finished it
+    # first): by when the store took each (conversation.came - its second, then its id), never by when triage put it here
+    from .conversation import came
+    for x, b in _chain(store, sorted(new, key=came), foot): put(store, tid, 'arrival', f"m:{x['MessageId']}", b, src=f"message:{x['MessageId']}")
 
 
 # ── THE CARDS (stage 5, D): advance is the only writer of card rows ───────────────────────────────────────────────────────────────────
+_ADVANCING, _ADV_LOCK = {}, threading.Condition()        # (store, task) -> [its pass to go once more, the thread at it]
 @_safe
 def advance(store, tid: int) -> None:
+    """One pass at a time per task (_advance): a read's and the worker's, side by side, wrote the same card from two snapshots - one settled it
+    under the other. A caller that finds a pass at work never runs one beside it: it marks that pass to go once more, and waits for it - but
+    never on the pass's own thread, nor holding the store's lock the pass needs."""
+    k, me = (id(store), int(tid)), threading.get_ident()
+    with _ADV_LOCK:
+        if (at := _ADVANCING.get(k)):
+            at[0] = True
+            if at[1] != me and not getattr(store.lock, '_is_owned', bool)(): _ADV_LOCK.wait_for(lambda: _ADVANCING.get(k) is not at, timeout=10)
+            return
+        _ADVANCING[k] = at = [False, me]
+    try:
+        while _ADVANCING.get(k) is at:
+            _advance(store, tid)
+            with _ADV_LOCK:
+                if at[0]: at[0] = False
+                else: del _ADVANCING[k]; _ADV_LOCK.notify_all()
+    finally:
+        with _ADV_LOCK:
+            if (gone := _ADVANCING.get(k) is at): del _ADVANCING[k]; _ADV_LOCK.notify_all()
+        # ...a pass that failed still owes the one it was asked for (the judge, round 3: the write that asked it was never put): the worker runs it
+        if gone and at[0]: advance_soon(store, tid)
+def _advance(store, tid: int) -> None:
     """The cards on task `tid` (cardqueue.state) into the log: each card that waits is put as a pending card where it was raised (_turn_of)
     - its call is held at it (presswait), so nothing of its agent's is written under it while it waits; a card that stood is updated in place
-    as it is pressed, withdrawn or moved past, never moved. Every card is of the one line (cardqueue.in_line): one waits on his screen."""
+    as it is pressed, withdrawn or moved past, never moved. Every card is of the one line (cardqueue.in_line): one waits on his screen.
+    A card that is over (card.settle) is never read again: what comes of it later is a line of its own at the foot (went)."""
     from . import cardqueue
-    from .card import drawn as one
+    from .card import SETTLED_RIDS, drawn as one, settle as settle_card
     from .conversation import unwritten
     from .processing_unread import OWNER_ACTORS
     from .wrapup import OWNER_SID
@@ -1157,9 +1361,10 @@ def advance(store, tid: int) -> None:
     pagestep.sync(store, tid)
     q = cardqueue.state(store, tid)
     if q['queued']: cardqueue.keep_queued(store, q)
-    with store.lock:
-        rows = {r['Key']: dict(r) for r in store.cx.execute("SELECT * FROM chatlog WHERE TaskId=? AND Kind='card'", (tid,))}
-    by = {r['ReviewId']: r for r in store._rows('SELECT * FROM review WHERE TaskId=? ORDER BY ReviewId', (tid,))}
+    with store.lock:        # ...each card that is not over, its body read once (`b`)
+        rows = {r['Key']: {**dict(r), 'b': json.loads(r['Body'] or '{}')} for r in store.cx.execute("SELECT * FROM chatlog WHERE TaskId=? AND Kind='card' AND View IS NULL", (tid,))}
+        keys = {r['Key'] for r in store.cx.execute("SELECT Key FROM chatlog WHERE TaskId=? AND Kind='card'", (tid,))}
+    by = {r['ReviewId']: r for r in store._rows(f'SELECT * FROM review WHERE TaskId=? AND ReviewId NOT IN ({SETTLED_RIDS}) ORDER BY ReviewId', (tid, tid))}
     # ...A CALL WITH ITEMS IS ONE CARD (bulkcard.py, locked rule 8): its first row's card, in its bulk form - `batch` and how many it holds
     # (the deleted reader drew it so; the log drew the first row as a card of its own)
     def _card(rv):
@@ -1177,7 +1382,7 @@ def advance(store, tid: int) -> None:
     for rid, u in first.items():
         if not (sp := cardqueue.step(u)): continue
         crow = rows.get(f"r:{rid}")
-        if f"r:{sp['ReviewId']}" in rows or bool(crow) and (json.loads(crow['Body'] or '{}').get('step') or {}).get('review') != sp['ReviewId'] \
+        if f"r:{sp['ReviewId']}" in keys or bool(crow) and (crow['b'].get('step') or {}).get('review') != sp['ReviewId'] \
                 and not any(x['Status'] == 'pending' and not cardqueue._p(x).get('card') for x in u['rows']) and _line_under(store, tid, crow): own.add(sp['ReviewId'])
         else: steps[rid] = {'review': sp['ReviewId'], 'what': cardqueue.step_says(sp), 'card': cardqueue._p(sp).get('card'),
                             **({'press': 'done'} if cardqueue._p(sp).get('action') == pagestep.ACT else {}), **({'fill': True} if cardqueue._p(sp).get('fill') else {})}
@@ -1185,13 +1390,21 @@ def advance(store, tid: int) -> None:
     # ...one that came to the head after waiting behind another is put at the foot, even where a row of it was kept undrawn ('held') in its turn
     for rid in [r for r in first if (rows.get(f'r:{r}') or {}).get('State') == 'held' and cardqueue.waited(store, tid, r)]:
         with store.lock: store.cx.execute('DELETE FROM chatlog WHERE Id=?', (rows.pop(f'r:{rid}')['Id'],)); store.cx.commit()
+    # ...A CARD SETTLED IS OVER (card.settle): drawn as it settled, never read again. The chat went on past a card once anything stands under it
+    with store.lock:
+        foot = store.cx.execute(f"SELECT MAX(Id) AS i FROM chatlog WHERE TaskId=? AND Parent IS NULL AND Kind IN ('turn',{','.join('?' * len(INPUTS))})",
+                                (tid, *INPUTS)).fetchone()['i'] or 0
+    def settle(k, r, rv):
+        rids = {*(r.get('b', {}).get('rids') or ()), rv['ReviewId']}
+        rs = [y for y in by.values() if y['ReviewId'] in rids or rv.get('Batch') and y.get('Batch') == rv['Batch']]
+        settle_card(store, tid, k, rs, on=foot > (r.get('Parent') or r['Id']), past=q['past'])
+    bare = lambda c: {k: v for k, v in c.items() if k != 'status'}      # ...where a card stands is its row's State, never a copy in its body
     # ...every card that stood reads as its review does now: pressed, withdrawn, moved past - in its place
     for k, r in list(rows.items()):
-        rv = by.get(json.loads(r['Body']).get('review'))
-        if not rv or k.count(':') > 1: continue          # ...an earlier version (r:<rid>:v<n>) is what it said then, for good
+        if k.count(':') > 1 or not (rv := by.get(r['b'].get('review'))): continue     # ...an earlier version (r:<rid>:v<n>) is settled as made
         # ...A REPLY BOX WITH NO WORDS IS NO CARD (conversation.unwritten): one an older build drew goes, and its card is put where its words are written
         if unwritten(rv):
-            with store.lock: store.cx.execute('DELETE FROM chatlog WHERE Id=?', (r['Id'],)); _bump(store, tid); store.cx.commit()
+            with store.lock: store.cx.execute('DELETE FROM chatlog WHERE Id=?', (r['Id'],)); store.cx.commit()
             rows.pop(k); continue
         st = _card(rv)['status']
         # ...A CARD OF MANY WAITS WHILE ANY OF ITS ROWS DOES (a set's tab or a list's row pressed by itself, 2026-11-26: its row read as its first
@@ -1201,13 +1414,13 @@ def advance(store, tid: int) -> None:
         # the card?"): what it said before stays where it stood, greyed - an earlier version is a row of its own, its words as he saw them (`was`) -
         # and the card is put again where the words were written. His own edit (wrapup.OWNER_SID) is not a turn's: it stays where he edited it.
         # (A bulk card's row has no words of its own - its rows' are each theirs: never "rewritten", and never greyed for it)
-        b = json.loads(r['Body'] or '{}')
+        b = r['b']
         if (st == 'pending' and b.get('what') != 'batch' and _card(rv).get('was') and _words(b) != _words(_card(rv)) and rv.get('DraftSid') != OWNER_SID
                 and (o := open_turn(store, tid)) and o['Id'] != r.get('Parent')):
             with store.lock:
-                store.cx.execute("UPDATE chatlog SET Key=?, State='passed', Body=?, Rev=Rev+1 WHERE Id=?",
-                                 (f"{k}:v{r['Id']}", json.dumps({**b, 'status': 'passed'}, default=str), r['Id']))
-                _bump(store, tid); store.cx.commit()
+                # ...over as it stands: it holds no review, so its View holds none
+                store.cx.execute("UPDATE chatlog SET Key=?, State='passed', Body=?, View='{}', Rev=Rev+1 WHERE Id=?", (f"{k}:v{r['Id']}", json.dumps(bare(b), default=str), r['Id']))
+                store.cx.commit()
             rows.pop(k); continue
         # ...AND ONE WRITTEN IN THE TURN THAT RAISED IT READS ITS WORDS (walk 33, 2026-11-30: an email raised blank, written a beat later in the
         # same turn - its row kept the blank for good): a card that waits carries what its review says now, his own edit included
@@ -1221,34 +1434,43 @@ def advance(store, tid: int) -> None:
         if rv['ReviewId'] in steps: st = 'pending'
         # ...and one kept undrawn that was settled while it waited - set aside, taken back - was never on his screen: never drawn (rule 10)
         if r['State'] == 'held' and st not in ('pending', 'held') and rv.get('DecidedBy') not in OWNER_ACTORS:
-            with store.lock: store.cx.execute('DELETE FROM chatlog WHERE Id=?', (r['Id'],)); _bump(store, tid); store.cx.commit()
+            with store.lock: store.cx.execute('DELETE FROM chatlog WHERE Id=?', (r['Id'],)); store.cx.commit()
             rows.pop(k); continue
         # ...and its words as its review now says them: the text a card kept while it waited is not the dismissed card's (a tracker comment
         # dismissed kept its waiting `was`, and the page swapped its own card for "Not sent" - macOS CI, whichever beat wrote it first)
-        if st != r['State']: update(store, tid, k, state=st, status=st, **({'was': _card(rv).get('was')} if st == 'rejected' and b.get('what') != 'batch' else {}), **({'decided': rv['DecidedAt']} if rv.get('DecidedAt') else {}))   # ...till when it waited (_until)
+        if st != r['State']: update(store, tid, k, state=st, **({'was': _card(rv).get('was')} if st == 'rejected' and b.get('what') != 'batch' else {}), **({'decided': rv['DecidedAt']} if rv.get('DecidedAt') else {}))   # ...till when it waited (_until)
+        if st not in ('pending', 'held'): settle(k, r, rv)
+    # ...WHERE IT STANDS AND ITS ROW, ONE STEP under the store's lock (the routine run, CI 2026-12-04): its turn was read as not begun, the run
+    # wrote that turn's row, and the card went in loose under it - which cut the turn at work there, its words under the card
     for rid, u in first.items():
-        if f"r:{rid}" not in rows and (rv := by.get(rid)):
-            put(store, tid, 'card', f"r:{rid}", {**_card(rv), 'rids': u['rids'], 'step': steps.get(rid), **({'status': 'pending'} if rid in steps else {})},
-                parent=_foot_of(store, tid, rv) if cardqueue.waited(store, tid, rid) else _turn_of(store, tid, rv), state='pending', src=f"review:{rid}")
+        if f"r:{rid}" not in keys and (rv := by.get(rid)):
+            with store.lock:
+                put(store, tid, 'card', f"r:{rid}", {**bare(_card(rv)), 'rids': u['rids'], 'step': steps.get(rid)},
+                    parent=_foot_of(store, tid, rv, live=cardqueue.waited(store, tid, rid)), state='pending', src=f"review:{rid}")
     for rid in own:
-        if f"r:{rid}" not in rows: put(store, tid, 'card', f"r:{rid}", {**_card(by[rid]), 'rids': [rid]}, parent=_turn_of(store, tid, by[rid]), state='pending', src=f"review:{rid}")
+        if f"r:{rid}" not in keys:
+            with store.lock: put(store, tid, 'card', f"r:{rid}", {**bare(_card(by[rid])), 'rids': [rid]}, parent=_turn_of(store, tid, by[rid]), state='pending', src=f"review:{rid}")
     # ...its step on the card it is the next press of only: pressed, that card is done; taken back or moved past, the card is as it was
     for k, r in rows.items():
-        if k.count(':') == 1 and (want := steps.get(json.loads(r['Body'] or '{}').get('review'))) != json.loads(r['Body'] or '{}').get('step'): update(store, tid, k, step=want)
+        if k.count(':') == 1 and (want := steps.get(r['b'].get('review'))) != r['b'].get('step'): update(store, tid, k, step=want)
     # ...AND ONE HE PRESSED BEFORE ITS ROW WAS WRITTEN STILL STANDS (nothing he did vanishes): raised and pressed - or pressed and failed -
-    # within a beat, before the worker or any read put it, its row is written from the review as it is now, in the turn that raised it
+    # within a beat, before the worker or any read put it, its row is written from the review as it is now, in the turn that raised it.
+    # So does one his own mail moved past before the worker put it (q['past'], still pending): greyed where it stood, never gone
     for rid, rv in by.items():
-        if f'r:{rid}' in rows or rv['Status'] == 'pending' or (rv.get('Batch') and rid != min(x for x, y in by.items() if y.get('Batch') == rv['Batch'])): continue
+        if f'r:{rid}' in keys or rv['Status'] == 'pending' and rid not in q['past'] or (rv.get('Batch') and rid != min(x for x, y in by.items() if y.get('Batch') == rv['Batch'])): continue
         if cardqueue.obsolete_read(store, tid, rv): continue      # ...a held read the gate lets through now was never his to answer, answered or not
-        if cardqueue._p(rv).get('card') in by: continue           # ...a card's own step stood on that card, never as one of its own
+        # ...a card's own step stood on that card (settled or not - a tab of it too, kept: walk 4, the sign-in step drawn again as a card of its own
+        # under the card whose last tab settled), never as one of its own
+        if (cd := cardqueue._p(rv).get('card')) and (cd in by or f'r:{cd}' in keys or store._one('SELECT 1 AS x FROM kept WHERE ReviewId=?', (int(cd),))): continue
         # ...ONE QUEUED THAT NEVER CAME TO HIS SCREEN IS NEVER DRAWN - set aside, taken back or replaced while it waited, it was never his to see,
         # and nothing is drawn above his newest line (the owner, 2026-12-02: "everything should queue"); its agent is told (cardqueue.screen)
         wt = cardqueue.waited(store, tid, rid)
         if wt and rv.get('DecidedBy') not in OWNER_ACTORS: continue
-        c = _card(rv)
+        c = _card(rv) if rv['Status'] != 'pending' else {**_card(rv), 'status': 'passed'}       # ...moved past, as a row that stood reads (above)
         # ...pressed, failed, set aside because he wrote past it, or replaced by its agent (card.drawn: greyed where it stood)
         if rv.get('DecidedBy') not in OWNER_ACTORS and c['status'] not in ('failed', 'passed'): continue
-        put(store, tid, 'card', f'r:{rid}', c, parent=None if wt else _turn_of(store, tid, rv), state=c['status'], src=f'review:{rid}')
+        with store.lock: put(store, tid, 'card', f'r:{rid}', bare(c), parent=None if wt else _turn_of(store, tid, rv), state=c['status'], src=f'review:{rid}')
+        if (r := _row(store, tid, f'r:{rid}')): settle(f'r:{rid}', r, rv)
 
 
 # ONE CALL'S CARD IS DRAWN ONCE IT IS FILED WHOLE (agenttools._many): its rows are filed one by one and share a Batch only at the end - drawn
@@ -1269,13 +1491,19 @@ def _turn_of(store, tid: int, rv: dict):
     return (_turn_at(store, tid, rv.get('DraftAt') or rv.get('CreatedAt')) or {}).get('Id')
 
 
-def _foot_of(store, tid: int, rv: dict):
+def _foot_of(store, tid: int, rv: dict, live: bool = True):
     """WHERE A CARD THAT WAITED BEHIND ANOTHER COMES (cardqueue.waited): at the chat's foot - in its own turn where that turn is still at work and
     is the foot, else on its own (the fold walk, 2026-12-02: a letter queued behind one he dropped came up as a row of its own, and the turn that
-    raised both was closed above it and went on in a new row under it, "working" under a card that waited - one turn split by its own card)."""
+    raised both was closed above it and went on in a new row under it, "working" under a card that waited - one turn split by its own card).
+    EVERY CARD FIRST DRAWN WAITING COMES SO (walk 8, 2026-12-03: one raised while a press hung was never written down as queued, and was drawn in
+    its turn, above the line he had typed since) - `live` False: where it was raised, in the order of its turn (the owner, 2026-12-01), unless the
+    chat went on under that turn - an input, a newer turn - and then under it all."""
     t = _turn_of(store, tid, rv)
     with store.lock:
         foot = store.cx.execute("SELECT Id, Kind, State FROM chatlog WHERE TaskId=? AND Parent IS NULL ORDER BY Id DESC LIMIT 1", (int(tid),)).fetchone()
+        on = not live and store.cx.execute(f"SELECT 1 FROM chatlog WHERE TaskId=? AND Parent IS NULL AND Id>? AND Kind IN ('turn',{','.join('?' * len(INPUTS))}) LIMIT 1",
+                                           (int(tid), t or 0, *INPUTS)).fetchone()
+    if not live: return None if on else t
     return t if t and foot and foot['Id'] == t and foot['Kind'] == 'turn' and foot['State'] in LIVE else None
 
 
@@ -1320,13 +1548,13 @@ def _turn_at(store, tid: int, created):
 # deadlock. The write only says the line moved; one worker puts it, holding nothing else, and every read still advances first.
 _SOON, _SOON_LOCK, _SOON_GO, _SOON_T = {}, threading.Lock(), threading.Event(), [None]
 import weakref
-def advance_soon(store, tid: int, rid: int = None) -> None:
+def advance_soon(store, tid: int, whole: bool = False) -> None:
     "The cards on task `tid` moved: put into the log by the one worker, never on the thread that wrote it."
     if getattr(store, '_closed', False) or getattr(store, '_closing', False): return
     try: ref = weakref.ref(store)
-    except TypeError: return advance(store, tid)                   # ...a store that cannot be held weakly is advanced where it was written
+    except TypeError: return (catch_up if whole else advance)(store, tid)          # ...a store that cannot be held weakly is advanced where it was written
     with _SOON_LOCK:
-        _SOON[(id(store), int(tid))] = (ref, int(tid))
+        k = (id(store), int(tid)); _SOON[k] = (ref, int(tid), whole or k in _SOON and _SOON[k][2])
         if not (_SOON_T[0] and _SOON_T[0].is_alive()):
             _SOON_T[0] = threading.Thread(target=_soon_loop, daemon=True, name='chatlog-cards'); _SOON_T[0].start()
     _SOON_GO.set()
@@ -1338,13 +1566,13 @@ def _soon_loop() -> None:
     while True:
         _SOON_GO.wait(); _SOON_GO.clear()
         with _SOON_LOCK: jobs = list(_SOON.values()); _SOON.clear()
-        for ref, tid in jobs:
+        for ref, tid, whole in jobs:
             st = ref()
             if st is None: continue
             with _SOON_RUN:
                 if getattr(st, '_closed', False) or getattr(st, '_closing', False): continue
                 _SOON_ON[0] = id(st)
-            try: advance(st, tid)
+            try: (catch_up if whole else advance)(st, tid)
             finally:
                 with _SOON_RUN: _SOON_ON[0] = None; _SOON_RUN.notify_all()
             del st
@@ -1368,25 +1596,14 @@ def _newest_turn(store, tid: int):
     return dict(r) if r else None
 
 
-def live_card(store, tid: int):
-    "The one action box of task `tid` - what every surface draws (the chat, the browser's view, the phone, the rail) - or None."
-    def row():
-        with store.lock: return store.cx.execute("SELECT * FROM chatlog WHERE TaskId=? AND Kind='card' AND State='pending'", (int(tid),)).fetchone()
-    # ...AND NEVER ONE ALREADY PRESSED (macOS CI, 2026-11-27: read before the cards worker had put his press into the log, the approved card was
-    # still the box to draw): a row whose review no longer waits is advanced here, by the one writer, before it is said
-    if (r := row()) and (rv := store.get_review(int(_item(dict(r)).get('review') or 0))) and rv.get('Status') not in ('pending', 'held'):
-        advance(store, tid); r = row()
-    return _item(dict(r)) if r else None
-
-
 # ── THE READER (stage 8): the page's chat is the log's - and what stands beside it, read here ──────────────────────────────────────────────
-def serve(store, tid: int, level: str = None) -> dict:
+def serve(store, tid: int, level: str = None, known: str = '', catch: bool = True) -> dict:
     "The chat of task `tid` (_serve), its mail read once (conversation.mail_once)."
     from .conversation import mail_once
-    with mail_once(): return _serve(store, tid, level)
+    with mail_once(): return _serve(store, tid, level, known, catch)
 
 
-def _serve(store, tid: int, level: str = None) -> dict:
+def _serve(store, tid: int, level: str = None, known: str = '', catch: bool = True) -> dict:
     """What the page draws for task `tid`: the log's items, in its one order, each turn at its level, and beside them what waits by the box,
     what the agent asks, the line of cards and the hold. A task with nothing in the log yet shows what the log has; what waits is never also
     drawn (an input is in one place)."""
@@ -1423,7 +1640,13 @@ def _serve(store, tid: int, level: str = None) -> dict:
         with store.lock: n = store.cx.execute('SELECT COUNT(*) FROM chatlog WHERE Parent=?', (t['Id'],)).fetchone()[0]
         if n or json.loads(t['Body'] or '{}').get('text'): turnend.close_row(store, tid, t['Key'], 'done')
     left_note(store, tid, at_work)
-    got = read(store, tid, level, ending, also=lambda: _waits_from(store, tid)); w = got.pop('also')      # ...one view of the hand-over, as above
+    # ...CAUGHT UP ON A FIRST OPEN; A POLL ONLY ASKS THE WORKER (the judge, round 3: every poll ran the catch-up, 24 of its 51 statements): the
+    # writes queued it already, and one from another process is caught up behind this answer - its own write then moves the name
+    if catch: catch_up(store, tid, ending)
+    else: advance_soon(store, tid, whole=True)
+    # ...named BEFORE it is read: a write between the two leaves the page a name older than what it holds, and its next poll reads again
+    name = stamp(store, tid, level or '')
+    got = read(store, tid, level, ending, also=lambda: _waits_from(store, tid), catch=False); w = got.pop('also')      # ...one view of the hand-over
     # ...the same rule on what this read holds (its answer may be filed between the check above and the read): the newest thing a finished
     # turn with nothing heard under it and no line of his waiting - nothing works, no dots under a finished answer
     tail = next((x for x in reversed(got['items']) if x['kind'] in ('turn', 'line', 'arrival', 'press')), None)
@@ -1447,12 +1670,21 @@ def _serve(store, tid: int, level: str = None) -> dict:
         out = [{**x, 'state': WAITS} if x['kind'] == 'turn' and x.get('state') in LIVE else x for x in out]
         at_work = False
     if at_work and (lv := next((x for x in reversed(out) if x['kind'] == 'turn' and x.get('state') in LIVE), None)): lv.update(_now(tid, lv))
-    # ...AND EACH CARD AS IT IS (card.view - the one view every surface draws): where it stands is the log's, what it is the card's
-    from .card import view_of
+    # ...AND EACH CARD AS IT IS (card.view - the one view every surface draws): where it stands is the log's, what it is the card's - a settled
+    # one's as it settled (card.settle: its row carries it, an earlier version's is its review's kept one), only one still open worked out now
+    from .card import kept, view_of
+    ks = kept(store, tid)
     for c in (c for x in out for c in ([x] if x['kind'] == 'card' else x.get('cards') or [] if x['kind'] == 'turn' else [])):
-        if isinstance(c.get('review'), int) and (v := view_of(store, c['review'])): c['view'] = v
+        if isinstance(c.get('review'), int) and not c.get('view') and (v := ks.get(c['review']) or view_of(store, c['review'])): c['view'] = v
     body = {'items': out, 'level': got['level'], **beside(store, tid, out, at_work, hold_, ending)}
-    return {'rev': hashlib.sha1(json.dumps(body, default=str).encode()).hexdigest()[:16], **body}
+    # ...AND THE TASK'S STATUS AS THIS VERY READ FINDS IT, read after what it draws (the recorded re-walk, 2026-12-02: for 0.4 s after a card was
+    # raised the chat drew it waiting while the rail and the header, read apart, still said "agent working"): a card this read draws is in it
+    # - read only where the chat moved under a list the page holds (`known`): a first read rides with the task's own, which says it, and what
+    # changes his status without a line of the chat is the rail's and the task read's to say - an unchanged poll asks nothing more
+    if known and name != known:
+        try: body['State'] = taskstate.status_of(store, tid)
+        except Exception as e: logger.debug(f'task {tid}: its status was not read with its chat - {e}')
+    return {'rev': name, **body}
 
 
 def closed(store, tid: int, out: list) -> None:
@@ -1584,8 +1816,7 @@ def beside(store, tid: int, out: list, at_work: bool, hold_, ending: bool = Fals
     task = store.get_task(tid) or {'TaskId': tid}
     drawn = {x['id'] for x in out}
     led = {(r['Kind'], r['Ref']) for r in store._rows('SELECT Kind, Ref FROM heard WHERE TaskId=?', (tid,))}
-    held = set((hold_ or {}).get('mids') or [])
-    pend, waits = [], _waits_from(store, tid) is not None
+    pend = []
     for c in store.list_comments(tid, internal=True):
         k = c.get('LineId') or f"c:{c['CommentId']}"
         # ...AND ONE A TURN HAS TAKEN BUT ITS HAND-OVER HAS NOT YET WRITTEN INTO THE CHAT (store.take_lines, then hear): still by the box -
@@ -1593,13 +1824,14 @@ def beside(store, tid: int, out: list, at_work: bool, hold_, ending: bool = Fals
         taken = c.get('ActorType') == general.USER_TYPE and c.get('LineId') and c.get('Actor') != general.BRIEF_ACTOR
         if k in drawn or not (c.get('ActorType') == WAITING_TYPE and ('line', c.get('LineId') or '') not in led or taken): continue
         pend.append({'id': k, 'kind': 'line', 'at': c['CreatedAt'], **general.his_line(c), '_k': came(c)})
-    # ...AND A MESSAGE THE HAND-OVER HAS HEARD BUT NOT YET WRITTEN INTO THE CHAT, as his line taken (above): still by the box - heard between this
-    # read's chat and this, it was in neither (Windows CI: "m:N left the waiting room and is nowhere", the flood and the delayed mail)
+    # ...AND EVERY MESSAGE OF THE TASK THE CHAT DOES NOT HOLD IS BY THE BOX - no condition (walk 7b, 2026-12-03: "m:8 left the waiting room and
+    # is nowhere" - by the box only while a turn worked, a line waited or it was held, so between two of those it was in neither place): a
+    # message is in the chat or by the box, by construction
     drawn |= {f"m:{e.get('mid')}" for x in out if x.get('kind') == 'arrival' for e in x.get('earlier') or []}
     for x in _mail(store, tid):
         k = f"m:{x['MessageId']}"
         if (x.get('Channel') or '') == OWN or k in drawn: continue
-        if ('mail', str(x['MessageId'])) not in led and not (at_work or ending or x['MessageId'] in held or waits): continue
+        drawn.add(k)                 # ...once: a forward that rides in twice (its own row and a chain's) is one chip by the box
         pend.append({'id': k, 'kind': 'arrival', **general.mail_row(store, x), 'joined': stamp(x['T']), '_k': came(x)})
     pend.sort(key=lambda p: p.pop('_k'))
     live = general._live_of(tid)
@@ -1658,7 +1890,8 @@ def beside(store, tid: int, out: list, at_work: bool, hold_, ending: bool = Fals
     # the ask, so a coding task's hand-over is shown him as a chat's is: read only from the chat's own state, which a coding task reads once
     # at its opening, its page never drew (the design loop, 2026-11-20)
     sid = getattr(lv, 'sid', '') or getattr(live, 'sid', '') or ''
-    return {'pending': pend, 'needsOwner': taskstate.needs_owner(ask, taskstate.browser_acts(store, tid), sid), 'now': now, 'later': later, 'dropped': [d for d in dropped if d], 'working': at_work,
+    need = taskstate.needs_owner(ask, taskstate.browser_acts(store, tid), sid)
+    return {'pending': pend, 'needsOwner': need, 'page': taskstate.owner_page(need, sid), 'now': now, 'later': later, 'dropped': [d for d in dropped if d], 'working': at_work,
             'started': general.turn_started(tid) if at_work else None, 'asking': ask, 'asked': asked_in(store, tid, turns), 'live': codingchat.live_of(lv),
             # ...each card that is a set under tabs (cardqueue.sets) - none on a task a stranger's words hold: no card waits there
             'letters': letters, 'idle': idle, 'queue': {'sets': {} if hold_ and origin.keeps_him(store, tid) else cardqueue.sets(store, tid)},

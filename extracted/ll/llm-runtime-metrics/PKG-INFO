@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: llm-runtime-metrics
-Version: 0.0.24
+Version: 0.0.25
 Classifier: Development Status :: 2 - Pre-Alpha
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
@@ -41,8 +41,11 @@ Set `s3_proxy_url` to route S3 requests through an HTTP forward proxy, such as
 a sidecar listening on `http://127.0.0.1:3128`:
 
 ```python
+import os
+
 factory = RequestMetricsFactory(
     request_log_enabled=True,
+    request_log_hash_salt=os.environ["REQUEST_LOG_HASH_SALT"],
     s3=True,
     s3_bucket="request-logs",
     s3_region="us-east-1",
@@ -59,8 +62,15 @@ In request-log records, `model_name` is stored as supplied. `request_org_id`
 (since 0.0.24; older records call it `org_id`) is the per-request organization
 ID, hashed without a salt. `provided_session_id` is hashed without a salt so the same ID
 has the same digest across deployments. `request_log_hash_salt` applies only to
-the token-block hashes in `total_hashes`; without it, those hashes are unkeyed.
+the token-block hashes in `total_hashes`. Use a high-entropy secret and set it
+when constructing the factory. If the salt is missing or blank, recording stays
+off and enabling it emits a warning. Metrics collection continues.
 Timing, token counts, flags, and other metadata are stored as plain values.
+
+Pass `user_provided_salt` to `new_request` to put that request's token hashes in
+a separate namespace, for example to reflect its KV-cache salt. The salt is
+used only to seed the hash chain. Its value is not written to the trace.
+Omitting it (the default) preserves the existing token hashes.
 
 Pass `b10_request_id` to `new_request` to store its unkeyed, domain-separated
 hash (an empty string is stored as null); `hash_b10_request_id` computes the same digest for joins. The digest is
@@ -77,9 +87,14 @@ on older rows, null means "not recorded", not "not routed".
 
 ## Change request logging at runtime
 
+`RequestMetricsFactory(block_size=...)` sets the number of tokens per full hash
+block and defaults to 64. When request logging starts with a smaller size than
+16, the recorder logs a warning and uses 16 tokens per block.
+
 `configure_request_log(request_log_enabled, ...)` takes the constructor's
 request-log arguments and turns logging on or off, or moves it to a new sink,
-without resetting metrics:
+without resetting metrics. Enabling logging uses the salt set when the factory
+was constructed:
 
 ```python
 factory.configure_request_log(True, s3=True, s3_bucket="request-logs")

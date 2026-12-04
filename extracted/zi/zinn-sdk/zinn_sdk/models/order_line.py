@@ -24,7 +24,9 @@ class OrderLine:
     Attributes:
         id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (LineKind): What a cart/order line buys.
-        description (str):
+        description (str): What the line bought, as snapshotted at capture. On a `hosting_plan` line the leading plan
+            name is served in the caller's stored interface language (DAY-0860); the rest of the text, the stored row and
+            every amount are unchanged.
         unit_amount_minor (int):
         currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         tax_amount_minor (int | Unset):

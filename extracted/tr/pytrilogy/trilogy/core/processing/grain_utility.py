@@ -177,12 +177,14 @@ def _concept_coverage_addresses(
     # produce the aggregate, but the aggregate's grain is coarser. Include them
     # when checking materialization paths; exclude when asking "is upstream
     # already at this grain": a value of its keys does not determine them
-    # (`SelectGrain.by_keys_split_tuple`). A rowset handle over an aggregate
-    # does anchor its rows, at the handle's own grain (`bought.amt` at
-    # `{bought.city, bought.ticket, customer.sk}`).
+    # (`SelectGrain.by_keys_split_tuple`). Nor does a rowset's aggregate
+    # column anchor its rows: two rows of `r` can share its value, and a
+    # select of `r`'s columns is their distinct tuples
+    # (`Rowsets.projection_is_distinct`).
     if (
-        (
-            (include_aggregate_by_keys and concept.is_aggregate)
+        include_aggregate_by_keys
+        and (
+            concept.is_aggregate
             or (
                 isinstance(concept.lineage, BuildRowsetItem)
                 and concept.lineage.content.is_aggregate
@@ -1258,7 +1260,8 @@ def unique_at_declared_grain(source: GrainSource) -> bool:
     over a finer-grained input declares the grain it is heading for, not one
     it has reached, and a UNION stack concatenates its arms so a key in two
     arms arrives twice. Lookup joins neither add rows nor need their grain
-    covered."""
+    covered. A rowset boundary renames its body's keys, so a handle in the
+    declaration covers the content it shows."""
     if isinstance(source, BuildDatasource):
         return True
     if source.source_type == SourceType.GROUP:
@@ -1268,12 +1271,22 @@ def unique_at_declared_grain(source: GrainSource) -> bool:
     if not _only_lookup_joins(source.joins):
         return False
     looked_up = joined_right_ids(source.joins)
-    declared = set(source.grain.components)
+    declared = set(source.grain.components) | _handle_contents(source)
     return all(
         unique_at_declared_grain(sub) and set(sub.grain.components) <= declared
         for sub in source.datasources
         if sub.identifier not in looked_up
     )
+
+
+def _handle_contents(source: QueryDatasource) -> set[str]:
+    declared = set(source.grain.components)
+    return {
+        address
+        for c in source.output_concepts
+        if c.address in declared and isinstance(c.lineage, BuildRowsetItem)
+        for address in c.lineage.content.all_spellings
+    }
 
 
 def rows_identity_at(

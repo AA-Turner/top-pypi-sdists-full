@@ -317,6 +317,12 @@ class Client(
         # to 5 s (review of #2016). An exporter still running is abandoned as
         # after any timed-out join; its ops are on disk, and the worker kicked
         # below delivers them.
+        # Writes still held for a busy append lock die with this client's process: wait briefly, then count the
+        # rest as dropped, never a silent loss (B-3; `release_held_writes`).
+        try:
+            self.journal.release_held_writes()
+        except Exception:  # noqa: BLE001 -- a close may never raise
+            pass
         if self._drainer.close(timeout=timeout):
             try:
                 self._kick_drainer(force=True)

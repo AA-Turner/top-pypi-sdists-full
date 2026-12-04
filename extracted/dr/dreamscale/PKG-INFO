@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: dreamscale
-Version: 0.1.0a393
+Version: 0.1.0a399
 Summary: Cloud robot policy inference — one function call.
 Project-URL: Homepage, https://app.dreamscalelabs.com
 Project-URL: Documentation, https://docs.dreamscalelabs.com
@@ -18,8 +18,8 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.11
 Requires-Dist: click<8.5,>=8.1.7
-Requires-Dist: dreamscale-core==0.1.0a34
-Requires-Dist: dreamscale-transport==0.1.1a170
+Requires-Dist: dreamscale-core==0.1.0a39
+Requires-Dist: dreamscale-transport==0.1.1a173
 Requires-Dist: httpx<1,>=0.27
 Requires-Dist: jsonschema<5,>=4.23
 Requires-Dist: numpy<3,>=1.26
@@ -87,7 +87,7 @@ Cloud robot policy inference — one function call.
 Add Dreamscale to a Python 3.11–3.14 project:
 
 ```bash
-uv add "dreamscale==0.1.0a393"
+uv add "dreamscale==0.1.0a399"
 ```
 
 Install the CLI as a standalone tool:
@@ -116,10 +116,10 @@ or 3.13 when a stack needs it.
 To add a stack to your own project for use from Python:
 
 ```bash
-uv add "dreamscale[so101]==0.1.0a393"
-uv add "dreamscale[sim]==0.1.0a393"
-uv add "dreamscale[yam,cameras,realsense]==0.1.0a393"
-uv add "dreamscale[hud]==0.1.0a393"
+uv add "dreamscale[so101]==0.1.0a399"
+uv add "dreamscale[sim]==0.1.0a399"
+uv add "dreamscale[yam,cameras,realsense]==0.1.0a399"
+uv add "dreamscale[hud]==0.1.0a399"
 ```
 
 The base SDK supports Python 3.11 through 3.14. The `so101` extra currently
@@ -600,6 +600,32 @@ deployments built for those robots.
 `dreamscale endpoints …` and `dreamscale checkpoints …` for `dreamscale deployments …`.
 
 ### Running chunks on your own clock
+
+On a deployment with `policy.supports_h264_media_stream`, you can upload your encoder's
+access units independently of the control loop. Send every frame, in camera order,
+including the ones between policy requests. Supply Annex-B H.264 in limited-range BT.709,
+with no B-frames and SPS/PPS on each IDR. The SDK does not transcode these uploads.
+
+```python
+frame = dreamscale.EncodedFrame(
+    data, width=width, height=height, is_keyframe=is_idr, stream_id=encoder_epoch,
+    frame_seq=sequence, capture_time_ns=capture_ns,
+)
+reply = await policy.push_encoded_frame(camera_id, frame)
+if camera_id in reply["keyframe_requested"]:
+    encoder.request_idr()
+if reply["accepted"]:
+    latest[camera_id] = capture_ns
+```
+
+Use `dreamscale.robot.observe(camera_refs=latest.copy(), state=joints)` for a prediction
+once every camera has an accepted frame. Keep capture timestamps with past observations
+when your contract needs history. For links with more than one frame interval of latency,
+pipeline ordered push calls with bounded concurrency rather than waiting a round trip
+between captures. After reconnecting, start each camera at a new IDR.
+If a push returns `accepted=False` and `reason="history_capacity_exceeded"`, lower that
+camera's encoded resolution. The worker checks that its decoded frames will fit the
+deployment's history window before it accepts the stream.
 
 `next_action()` buffers chunks, requests the next one early and blends them. A robot whose
 own software runs whole chunks calls `predict()` instead and does that itself:

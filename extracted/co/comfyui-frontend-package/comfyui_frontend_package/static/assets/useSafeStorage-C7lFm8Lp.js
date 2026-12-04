@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{Fr as e}from"./vendor-reka-ui-B_wcnkO8.js";import{n as t,t as n}from"./safeStorage-C7nDBSTX.js";function useSafeLocalStorage(t,r,i){return e(t,r,n.asStorage(),i)}function useSafeSessionStorage(n,r,i){return e(n,r,t.asStorage(),i)}export{useSafeSessionStorage as n,useSafeLocalStorage as t};

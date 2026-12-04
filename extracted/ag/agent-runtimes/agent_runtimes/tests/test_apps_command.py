@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-"""`agent specs validate`: the instant checks of an agent spec, in a terminal and in CI."""
+"""`agent agentspecs validate`: the instant checks of an agent spec, in a terminal and in CI."""
 
 import json
 from pathlib import Path
@@ -114,7 +114,7 @@ def test_every_agent_of_the_catalogue_is_valid_and_says_its_setup() -> None:
         "customer-interview",
         "exchange-desk",
         "inbox-triage",
-        "marketer-campaigns",
+        "marketer",
         "shop-at-online-shop",
         "online-shop",
         "web-research",
@@ -143,10 +143,10 @@ def test_every_agent_of_the_catalogue_is_valid_and_says_its_setup() -> None:
         "accountant",
         "traveller",
         "terra",
-        "aws-steward",
+        "clouder",
         "data-analyst",
     ):
-        assert setup(f"{demo}-anonymous-shared") == [], demo
+        assert setup(f"{demo}-demo") == [], demo
     # The team over A2A: sales-pipeline-board-report is enabled.
     assert setup("sales") == []
     # odoo-accounting is enabled: it is no setup step.

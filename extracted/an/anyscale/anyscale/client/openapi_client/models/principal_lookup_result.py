@@ -37,7 +37,8 @@ class PrincipalLookupResult(object):
         'principal_sub_type': 'RoleBindingPrincipalSubType',
         'principal_id': 'str',
         'name': 'str',
-        'email': 'str'
+        'email': 'str',
+        'source': 'str'
     }
 
     attribute_map = {
@@ -45,10 +46,11 @@ class PrincipalLookupResult(object):
         'principal_sub_type': 'principal_sub_type',
         'principal_id': 'principal_id',
         'name': 'name',
-        'email': 'email'
+        'email': 'email',
+        'source': 'source'
     }
 
-    def __init__(self, principal_type=None, principal_sub_type=None, principal_id=None, name=None, email=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, principal_type=None, principal_sub_type=None, principal_id=None, name=None, email=None, source=None, local_vars_configuration=None):  # noqa: E501
         """PrincipalLookupResult - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -59,6 +61,7 @@ class PrincipalLookupResult(object):
         self._principal_id = None
         self._name = None
         self._email = None
+        self._source = None
         self.discriminator = None
 
         self.principal_type = principal_type
@@ -67,6 +70,8 @@ class PrincipalLookupResult(object):
         self.name = name
         if email is not None:
             self.email = email
+        if source is not None:
+            self.source = source
 
     @property
     def principal_type(self):
@@ -186,6 +191,35 @@ class PrincipalLookupResult(object):
         """
 
         self._email = email
+
+    @property
+    def source(self):
+        """Gets the source of this PrincipalLookupResult.  # noqa: E501
+
+        Set for a group only, 'scim' for one synced from an identity provider directory and 'user' for one managed in Anyscale. Unset for a built-in group no one created.  # noqa: E501
+
+        :return: The source of this PrincipalLookupResult.  # noqa: E501
+        :rtype: str
+        """
+        return self._source
+
+    @source.setter
+    def source(self, source):
+        """Sets the source of this PrincipalLookupResult.
+
+        Set for a group only, 'scim' for one synced from an identity provider directory and 'user' for one managed in Anyscale. Unset for a built-in group no one created.  # noqa: E501
+
+        :param source: The source of this PrincipalLookupResult.  # noqa: E501
+        :type: str
+        """
+        allowed_values = ["user", "scim"]  # noqa: E501
+        if self.local_vars_configuration.client_side_validation and source not in allowed_values:  # noqa: E501
+            raise ValueError(
+                "Invalid value for `source` ({0}), must be one of {1}"  # noqa: E501
+                .format(source, allowed_values)
+            )
+
+        self._source = source
 
     def to_dict(self):
         """Returns the model properties as a dict"""

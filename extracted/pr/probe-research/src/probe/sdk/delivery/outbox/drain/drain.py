@@ -188,6 +188,7 @@ def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
     combined.busy_runs |= part.busy_runs
     for reason, counts in part.set_aside.items():
         combined.set_aside.setdefault(reason, DiscardCounts()).merge(counts)
+    combined.set_aside_refs |= part.set_aside_refs
     for lane, stall in part.stalled_runs.items():
         combined.stalled_runs.setdefault(lane, stall)
     if part.retry_after is not None:
@@ -483,6 +484,7 @@ class DrainPass(_DrainPassParts):
                 },
                 last_error=(report.errors[-1] if report.errors else self.held_note),
                 new_dead_letters=report.dead_letter_records + report.retried_letter_records,
+                discarded_delta=sum(counts.writes for counts in report.set_aside.values()),
             )
 from probe.sdk.delivery.journal.item_locks import _try_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first

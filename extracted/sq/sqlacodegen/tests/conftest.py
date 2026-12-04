@@ -1,10 +1,18 @@
 from textwrap import dedent
 
 import pytest
+import sqlalchemy
 from pytest import FixtureRequest
 from sqlalchemy.engine import Engine, create_engine
 from sqlalchemy.orm import clear_mappers, configure_mappers
 from sqlalchemy.schema import MetaData
+
+
+@pytest.fixture
+def sqlalchemy_version(request: FixtureRequest) -> None:
+    installed = tuple(map(int, sqlalchemy.__version__.split(".")[:2]))
+    if installed != request.param:
+        pytest.skip(f"Requires SQLAlchemy {request.param}; installed {installed}")
 
 
 @pytest.fixture
@@ -27,7 +35,7 @@ def validate_code(generated_code: str, expected_code: str) -> None:
     expected_code = dedent(expected_code)
     assert generated_code == expected_code
     try:
-        exec(generated_code, {})
+        exec(generated_code, {})  # noqa: S102
         configure_mappers()
     finally:
         clear_mappers()

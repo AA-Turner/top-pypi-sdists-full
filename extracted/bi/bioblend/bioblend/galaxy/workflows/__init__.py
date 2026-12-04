@@ -82,8 +82,7 @@ class WorkflowClient(Client):
 
         :type instance: bool
         :param instance: treat ``workflow_id`` as a Workflow ID if True,
-          otherwise treat it as a StoredWorkflow ID (the default). This
-          parameter works only on Galaxy 20.01 or later.
+          otherwise treat it as a StoredWorkflow ID (the default).
 
         :type legacy: bool
         :param legacy: whether to use the legacy workflow format (default is
@@ -239,7 +238,7 @@ class WorkflowClient(Client):
             params["version"] = version
         if style:
             params["style"] = style
-        url = "/".join((self._make_url(), "download", workflow_id))
+        url = f"{self._make_url()}/download/{workflow_id}"
         json = style != "format2"
         response = self._get(url=url, params=params, json=json)
         if not json:

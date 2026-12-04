@@ -17614,20 +17614,27 @@ def runs_ci(
                 markup=False,
             )
         table = Table(title="In progress")
-        for col in ("Run", "Job", "Status", "Where", "Runner"):
+        for col in ("Run id", "Run", "Job", "Status", "Where", "Runner"):
             table.add_column(col)
         rows = 0
         for run in st.get("live") or []:
             for job in run.get("jobs") or []:
                 where = {"pc": "This PC", "cloud": "GitHub cloud"}.get(job.get("location"), "-")
-                table.add_row(f"{run.get('name')} #{','.join(str(p) for p in run.get('prs') or []) or '-'}",
+                table.add_row(str(run.get("id")), f"{run.get('name')} #{','.join(str(p) for p in run.get('prs') or []) or '-'}",
                               str(job.get("name")), str(job.get("conclusion") or job.get("status")), where,
                               str(job.get("runner") or "-"))
                 rows += 1
         if rows:
             console.print(table)
+            console.print(f"  [dim]Pause one: agntspace runs ci-pause --repo {st.get('repo')} RUN_ID[/dim]")
         else:
             console.print("  [dim]No run in progress.[/dim]")
+    paused = [p for p in snap.get("paused") or [] if not repo or p.get("repo") == repo]
+    if paused:
+        console.print("\nPaused (agntspace runs ci-resume --repo REPO RUN_ID):", markup=False)
+        for p in paused:
+            prs = ",".join(str(n) for n in p.get("prs") or []) or "-"
+            console.print(f"  {p.get('repo')} {p.get('id')}  {p.get('title') or p.get('name')}  PR {prs}  paused {p.get('paused_at', '')[:16]}", markup=False)
     local = snap.get("local") or {}
     if local:
         console.print(f"\nRunner slots in {local.get('distro')} ({local.get('state')}):", markup=False)
@@ -17776,6 +17783,43 @@ def runs_ci_sources(
     saved = _runs_call(_put, "/api/agent-runs/ci/settings", {"repos": repo, "wsl_distro": wsl_distro})
     console.print(f"Watching {', '.join(saved.get('repos') or []) or 'nothing'}; runner slots: {saved.get('wsl_distro') or 'none'}", markup=False)
     console.print("[dim]Token: save one on the page (Sources) or rely on `gh auth login` on this PC.[/dim]")
+
+
+def _runs_ci_control(verb: str, repo: str, run_id: int) -> None:
+    done = _runs_call(_post, f"/api/agent-runs/ci/runs/{run_id}/{verb}", {"repo": repo})
+    run = done.get("run") or {}
+    title = run.get("title") or run.get("name") or f"run {run_id}"
+    said = {"pause": "Paused (cancelled on GitHub; resume with `agntspace runs ci-resume`)",
+            "resume": "Resumed (GitHub runs again the jobs that did not finish)",
+            "dismiss": "Dismissed (it stays cancelled on GitHub)"}[verb]
+    console.print(f"{said}: {title} in {repo}", markup=False)
+
+
+@runs_app.command("ci-pause")
+def runs_ci_pause(
+    run_id: int = typer.Argument(..., help="The GitHub Actions run id (`agntspace runs ci` lists them)"),
+    repo: str = typer.Option(..., "--repo", help="owner/name of the repository"),
+) -> None:
+    """Pause a queued or running GitHub Actions run: it is cancelled on GitHub and kept in the paused list."""
+    _runs_ci_control("pause", repo, run_id)
+
+
+@runs_app.command("ci-resume")
+def runs_ci_resume(
+    run_id: int = typer.Argument(..., help="A paused run's id (`agntspace runs ci` lists them)"),
+    repo: str = typer.Option(..., "--repo", help="owner/name of the repository"),
+) -> None:
+    """Resume a paused run: GitHub runs again the jobs that failed or were cancelled."""
+    _runs_ci_control("resume", repo, run_id)
+
+
+@runs_app.command("ci-dismiss")
+def runs_ci_dismiss(
+    run_id: int = typer.Argument(..., help="A paused run's id"),
+    repo: str = typer.Option(..., "--repo", help="owner/name of the repository"),
+) -> None:
+    """Drop a paused run from the list without running it again."""
+    _runs_ci_control("dismiss", repo, run_id)
 
 
 # Entry point LAST: every @app.command / add_typer above must be registered before
@@ -18441,8 +18485,18 @@ def video_edit_transcript(
 
 @video_edit_app.command("camera-box")
 def video_edit_camera_box(project_id: str, x: float, y: float, w: float, h: float) -> None:
-    """Mark the camera box in a one-file recording (0..1 ratios of the frame)."""
-    p = _put(f"/api/video/projects/{project_id}/camera-box", {"x": x, "y": y, "w": w, "h": h})
+    """Place the camera box (0..1 ratios of the frame). One file: mark where
+    the presenter is in the picture. Two files: move the camera over the
+    screen, as a new revision of the edit that undo can take back."""
+    project = _vid_call("GET", f"/api/video/projects/{project_id}")
+    box = {"x": x, "y": y, "w": w, "h": h}
+    if project.get("layout") == "two_files":
+        e = _vid_call("POST", f"/api/video/projects/{project_id}/edit/ops", {
+            "base_revision": _vid_head(project_id), "ops": [{"op": "set_camera_box", "box": box}]})
+        console.print(f"Camera box: {(e.get('document') or {}).get('camera_box')} (revision {e.get('head_revision')})",
+                      markup=False)
+        return
+    p = _put(f"/api/video/projects/{project_id}/camera-box", box)
     console.print(f"Camera box: {p.get('camera_box')}", markup=False)
 
 
@@ -18536,6 +18590,68 @@ def video_edit_restore(project_id: str, cut_id: str) -> None:
         "base_revision": _vid_head(project_id), "ops": [{"op": "restore", "cut_id": cut_id}]}))
 
 
+@video_edit_app.command("adjust-cut")
+def video_edit_adjust_cut(
+    project_id: str,
+    cut_id: str,
+    after_word: int = typer.Option(None, "--after", help="New last kept word before the cut"),
+    before_word: int = typer.Option(None, "--before", help="New first kept word after the cut"),
+) -> None:
+    """Move one or both edges of a cut (words given back or cut further)."""
+    op: dict = {"op": "adjust_cut", "cut_id": cut_id}
+    if after_word is not None:
+        op["after_word"] = after_word
+    if before_word is not None:
+        op["before_word"] = before_word
+    if len(op) == 2:
+        console.print("Give --after, --before or both.", markup=False)
+        raise typer.Exit(1)
+    _vid_print_edit(_vid_call("POST", f"/api/video/projects/{project_id}/edit/ops", {
+        "base_revision": _vid_head(project_id), "ops": [op]}))
+
+
+@video_edit_app.command("move-passage")
+def video_edit_move_passage(
+    project_id: str,
+    start_word: int = typer.Option(..., "--start", help="The passage's first word"),
+    end_word: int = typer.Option(..., "--end", help="The passage's last word"),
+    before_word: int = typer.Option(None, "--before", help="Play it just before this word (default: at the end)"),
+) -> None:
+    """Move words so they play at another place in the video."""
+    edit = _vid_call("GET", f"/api/video/projects/{project_id}/edit")
+    place = int(edit.get("word_count") or 0) if before_word is None else before_word
+    e = _vid_call("POST", f"/api/video/projects/{project_id}/edit/ops", {
+        "base_revision": edit.get("head_revision"),
+        "ops": [{"op": "move_passage", "start_word": start_word, "end_word": end_word, "before_word": place}]})
+    _vid_print_edit(e)
+    _vid_print_passages(e)
+
+
+@video_edit_app.command("reset-order")
+def video_edit_reset_order(project_id: str) -> None:
+    """Play every word in the recording's own order again."""
+    e = _vid_call("POST", f"/api/video/projects/{project_id}/edit/ops", {
+        "base_revision": _vid_head(project_id), "ops": [{"op": "reset_order"}]})
+    _vid_print_edit(e)
+
+
+@video_edit_app.command("passages")
+def video_edit_passages(project_id: str) -> None:
+    """The order the words play in, when passages were moved."""
+    _vid_print_passages(_vid_call("GET", f"/api/video/projects/{project_id}/edit"))
+
+
+def _vid_print_passages(e: dict) -> None:
+    rows = e.get("passages") or []
+    if not rows:
+        console.print("The words play in the recording's order.", markup=False)
+        return
+    for r in rows:
+        mark = "jump " if r.get("jump") else "     "
+        console.print(f"  {r['index'] + 1:>3}. {mark} words {r['start_word']}-{r['end_word']}: {r.get('words', '')[:70]}",
+                      markup=False, soft_wrap=True)
+
+
 @video_edit_app.command("recut")
 def video_edit_recut(project_id: str, cut_id: str) -> None:
     """Cut a restored cut again."""
@@ -18582,12 +18698,31 @@ def video_edit_draft(project_id: str) -> None:
 
 @video_edit_app.command("render")
 def video_edit_render(project_id: str,
-                      revision: int = typer.Option(None, "--revision", help="An edit revision (default: the current one)")) -> None:
+                      revision: int = typer.Option(None, "--revision", help="An edit revision (default: the current one)"),
+                      aspect: str = typer.Option("16:9", "--aspect", help="16:9 (as recorded) or 9:16 (vertical)"),
+                      package: bool = typer.Option(False, "--package", help="Also export an OTIO/FCPXML timeline package")) -> None:
     """Render the edited video (MP4 with captions) into the project's output/videos."""
-    body = {"revision": revision} if revision is not None else {}
+    body: dict = {"aspect": aspect, "package": package}
+    if revision is not None:
+        body["revision"] = revision
     out = _vid_call("POST", f"/api/video/renders/{project_id}", body)
     console.print(f"Render {out['render']['id']} of revision {out['render']['revision']} started "
                   f"(follow with: agntspace video-edit renders {project_id})", markup=False)
+
+
+@video_edit_app.command("download-package")
+def video_edit_download_package(project_id: str, render_id: str,
+                                out: Path = typer.Argument(..., help="Where to save the zip")) -> None:
+    """Save a render's timeline package (OTIO, FCPXML, overlays, chapters) as a zip."""
+    import httpx
+
+    resp = httpx.get(f"{_get_base_url()}/api/video/renders/{project_id}/{render_id}/package.zip", timeout=300,
+                     verify=_http_verify(), headers=_auth_headers())
+    if resp.status_code >= 400:
+        console.print(f"Refused: {resp.text[:300]}", markup=False, soft_wrap=True)
+        raise typer.Exit(1)
+    out.write_bytes(resp.content)
+    console.print(f"Saved the timeline package to {out}", markup=False)
 
 
 @video_edit_app.command("renders")
@@ -18654,6 +18789,451 @@ def video_edit_delete_render(project_id: str, render_id: str) -> None:
 
 video_overlay_app = typer.Typer(help="Add, change, remove or restore one visual (overlay) on a recording.")
 video_edit_app.add_typer(video_overlay_app, name="overlay")
+
+
+# ── Video editor: directing with pinned comments (VID1-04) ─────────────────────
+video_review_app = typer.Typer(help="Pin comments on a video edit and send them to the editor, who answers each one.")
+video_edit_app.add_typer(video_review_app, name="review")
+
+
+def _vid_print_review(page: dict) -> None:
+    for c in page.get("items") or []:
+        spot = "" if c.get("x") is None else f" at {round(c['x'] * 100)}%,{round(c['y'] * 100)}%"
+        console.print(f"{c['id']}  {_vid_ms(c.get('time_ms'))}{spot}  [{c['status']}] about {c['target_kind']}"
+                      f" {c.get('target_label') or ''}: {c['body'][:80]}", markup=False, soft_wrap=True)
+        if c.get("result"):
+            console.print(f"      result: {c['result']}", markup=False, soft_wrap=True)
+        alts = ", ".join(f"{a['kind']}:{a['id'] or '-'}" for a in c.get("alternatives") or [])
+        if alts and c["status"] == "open":
+            console.print(f"      could also be about: {alts}", markup=False, soft_wrap=True)
+    shown = len(page.get("items") or [])
+    console.print(f"{page.get('total', shown)} comment(s)" + (f" (showing {shown})" if page.get("has_more") else ""),
+                  markup=False)
+    req = page.get("request")
+    if req:
+        job = req.get("job") or {}
+        console.print(f"Last request {req['id']}: {req['status']} (job {job.get('status', '-')})"
+                      + (f", revision {req['result_revision']}" if req.get("result_revision") else ""), markup=False)
+
+
+@video_edit_app.command("voice")
+def video_edit_voice(project_id: str, level: str = typer.Argument("", help="off, light, strong (empty: show the current one)")) -> None:
+    """Show or set the voice cleanup level (noise and echo reduction)."""
+    edit = _vid_call("GET", f"/api/video/projects/{project_id}/edit")
+    current = ((edit.get("document") or {}).get("audio") or {}).get("cleanup") or "off"
+    levels = (edit.get("hand_edits") or {}).get("voice_levels") or ["off"]
+    if not level:
+        console.print(f"Voice cleanup: {current} (levels: {', '.join(levels)})", markup=False)
+        return
+    e = _vid_call("POST", f"/api/video/projects/{project_id}/edit/ops", {
+        "base_revision": edit.get("head_revision"), "ops": [{"op": "set_audio", "cleanup": level}]})
+    console.print(f"Voice cleanup: {((e.get('document') or {}).get('audio') or {}).get('cleanup')} "
+                  f"(revision {e.get('head_revision')})", markup=False)
+
+
+@video_edit_app.command("voice-preview")
+def video_edit_voice_preview(
+    project_id: str,
+    out: Path = typer.Argument(..., help="Where to save the clip (.m4a)"),
+    level: str = typer.Option("light", "--level"),
+    at_ms: int = typer.Option(0, "--at-ms", help="Where the clip starts, in the recording's milliseconds"),
+    original: bool = typer.Option(False, "--original", help="The speech as recorded, to compare"),
+) -> None:
+    """Save a short clip of the speech with a cleanup level, or as recorded."""
+    import httpx
+
+    variant = "original" if original else "cleaned"
+    resp = httpx.get(f"{_get_base_url()}/api/video/projects/{project_id}/voice-preview",
+                     params={"level": level, "at_ms": at_ms, "variant": variant}, timeout=120,
+                     verify=_http_verify(), headers=_auth_headers())
+    if resp.status_code >= 400:
+        detail = resp.json().get("detail") if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+        console.print(f"Refused: {detail}", markup=False, soft_wrap=True)
+        raise typer.Exit(1)
+    out.write_bytes(resp.content)
+    console.print(f"Saved {variant} clip to {out}", markup=False)
+
+
+video_asset_app = typer.Typer(help="Images a video shows, with where they came from and their terms.")
+video_edit_app.add_typer(video_asset_app, name="assets")
+
+
+@video_asset_app.command("list")
+def video_asset_list(project_id: str) -> None:
+    """The project's images, their origin and terms; unknown terms are flagged."""
+    page = _vid_call("GET", f"/api/video/projects/{project_id}/assets")
+    for a in page.get("items") or []:
+        flag = "" if a.get("terms_known") else "  [terms unknown]"
+        console.print(f"{a['id']}  {a['kind']:<10} {a['name']}  terms: {a['terms']}{flag}", markup=False, soft_wrap=True)
+        console.print(f"      from: {a['origin']}", markup=False, soft_wrap=True)
+    shown = len(page.get("items") or [])
+    console.print(f"{page.get('total', shown)} image(s)" + (f" (showing {shown})" if page.get("has_more") else "")
+                  + f", {page.get('unknown_terms', 0)} with unknown terms", markup=False)
+
+
+@video_asset_app.command("candidates")
+def video_asset_candidates(project_id: str, query: str = typer.Argument("", help="Words the path must contain")) -> None:
+    """Images in your knowledge bases you can add."""
+    page = _vid_call("GET", f"/api/video/projects/{project_id}/assets/candidates?q={query}")
+    for c in page.get("items") or []:
+        console.print(c["logical_path"], markup=False, soft_wrap=True)
+    shown = len(page.get("items") or [])
+    console.print(f"{page.get('total', shown)} image(s)" + (f" (showing {shown})" if page.get("has_more") else ""),
+                  markup=False)
+
+
+@video_asset_app.command("add")
+def video_asset_add(
+    project_id: str,
+    source: str = typer.Argument(..., help="A file to upload, or a knowledge/... path to reference"),
+    kind: str = typer.Option("image", "--kind", help="image, icon, logo, screenshot, chart, music"),
+    terms: str = typer.Option("unknown", "--terms", help="The terms you may use it under, e.g. 'own work' or 'CC BY 4.0'"),
+    origin: str = typer.Option("", "--origin", help="Where an uploaded file came from"),
+    attribution: str = typer.Option("", "--attribution"),
+) -> None:
+    """Add an image: upload a file, or reference one in a knowledge base."""
+    import httpx
+
+    if source.startswith("knowledge/"):
+        a = _vid_call("POST", f"/api/video/projects/{project_id}/assets/from-vault",
+                      {"logical_path": source, "kind": kind, "terms": terms, "attribution": attribution})
+    else:
+        path = Path(source)
+        resp = httpx.post(f"{_get_base_url()}/api/video/projects/{project_id}/assets",
+                          params={"filename": path.name, "kind": kind, "origin": origin or "local file",
+                                  "terms": terms, "attribution": attribution},
+                          content=path.read_bytes(), timeout=120, verify=_http_verify(), headers=_auth_headers())
+        if resp.status_code >= 400:
+            detail = resp.json().get("detail") if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+            console.print(f"Refused: {detail}", markup=False, soft_wrap=True)
+            raise typer.Exit(1)
+        a = resp.json()
+    console.print(f"Added {a['id']} ({a['name']}), terms: {a['terms']}", markup=False)
+
+
+@video_asset_app.command("terms")
+def video_asset_terms(project_id: str, asset_id: str, terms: str,
+                      attribution: str = typer.Option(None, "--attribution")) -> None:
+    """Set the terms an image may be used under ('unknown' flags it)."""
+    a = _vid_call("PATCH", f"/api/video/projects/{project_id}/assets/{asset_id}",
+                  {"terms": terms, "attribution": attribution})
+    console.print(f"{a['id']}: terms {a['terms']}", markup=False)
+
+
+@video_asset_app.command("remove")
+def video_asset_remove(project_id: str, asset_id: str) -> None:
+    """Forget an image; an uploaded file goes to the vault trash."""
+    _vid_call("DELETE", f"/api/video/projects/{project_id}/assets/{asset_id}")
+    console.print(f"Removed {asset_id}", markup=False)
+
+
+@video_review_app.command("teach")
+def video_review_teach(project_id: str, comment_id: str,
+                       note: str = typer.Option(None, "--note", help="The lesson in your words (default: the comment)")) -> None:
+    """Teach a comment's lesson to the skill that produced what it is about."""
+    out = _vid_call("POST", f"/api/video/projects/{project_id}/review/comments/{comment_id}/teach", {"note": note})
+    console.print(f"Taught to {out['skill']} as note {out['note_id']}; it changes the skill once you approve a "
+                  f"revision (agntspace skill-notes {out['skill']} --apply).", markup=False, soft_wrap=True)
+
+
+video_approved_app = typer.Typer(help="Visuals and effects you kept through a verified render, shown to later drafts.")
+video_edit_app.add_typer(video_approved_app, name="approved")
+
+
+@video_approved_app.command("list")
+def video_approved_list(project: str = typer.Option(None, "--project", help="Only this video project")) -> None:
+    """Saved examples, newest first."""
+    q = f"?project={project}" if project else ""
+    page = _vid_call("GET", f"/api/video/approved-work{q}")
+    for a in page.get("items") or []:
+        mark = "  [adopted wild card]" if a.get("reference_path") else ""
+        console.print(f"{a['id']}  {a['kind']:<7} {a['name']:<14} {a['accepted']:<5} {a['words'][:60]}{mark}",
+                      markup=False, soft_wrap=True)
+    shown = len(page.get("items") or [])
+    console.print(f"{page.get('total', shown)} example(s)" + (f" (showing {shown})" if page.get("has_more") else ""),
+                  markup=False)
+
+
+@video_approved_app.command("remove")
+def video_approved_remove(approved_id: str) -> None:
+    """Forget a saved example; later drafts no longer see it."""
+    _vid_call("DELETE", f"/api/video/approved-work/{approved_id}")
+    console.print(f"Forgot {approved_id}", markup=False)
+
+
+video_style_app = typer.Typer(help="Video style rules you made the default (approved from /proposals).")
+video_edit_app.add_typer(video_style_app, name="style")
+
+
+@video_style_app.command("list")
+def video_style_list() -> None:
+    """The active style rules."""
+    page = _vid_call("GET", "/api/video/style-rules")
+    for r in page.get("items") or []:
+        console.print(f"{r['id']}  {r.get('text', '')}", markup=False, soft_wrap=True)
+    console.print(f"{page.get('total', 0)} rule(s)", markup=False)
+
+
+@video_style_app.command("remove")
+def video_style_remove(rule_id: str) -> None:
+    """Remove a style rule; drafts stop following it."""
+    _vid_call("DELETE", f"/api/video/style-rules/{rule_id}")
+    console.print(f"Removed {rule_id}", markup=False)
+
+
+_VID_Q = (("first_draft_acceptance", "First-draft acceptance", True), ("repeated_corrections", "Repeated corrections", False),
+          ("gate_catch_rate", "Gate catch rate", True), ("unrequested_changes", "Unrequested changes", False))
+
+
+def _vid_q(value: object, pct: bool) -> str:
+    if value is None:
+        return "-"
+    return f"{round(float(value) * 100)}%" if pct else str(value)
+
+
+@video_edit_app.command("progress")
+def video_edit_progress(project_id: str = typer.Argument("", help="A project id; empty for every project in order")) -> None:
+    """How the editor is doing: the four numbers, for one video or over time."""
+    if project_id:
+        n = _vid_call("GET", f"/api/video/projects/{project_id}/progress")
+        for key, label, pct in _VID_Q:
+            item = n.get(key) or {}
+            console.print(f"{label:<24} {_vid_q(item.get('value'), pct):>6}  {item.get('why_none') or item.get('how') or ''}",
+                          markup=False, soft_wrap=True)
+        return
+    page = _vid_call("GET", "/api/video/progress")
+    for r in page.get("items") or []:
+        cells = "  ".join(f"{_vid_q(r.get(k), pct):>6}" for k, _l, pct in _VID_Q)
+        console.print(f"{r['title'][:30]:<30} {cells}", markup=False)
+    shown = len(page.get("items") or [])
+    console.print(f"{page.get('total', shown)} video(s)" + (f" (showing {shown})" if page.get("has_more") else "")
+                  + "  columns: acceptance, repeated, gate catch, unrequested", markup=False)
+
+
+video_golden_app = typer.Typer(help="The golden set: videos compared blind with their baseline after a skill changes.")
+video_edit_app.add_typer(video_golden_app, name="golden")
+
+
+@video_golden_app.command("list")
+def video_golden_list() -> None:
+    g = _vid_call("GET", "/api/video/golden")
+    for b in g.get("items") or []:
+        console.print(f"{b['id']}  {b.get('title') or b['project']}  baseline {b['baseline_render']}", markup=False)
+    for s in g.get("by_skill_revision") or []:
+        console.print(f"skills {s['skills']}: new better {s['new']}, baseline better {s['old']}, same {s['same']}",
+                      markup=False)
+    console.print(f"{len(g.get('items') or [])} brief(s); current skills {g.get('current_skills')}", markup=False)
+
+
+@video_golden_app.command("add")
+def video_golden_add(project_id: str, note: str = typer.Option("", "--note")) -> None:
+    """Add a video to the golden set; its latest verified render is the baseline."""
+    out = _vid_call("POST", "/api/video/golden", {"project": project_id, "note": note})
+    console.print(f"Added {out['id']} (baseline {out['baseline_render']})", markup=False)
+
+
+@video_golden_app.command("remove")
+def video_golden_remove(brief_id: str) -> None:
+    _vid_call("DELETE", f"/api/video/golden/{brief_id}")
+    console.print(f"Removed {brief_id}", markup=False)
+
+
+@video_golden_app.command("compare")
+def video_golden_compare(brief_id: str) -> None:
+    """Start a blind comparison; open both files, then decide with `golden decide`."""
+    out = _vid_call("POST", f"/api/video/golden/{brief_id}/compare")
+    console.print(f"Comparison {out['id']}", markup=False)
+    console.print(f"  A: {_get_base_url()}{out['left']}", markup=False)
+    console.print(f"  B: {_get_base_url()}{out['right']}", markup=False)
+
+
+@video_golden_app.command("decide")
+def video_golden_decide(comparison_id: str, choice: str = typer.Argument(..., help="a, b or same")) -> None:
+    side = {"a": "left", "b": "right", "same": "same"}.get(choice.lower(), choice)
+    out = _vid_call("POST", f"/api/video/golden/comparisons/{comparison_id}/decide", {"choice": side})
+    console.print(f"You picked {out['picked']} (the new render was {'A' if out['new_side'] == 'left' else 'B'}).",
+                  markup=False)
+
+
+@video_edit_app.command("style-study")
+def video_edit_style_study(project_id: str, status: bool = typer.Option(False, "--status", help="Only show the last study")) -> None:
+    """Study the style of a video you like; the notes come to /proposals for review."""
+    if status:
+        job = _vid_call("GET", f"/api/video/projects/{project_id}/style-study").get("job")
+        console.print(f"Last study: {job['status'] if job else 'none'}"
+                      + (f" ({job.get('error_reason')})" if job and job.get("error_reason") else ""), markup=False)
+        return
+    job = _vid_call("POST", f"/api/video/projects/{project_id}/style-study")["job"]
+    console.print(f"Study {job['id']} is {job['status']}; review the notes with: agntspace proposals list", markup=False)
+
+
+video_script_app = typer.Typer(help="The script of a video: drafted from your notes, edited by you, aligned to the recording.")
+video_edit_app.add_typer(video_script_app, name="script")
+
+
+@video_script_app.command("show")
+def video_script_show(project_id: str) -> None:
+    """The latest script, which beats were said, and the chapters it gives."""
+    v = _vid_call("GET", f"/api/video/projects/{project_id}/script")
+    s = v.get("script")
+    if not s:
+        console.print("No script yet; draft one with: agntspace video-edit script draft", markup=False)
+        return
+    console.print(f"{s['title']} (version {s['version']} of {v.get('versions')}, by {s['author']})", markup=False)
+    aligned = v.get("aligned") or []
+    for i, b in enumerate(s["beats"]):
+        said = ""
+        if aligned:
+            said = f" [said at {_vid_ms(aligned[i].get('start_ms'))}]" if aligned[i]["said"] else " [not said]"
+        console.print(f"{i + 1}. ({b['section']}) {b['narration']}{said}", markup=False, soft_wrap=True)
+        if b.get("visual"):
+            console.print(f"     visual: {b['visual']}", markup=False, soft_wrap=True)
+    for c in (v.get("metadata") or {}).get("chapters") or []:
+        console.print(f"chapter {_vid_ms(c['at_ms'])} {c['title']}", markup=False)
+
+
+@video_script_app.command("draft")
+def video_script_draft(
+    project_id: str,
+    note: list[str] = typer.Option([], "--note", help="A vault path to a note (repeatable)"),
+    brief: str = typer.Option("", "--brief", help="What the video is about"),
+    seconds: int = typer.Option(120, "--seconds"),
+) -> None:
+    """Ask the agent for a script from your notes."""
+    job = _vid_call("POST", f"/api/video/projects/{project_id}/script-draft",
+                    {"sources": list(note), "brief": brief, "target_seconds": seconds})["job"]
+    console.print(f"Draft {job['id']} is {job['status']}; read it with: agntspace video-edit script show {project_id}",
+                  markup=False)
+
+
+@video_script_app.command("save")
+def video_script_save(project_id: str, file: Path = typer.Argument(..., help="A JSON file with title, description, outline, beats")) -> None:
+    """Save your version of the script from a JSON file."""
+    import json as _json
+
+    data = _json.loads(file.read_text(encoding="utf-8"))
+    out = _vid_call("PUT", f"/api/video/projects/{project_id}/script", data)
+    console.print(f"Saved version {out['version']}", markup=False)
+
+
+@video_edit_app.command("narrate")
+def video_edit_narrate(project_id: str) -> None:
+    """Make a video without a camera: the script is narrated over a background and prepared like a recording."""
+    job = _vid_call("POST", f"/api/video/projects/{project_id}/narrate")["job"]
+    console.print(f"Narration {job['id']} is {job['status']}; then ask for visuals as for any recording.", markup=False)
+
+
+@video_edit_app.command("music")
+def video_edit_music(project_id: str, asset: str = typer.Argument("", help="A music asset id; 'none' removes the music; empty shows it"),
+                     gain: float = typer.Option(-18.0, "--gain", help="Level in dB")) -> None:
+    """Show, set or remove the music under the voice (add a file with `video-edit assets add FILE --kind music`)."""
+    edit = _vid_call("GET", f"/api/video/projects/{project_id}/edit")
+    audio = (edit.get("document") or {}).get("audio") or {}
+    if not asset:
+        m = audio.get("music")
+        console.print(f"Music: {m['asset']} at {m['gain_db']} dB" if m else "No music", markup=False)
+        for s in audio.get("sfx") or []:
+            console.print(f"  effect {s['id']}: {s['sound']} at word {s['word']}", markup=False)
+        return
+    op = {"op": "set_music", "asset": None if asset.lower() == "none" else asset, "gain_db": gain}
+    e = _vid_call("POST", f"/api/video/projects/{project_id}/edit/ops", {"base_revision": edit.get("head_revision"), "ops": [op]})
+    console.print(f"Music set (revision {e.get('head_revision')})", markup=False)
+
+
+@video_edit_app.command("sfx")
+def video_edit_sfx(project_id: str, sound: str = typer.Argument(..., help="A sound effect name, or the id of one to remove"),
+                   word: int = typer.Option(None, "--word", help="The word it plays on (add)"),
+                   remove: bool = typer.Option(False, "--remove", help="Remove the effect with this id")) -> None:
+    """Add a sound effect on a word, or remove one."""
+    edit = _vid_call("GET", f"/api/video/projects/{project_id}/edit")
+    if remove:
+        op = {"op": "remove_sfx", "sfx_id": sound}
+    else:
+        if word is None:
+            names = ", ".join((edit.get("hand_edits") or {}).get("sound_effects") or [])
+            console.print(f"Give --word. Effects: {names}", markup=False)
+            raise typer.Exit(1)
+        op = {"op": "add_sfx", "sound": sound, "word": word}
+    e = _vid_call("POST", f"/api/video/projects/{project_id}/edit/ops", {"base_revision": edit.get("head_revision"), "ops": [op]})
+    console.print(f"Done (revision {e.get('head_revision')})", markup=False)
+
+
+@video_edit_app.command("generate")
+def video_edit_generate(
+    project_id: str,
+    prompt: str = typer.Argument("", help="What to generate; empty lists the providers"),
+    provider: str = typer.Option("", "--provider"),
+    yes: bool = typer.Option(False, "--yes", help="Confirm the cost without asking"),
+) -> None:
+    """Generate an image for a video with a provider you set up (asks first, shows the estimated cost)."""
+    items = _vid_call("GET", "/api/video/generation/providers").get("items") or []
+    if not prompt:
+        for p in items:
+            state = "ready" if p["available"] else ("add a key in Settings" if p["why"] == "no_key" else "not supported")
+            console.print(f"{p['id']}  {p['kind']}  {p['model']}  ~${p['cost_per_item_usd']}  ({state})", markup=False)
+        return
+    usable = [p for p in items if p["available"] and (not provider or p["id"] == provider)]
+    if not usable:
+        console.print("No provider is set up; add a key in Settings (see: agntspace video-edit generate PROJECT).", markup=False)
+        raise typer.Exit(1)
+    p = usable[0]
+    if not yes and not typer.confirm(f"Send the description to {p['title']} ({p['model']}), about ${p['cost_per_item_usd']}?"):
+        raise typer.Exit(0)
+    import httpx
+
+    resp = httpx.post(f"{_get_base_url()}/api/video/projects/{project_id}/generate",
+                      json={"provider": p["id"], "prompt": prompt, "kind": "image"}, timeout=180, verify=_http_verify(),
+                      headers={**_auth_headers(), "X-Contract-Confirmed": "true"})
+    if resp.status_code >= 400:
+        console.print(f"Refused: {resp.text[:400]}", markup=False, soft_wrap=True)
+        raise typer.Exit(1)
+    a = resp.json()
+    console.print(f"Added {a['id']} ({a['name']}), labelled as generated", markup=False)
+
+
+@video_review_app.command("list")
+def video_review_list(project_id: str) -> None:
+    """The comments on the edit, their targets, results and the last request."""
+    _vid_print_review(_vid_call("GET", f"/api/video/projects/{project_id}/review"))
+
+
+@video_review_app.command("add")
+def video_review_add(
+    project_id: str,
+    text: str,
+    at_ms: int = typer.Option(..., "--at-ms", help="The moment, in the recording's milliseconds"),
+    x: float = typer.Option(None, "--x", help="Spot across the picture, 0..1"),
+    y: float = typer.Option(None, "--y", help="Spot down the picture, 0..1"),
+) -> None:
+    """Pin a comment at a moment (and optionally a spot)."""
+    c = _vid_call("POST", f"/api/video/projects/{project_id}/review/comments",
+                  {"time_ms": at_ms, "x": x, "y": y, "body": text})
+    console.print(f"{c['id']}: about {c['target_kind']} {c.get('target_label') or ''}", markup=False)
+
+
+@video_review_app.command("target")
+def video_review_target(project_id: str, comment_id: str, kind: str,
+                        target_id: str = typer.Argument("", help="The item id; empty for captions or footage")) -> None:
+    """Say what a comment is really about (one of the candidates `list` shows)."""
+    c = _vid_call("PATCH", f"/api/video/projects/{project_id}/review/comments/{comment_id}",
+                  {"target_kind": kind, "target_id": target_id or None})
+    console.print(f"{c['id']}: about {c['target_kind']} {c.get('target_id') or ''}", markup=False)
+
+
+@video_review_app.command("delete")
+def video_review_delete(project_id: str, comment_id: str) -> None:
+    """Delete a comment that has not been sent."""
+    _vid_call("DELETE", f"/api/video/projects/{project_id}/review/comments/{comment_id}")
+    console.print(f"Deleted {comment_id}.", markup=False)
+
+
+@video_review_app.command("send")
+def video_review_send(project_id: str) -> None:
+    """Send the open comments to the editor as one request."""
+    out = _vid_call("POST", f"/api/video/projects/{project_id}/review/send")
+    left = f"; {out['left_open']} left open (over the per-request limit)" if out.get("left_open") else ""
+    console.print(f"Sent {out['sent']} comment(s) to the editor{left}. Follow it with: "
+                  f"agntspace video-edit review list {project_id}", markup=False)
 video_brand_app = typer.Typer(help="Read or change the brand kit every visual uses (colours, fonts, motion, tone).")
 video_edit_app.add_typer(video_brand_app, name="brand")
 
@@ -18766,8 +19346,12 @@ def video_overlay_set(
     param: list[str] = typer.Option([], "--param", help="name=value; replaces all params when given"),
     lead_ms: int = typer.Option(None, "--lead-ms"),
     hold_ms: int = typer.Option(None, "--hold-ms"),
+    x: float = typer.Option(None, "--x", help="Move sideways, as a share of the picture (-0.45..0.45)"),
+    y: float = typer.Option(None, "--y", help="Move up or down, as a share of the picture (-0.45..0.45)"),
+    scale: float = typer.Option(None, "--scale", help="Size as a multiple of the template's (e.g. 0.8)"),
+    reset_position: bool = typer.Option(False, "--reset-position", help="Back to the template's own place and size"),
 ) -> None:
-    """Change a visual's template, text, words or timing."""
+    """Change a visual's template, text, words, timing, place or size."""
     edit = _vid_call("GET", f"/api/video/projects/{project_id}/edit")
     current = next((o for o in edit.get("overlays") or [] if o["id"] == overlay_id), None)
     if current is None:
@@ -18781,6 +19365,12 @@ def video_overlay_set(
     for key, value in (("start_word", start_word), ("end_word", end_word), ("lead_ms", lead_ms), ("hold_ms", hold_ms)):
         if value is not None:
             op[key] = value
+    if reset_position:
+        op["transform"] = None
+    elif x is not None or y is not None or scale is not None:
+        have = current.get("transform") or {"x": 0.0, "y": 0.0, "scale": 1.0}
+        op["transform"] = {"x": have["x"] if x is None else x, "y": have["y"] if y is None else y,
+                           "scale": have["scale"] if scale is None else scale}
     _vid_print_overlays(_vid_call("POST", f"/api/video/projects/{project_id}/edit/ops",
                                   {"base_revision": edit.get("head_revision"), "ops": [op]}))
 
@@ -19022,6 +19612,71 @@ def video_privacy_keep(project_id: str, finding_id: str) -> None:
     """Keep a finding: this text may be shown; it is not asked again in this project."""
     out = _vid_call("POST", f"/api/video/projects/{project_id}/privacy-review/findings/{finding_id}/decide", {"action": "keep"})
     _vid_print_privacy(out.get("review") or {})
+
+
+video_quality_app = typer.Typer(help="The quality gate: check a draft before you watch it, read what was measured, dismiss a finding.")
+video_edit_app.add_typer(video_quality_app, name="quality")
+
+
+def _vid_print_quality(view: dict) -> None:
+    counts = view.get("counts") or {}
+    run = view.get("run") or {}
+    console.print(f"Quality gate: {view.get('state')} ({counts.get('fail', 0)} to fix, {counts.get('warn', 0)} to look at, "
+                  f"{counts.get('dismissed', 0)} dismissed)"
+                  + (f", checked revision {run.get('revision')}" if run else ""), markup=False)
+    job = view.get("job") or {}
+    if view.get("state") == "failed" and job.get("cause"):
+        console.print(f"  {job['cause']}", markup=False, soft_wrap=True)
+        _print_failure(job)
+    for f in view.get("findings") or []:
+        mark = "dismissed" if f.get("dismissed") else f.get("severity")
+        console.print(f"  {f['id']}  {mark:<9} {f['rule']:<16} {_vid_ms(f.get('at_ms'))}  {f.get('item_id') or '-':<12} "
+                      f"{f.get('detail')}", markup=False, soft_wrap=True)
+    statement = run.get("statement") or {}
+    for key, label in (("measured", "Measured"), ("looked_at", "Only looked at"), ("not_checked", "Not checked")):
+        rows = statement.get(key) or []
+        if rows:
+            names = ", ".join(r["rule"] + (f" ({r['why']})" if r.get("why") else "") for r in rows)
+            console.print(f"  {label}: {names}", markup=False, soft_wrap=True)
+
+
+@video_quality_app.command("run")
+def video_quality_run(project_id: str) -> None:
+    """Check the current draft (keyframes, contrast on the footage, facts with an origin)."""
+    job = _vid_call("POST", f"/api/video/projects/{project_id}/quality").get("job") or {}
+    console.print(f"Quality check started: job {job.get('id')} (follow with: agntspace video-edit quality show {project_id})",
+                  markup=False)
+
+
+@video_quality_app.command("show")
+def video_quality_show(project_id: str) -> None:
+    """The gate's state, every finding, and what was measured, looked at, or not checked."""
+    _vid_print_quality(_vid_call("GET", f"/api/video/projects/{project_id}/quality"))
+
+
+@video_quality_app.command("dismiss")
+def video_quality_dismiss(project_id: str, finding_id: str,
+                          reason: str = typer.Option("", "--reason", help="Why it is wrong or does not matter here.")) -> None:
+    """Dismiss a finding; the same rule is not raised again on the same, unchanged item."""
+    out = _vid_call("POST", f"/api/video/projects/{project_id}/quality/findings/{finding_id}/dismiss", {"reason": reason})
+    _vid_print_quality(out.get("quality") or {})
+
+
+@video_quality_app.command("restore")
+def video_quality_restore(project_id: str, finding_id: str) -> None:
+    """Bring a dismissed finding back."""
+    out = _vid_call("POST", f"/api/video/projects/{project_id}/quality/findings/{finding_id}/restore")
+    _vid_print_quality(out.get("quality") or {})
+
+
+@video_quality_app.command("rules")
+def video_quality_rules() -> None:
+    """The craft rulebook: each rule, how it is checked, and where it comes from."""
+    page = _vid_call("GET", "/api/video/quality/rules")
+    for r in page.get("items") or []:
+        console.print(f"  {r['id']:<16} {r['check']:<7} {r['severity']:<5} {r['title']}  [{r['source']}]",
+                      markup=False, soft_wrap=True)
+    console.print(f"{page.get('total', 0)} rules", markup=False)
 
 
 # ─── wiki attachments and files (Rule 8 CLI parity, 2026-11-22) ────────────

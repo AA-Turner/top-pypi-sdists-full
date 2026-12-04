@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from probe.integrations._live import to_pass_mark
+from probe.integrations._rl_owner import HookGuard
 from probe.integrations.miles.samples.events import get_event_recorder
 from probe.integrations.miles.samples.harbor_keys import HARBOR_KEYS
 from probe.integrations.miles.samples.mapping import (
@@ -42,6 +43,10 @@ FULLY_ASYNC_DROPS = {
 #: The stock dynamic filter's reasons (`filter_hub/common_filters.py:86,92,108`) as drop reasons.
 _FILTER_REASONS = {"group_has_aborted": "aborted", "group_has_missing_reward": "invalid_reward"}
 _FILTER_NAME = re.compile(r"[^A-Za-z0-9_.\-]+")
+#: A sample Probe could not map, as its step's seal counts it: a named filter's reason, which every server takes.
+UNMAPPED = "filter:probe_unmapped"
+#: The sample hooks' guard: a sample it cannot map warns once and is counted on `run.losses`.
+GUARD = HookGuard("Miles")
 
 
 def make_quiet_type(parse: Callable[[str], Any], expected: str) -> Callable[[str], Any]:
@@ -96,18 +101,23 @@ class RolloutCapture:
             dropped, self._dropped = self._dropped, None
         kept = {_get_identity(sample) for sample in samples}
         gpu = _make_gpu_binding(args)
+        GUARD.bind(writer)
         parts, groups = _build_parts(samples, rollout_id, config, is_async=is_async, gpu=gpu)
+        given = len(samples)
         drop_groups = [g for g in dropped or () if not any(_get_identity(s) in kept for s in _iter_samples(g))]
         for group in drop_groups:
-            reason = derive_drop_reason(list(_iter_samples(group)), args)
-            more_parts, more_groups = _build_parts(list(_iter_samples(group)), rollout_id, config,
+            members = list(_iter_samples(group))
+            reason = derive_drop_reason(members, args)
+            more_parts, more_groups = _build_parts(members, rollout_id, config,
                                                    is_async=is_async, drop_reason=reason, gpu=gpu)
             parts += more_parts
+            given += len(members)
             groups.update(more_groups)
         writer.log(parts, step=rollout_id)
         gpu.send(writer)
         writer.log_groups(_to_group_items(groups, args))
-        writer.seal(rollout_id, dropped=read_drop_counts(extra_metrics, has_stored_drops=dropped is not None))
+        drops = read_drop_counts(extra_metrics, has_stored_drops=dropped is not None)
+        writer.seal(rollout_id, dropped=add_unmapped(drops, given - len(parts)))
         _end_live_tries(samples, args)
 
     def log_eval(self, rollout_id: int, args: Any, data: Mapping) -> None:
@@ -129,9 +139,10 @@ class RolloutCapture:
                 group = f"eval:{rollout_id}:{call}:{name}:{getattr(sample, 'group_index', position)}"
                 parts.append(_build_one(sample, key, "eval", rollout_id, config, scheduled=rollout_id, group=group,
                                         gpu=gpu))
+        GUARD.bind(writer)
         writer.log([part for part in parts if part is not None], step=rollout_id)
         gpu.send(writer)
-        writer.seal(rollout_id)
+        writer.seal(rollout_id, dropped=add_unmapped({}, parts.count(None)))
         _end_live_tries([sample for entry in (data or {}).values() if isinstance(entry, Mapping)
                          for sample in _iter_samples(entry.get("samples") or [])], args)  # fmt: skip
 
@@ -177,6 +188,13 @@ def read_drop_counts(metrics: Mapping | None, *, has_stored_drops: bool) -> dict
             continue
         counts[reason] = counts.get(reason, 0) + int(value)
     return counts
+
+
+def add_unmapped(drops: dict[str, int], count: int) -> dict[str, int]:
+    """``drops`` plus the samples Probe could not map (`UNMAPPED`): capture then names them, never reads complete."""
+    if count > 0:
+        drops[UNMAPPED] = drops.get(UNMAPPED, 0) + count
+    return drops
 
 
 def to_drop_reason(filter_reason: str) -> str:
@@ -236,8 +254,8 @@ def _build_one(sample: Any, key: str, split: str, step: int, config: MappingConf
         part = build_generator_part(sample, key=key, split=split, step=step, config=config,
                                     scheduled_step=scheduled, group_key=group, drop_reason=drop_reason,
                                     events=events)
-    except Exception as exc:  # noqa: BLE001 -- one odd sample never costs the rest
-        logger.debug("Probe could not map a Miles sample: %s", exc)
+    except Exception as exc:  # noqa: BLE001 -- one odd sample never costs the rest: warned once, counted (D-11)
+        GUARD.record_failure("a rollout sample (left out, counted in its step's seal)", exc)
         return None
     try:
         gpu.bind(part, sample)

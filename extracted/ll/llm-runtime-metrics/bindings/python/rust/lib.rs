@@ -14,9 +14,9 @@ use performance_metrics_core::{
     AnonymizeConfig as RsAnonymizeConfig, MetricSeriesSnapshot as RsMetricSeriesSnapshot,
     ParquetCompactResult as RsParquetCompactResult, RequestFeatures as RsRequestFeatures,
     RequestMetricsFactory as RsRequestMetricsFactory,
-    RequestMetricsRequest as RsRequestMetricsRequest, RoutedWorkers as RsRoutedWorkers,
-    S3ParquetCompactConfig as RsS3ParquetCompactConfig, ServiceTier as RsServiceTier,
-    compact_s3_parquet_to_local as RsCompactS3ParquetToLocal,
+    RequestMetricsRequest as RsRequestMetricsRequest, RequestOptions as RsRequestOptions,
+    RoutedWorkers as RsRoutedWorkers, S3ParquetCompactConfig as RsS3ParquetCompactConfig,
+    ServiceTier as RsServiceTier, compact_s3_parquet_to_local as RsCompactS3ParquetToLocal,
     hash_b10_request_id as rs_hash_b10_request_id,
 };
 use performance_metrics_core::{encode_samples_as_prometheus_text, flatten_snapshot};
@@ -624,7 +624,7 @@ impl PyRequestMetricsFactory {
         self.inner.request_log_enabled()
     }
 
-    #[pyo3(signature = (input_token_ids, features = 0, session_id = None, service_tier = None, dp_rank = None, b10_request_id = None, org_id = None))]
+    #[pyo3(signature = (input_token_ids, features = 0, session_id = None, service_tier = None, dp_rank = None, b10_request_id = None, org_id = None, user_provided_salt = None))]
     #[allow(clippy::too_many_arguments)]
     fn new_request(
         &self,
@@ -635,6 +635,7 @@ impl PyRequestMetricsFactory {
         dp_rank: Option<i64>,
         b10_request_id: Option<String>,
         org_id: Option<String>,
+        user_provided_salt: Option<String>,
     ) -> PyResult<PyRequestMetricsRequest> {
         let tier = match service_tier.as_deref() {
             Some(value) => Some(
@@ -647,45 +648,26 @@ impl PyRequestMetricsFactory {
             // Values outside 0..=31 (negative, >= 32) normalize to None.
             _ => None,
         };
-        // Fast path: when logging is disabled, just get the length without copying.
-        // shortcut: a request that lands in the instant logging turns on can take
-        // this path and be logged without input hashes; fine for an operator toggle.
-        if !self.inner.request_log_enabled() {
-            // this branch is around 100-200x faster for 50k tokens
-            // since we don't need to create a rust vec to get len() if log is disabled
-            let count = extract_length(input_token_ids)?;
-            return Ok(PyRequestMetricsRequest {
-                inner: self
-                    .inner
-                    .new_request_labeled(
-                        None,
-                        count,
-                        RsRequestFeatures::from(features),
-                        session_id.as_deref(),
-                        b10_request_id.as_deref(),
-                        tier,
-                        dp_rank,
-                        org_id.as_deref(),
-                    )
-                    .map_err(|e| PyValueError::new_err(e.to_string()))?,
-            });
-        }
-
-        // Full path: extract and copy tokens for hashing
-        let input_token_ids = extract_list_or_numpy_u32(input_token_ids)?;
+        // Without recording, get the length without copying the tokens.
+        let (tokens, input_token_count) = if self.inner.request_log_enabled() {
+            (Some(extract_list_or_numpy_u32(input_token_ids)?), 0)
+        } else {
+            (None, extract_length(input_token_ids)?)
+        };
         Ok(PyRequestMetricsRequest {
             inner: self
                 .inner
-                .new_request_labeled(
-                    Some(input_token_ids.as_slice()),
-                    input_token_ids.len(),
-                    RsRequestFeatures::from(features),
-                    session_id.as_deref(),
-                    b10_request_id.as_deref(),
-                    tier,
+                .new_request(RsRequestOptions {
+                    input_token_ids: tokens.as_deref(),
+                    input_token_count,
+                    features: RsRequestFeatures::from(features),
+                    provided_session_id: session_id.as_deref(),
+                    b10_request_id: b10_request_id.as_deref(),
+                    service_tier: tier,
                     dp_rank,
-                    org_id.as_deref(),
-                )
+                    org_id: org_id.as_deref(),
+                    user_provided_salt: user_provided_salt.as_deref(),
+                })
                 .map_err(|e| PyValueError::new_err(e.to_string()))?,
         })
     }
@@ -1050,7 +1032,7 @@ mod tests {
     use super::*;
     use performance_metrics_core::{
         __private::RequestMetricsOptions as RsRequestMetricsOptions,
-        RequestMetricsFactory as RsRequestMetricsFactory,
+        RequestMetricsFactory as RsRequestMetricsFactory, RequestOptions as RsRequestOptions,
     };
     use std::collections::{HashMap, HashSet};
 
@@ -1058,16 +1040,10 @@ mod tests {
     fn request_metrics_factory_exports_under_10k_series() {
         let factory = RsRequestMetricsFactory::new(RsRequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RsRequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RsRequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         req.success();
@@ -1092,19 +1068,18 @@ mod tests {
     fn request_metrics_feature_exports_use_feature_label() {
         let factory = RsRequestMetricsFactory::new(RsRequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RsRequestFeatures::TOOLS | RsRequestFeatures::IMAGE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RsRequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                features: RsRequestFeatures::TOOLS | RsRequestFeatures::IMAGE,
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         req.record_tokens(&[13], None, true, None);
+        req.success();
+
+        let mut req = factory.new_request(RsRequestOptions::default()).unwrap();
+        req.record_tokens(&[10], None, true, None);
         req.success();
 
         let mut base_labels = HashMap::new();

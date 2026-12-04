@@ -7,6 +7,7 @@ import mimetypes
 import os
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -91,6 +92,8 @@ class Attachment:
     future: Future | None = None
     #: A temp file holding attached text, deleted once its upload ends.
     temp_path: str | None = None
+    #: Hands an upload canceled in the queue to the outbox (S3); True once the outbox holds its own copy.
+    queue: Callable[[], bool] | None = None
     _started: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def mark_started(self) -> None:
@@ -101,9 +104,9 @@ class Attachment:
     def wait(self, timeout: float = UPLOAD_TIMEOUT_S, queue_timeout: float | None = None) -> dict | None:
         """The `TrialFile` (plus `is_log`), waiting at most ``timeout`` seconds after the upload STARTED (a busy pool
         never fails a file that is only queued), and at most ``queue_timeout`` (default `get_upload_queue_timeout`)
-        after the attach for it to start. A file past either is canceled where it has not started; one already
-        running finishes later, stored under its rollout's name and span, and still counts as failed here (DESIGN.md
-        "Rollout capture")."""
+        after the attach for it to start. A file past either is canceled where it has not started, and goes through the
+        outbox instead (S3); one already running finishes later, stored under its rollout's name and span. Either still
+        counts as failed here (DESIGN.md "Rollout capture")."""
         future = self.future
         if future is None:
             return None
@@ -121,8 +124,9 @@ class Attachment:
         return self.to_file(row)
 
     def _cancel(self) -> None:
-        """Cancel an upload that has not started (its temp file goes too; a running one cleans up after itself)."""
-        if self.future is not None and self.future.cancel():
+        """Cancel an upload that has not started and hand it to the outbox (`queue`, S3); its temp file goes once the
+        outbox holds its own copy (a running one cleans up after itself)."""
+        if self.future is not None and self.future.cancel() and (self.queue is None or self.queue()):
             self.delete_temp()
 
     def to_file(self, row: Any) -> dict | None:

@@ -27,6 +27,7 @@ from datacontract.config.variables import VariableError, contains_variables, res
 from datacontract.engines.checks.check_spec import (
     METADATA_METRICS,
     CheckSpec,
+    Comparison,
     Hop,
     MetricType,
     Op,
@@ -59,6 +60,7 @@ _FILE_SERVER_TYPES = {"local", "s3", "gcs", "azure"}
 _NESTED_CHECK_SERVER_TYPES = {
     "dataframe",
     "databricks",
+    "dremio",
     "duckdb",
     "iceberg",
     "kafka",
@@ -118,35 +120,41 @@ def _implied_type(prop: SchemaProperty) -> str | None:
 def _iter_property_paths(
     properties: list[SchemaProperty] | None,
     steps: tuple[str | Hop, ...] = (),
+    tags: tuple[str, ...] = (),
 ):
-    """Yield ``(field, path, property, nested)`` for every property, descending into objects, array items and maps.
+    """Yield ``(field, path, property, nested, tags)`` for every property, descending into objects, array items and
+    maps.
 
-    ``field`` is the property's name as text, ``path`` the steps it is made of.
+    ``field`` is the property's name as text, ``path`` the steps it is made of, and ``tags`` the ODCS tags of the
+    property and of the properties it sits in.
     """
     for prop in properties or []:
         path = (*steps, prop.physicalName or prop.name)
-        yield path_text(path), path, prop, bool(steps)
-        yield from _iter_nested_paths(prop, path)
+        prop_tags = (*tags, *(prop.tags or []))
+        yield path_text(path), path, prop, bool(steps), prop_tags
+        yield from _iter_nested_paths(prop, path, prop_tags)
 
 
-def _iter_nested_paths(prop: SchemaProperty, path: tuple[str | Hop, ...]):
+def _iter_nested_paths(prop: SchemaProperty, path: tuple[str | Hop, ...], tags: tuple[str, ...]):
     prop_type = _property_type(prop)
     if prop_type == "array" and prop.items is not None:
         # The executor turns the array hop into a predicate over the elements
         # instead of a column lookup.
         items = prop.items
         items_path = (*path, Hop.ITEMS)
+        items_tags = (*tags, *(items.tags or []))
         if items.logicalType or items.physicalType or items.properties or _constrains_values(items):
-            yield path_text(items_path), items_path, items, True
-        yield from _iter_nested_paths(items, items_path)
+            yield path_text(items_path), items_path, items, True, items_tags
+        yield from _iter_nested_paths(items, items_path, items_tags)
     elif prop_type == "map":
         for hop, definition in ((Hop.KEY, get_map_key(prop)), (Hop.VALUE, get_map_value(prop))):
             if definition is not None:
                 hop_path = (*path, hop)
-                yield path_text(hop_path), hop_path, definition, True
-                yield from _iter_nested_paths(definition, hop_path)
+                hop_tags = (*tags, *(definition.tags or []))
+                yield path_text(hop_path), hop_path, definition, True, hop_tags
+                yield from _iter_nested_paths(definition, hop_path, hop_tags)
     elif prop.properties and prop_type in ("object", None):
-        yield from _iter_property_paths(prop.properties, path)
+        yield from _iter_property_paths(prop.properties, path, tags)
 
 
 def _constrains_values(prop: SchemaProperty) -> bool:
@@ -171,29 +179,29 @@ def is_percent_unit(quality: DataQuality) -> bool:
 
 
 def to_threshold(quality: DataQuality) -> Optional[Threshold]:
-    if quality.mustBe is not None:
-        return Threshold(Op.EQ, quality.mustBe)
-    if quality.mustNotBe is not None:
-        return Threshold(Op.NE, quality.mustNotBe)
-    if quality.mustBeGreaterThan is not None:
-        return Threshold(Op.GT, quality.mustBeGreaterThan)
-    if quality.mustBeGreaterOrEqualTo is not None:
-        return Threshold(Op.GE, quality.mustBeGreaterOrEqualTo)
-    if quality.mustBeLessThan is not None:
-        return Threshold(Op.LT, quality.mustBeLessThan)
-    if quality.mustBeLessOrEqualTo is not None:
-        return Threshold(Op.LE, quality.mustBeLessOrEqualTo)
+    comparisons = [
+        Comparison(op, value)
+        for op, value in (
+            (Op.EQ, quality.mustBe),
+            (Op.NE, quality.mustNotBe),
+            (Op.GT, quality.mustBeGreaterThan),
+            (Op.GE, quality.mustBeGreaterOrEqualTo),
+            (Op.LT, quality.mustBeLessThan),
+            (Op.LE, quality.mustBeLessOrEqualTo),
+        )
+        if value is not None
+    ]
     if quality.mustBeBetween is not None:
         if len(quality.mustBeBetween) != 2:
             logger.warning(f"Quality check has invalid mustBeBetween (need 2 values): {quality.mustBeBetween}")
             return None
-        return Threshold(Op.BETWEEN, quality.mustBeBetween[0], quality.mustBeBetween[1])
+        comparisons.append(Comparison(Op.BETWEEN, quality.mustBeBetween[0], quality.mustBeBetween[1]))
     if quality.mustNotBeBetween is not None:
         if len(quality.mustNotBeBetween) != 2:
             logger.warning(f"Quality check has invalid mustNotBeBetween (need 2 values): {quality.mustNotBeBetween}")
             return None
-        return Threshold(Op.NOT_BETWEEN, quality.mustNotBeBetween[0], quality.mustNotBeBetween[1])
-    return None
+        comparisons.append(Comparison(Op.NOT_BETWEEN, quality.mustNotBeBetween[0], quality.mustNotBeBetween[1]))
+    return Threshold(comparisons) if comparisons else None
 
 
 def prepare_query(
@@ -237,6 +245,10 @@ def prepare_query(
         if dialect == "snowflake" and isinstance(name, tuple):
             # Snowflake reaches into a column's value with `:`; a dot would name a table's column
             return parts[0] + "".join(f":{part}" for part in parts[1:])
+        if dialect == "dremio" and isinstance(name, tuple):
+            # Without a table alias, Dremio reads `customer.email` as the column email of a table customer
+            fields = [part for part in steps[1:] if isinstance(part, str)]
+            return parts[0] + "".join(f"[{exp.Literal.string(field).sql(dialect=dialect)}]" for field in fields)
         return ".".join(parts)
 
     if instance is not None:
@@ -322,11 +334,11 @@ def _to_schema_checks(
                 model=model,
                 field=None,
                 metric=MetricType.ROW_COUNT,
-                threshold=Threshold(Op.GT, 0),
+                threshold=Threshold([Comparison(Op.GT, 0)]),
             )
         )
 
-    for field, path, prop, nested in _iter_property_paths(properties):
+    for field, path, prop, nested, prop_tags in _iter_property_paths(properties):
         first_check = len(checks)
         # ODCS physicalName is the real column; mirror to_schema_name at field level.
 
@@ -358,7 +370,7 @@ def _to_schema_checks(
                     field=field,
                     metric=MetricType.CUSTOM_SQL,
                     query=f"SELECT count(*) FROM {type_errors} WHERE field = {sql_literal(field, 'duckdb')}",
-                    threshold=Threshold(Op.EQ, 0),
+                    threshold=Threshold([Comparison(Op.EQ, 0)]),
                 )
             )
 
@@ -418,7 +430,7 @@ def _to_schema_checks(
                     model,
                     field,
                     "field_required",
-                    Threshold(Op.EQ, 0),
+                    Threshold([Comparison(Op.EQ, 0)]),
                     name=f"Check that field {field} has no missing values",
                     category="schema",
                 )
@@ -429,7 +441,7 @@ def _to_schema_checks(
                     model,
                     field,
                     "field_unique",
-                    Threshold(Op.EQ, 0),
+                    Threshold([Comparison(Op.EQ, 0)]),
                     name=f"Check that unique field {field} has no duplicate values",
                     category="schema",
                 )
@@ -443,7 +455,7 @@ def _to_schema_checks(
                         model,
                         field,
                         "field_primary_key_required",
-                        Threshold(Op.EQ, 0),
+                        Threshold([Comparison(Op.EQ, 0)]),
                         name=f"Check that primary key field {field} has no missing values",
                         category="schema",
                     )
@@ -454,7 +466,7 @@ def _to_schema_checks(
                         model,
                         field,
                         "field_primary_key_unique",
-                        Threshold(Op.EQ, 0),
+                        Threshold([Comparison(Op.EQ, 0)]),
                         name=f"Check that primary key field {field} has no duplicate values",
                         category="schema",
                     )
@@ -618,6 +630,7 @@ def _to_schema_checks(
         for check in checks[first_check:]:
             check.path = path
             check.value_type = prop_type
+            check.scope_tags = list(prop_tags)
             if check.preset_result == "warning":
                 # An unrunnable rule keeps its own, more specific reason.
                 continue
@@ -668,7 +681,7 @@ def _to_schema_checks(
                 model=model,
                 field=None,
                 metric=MetricType.DUPLICATE_COUNT,
-                threshold=Threshold(Op.EQ, 0),
+                threshold=Threshold([Comparison(Op.EQ, 0)]),
                 columns=primary_key_fields,
             )
         )
@@ -676,6 +689,8 @@ def _to_schema_checks(
     if schema_object.quality:
         checks.extend(_quality_checks(model, None, schema_object.quality, server, variables, custom_quality_checks))
 
+    for check in checks:
+        check.scope_tags = [*(schema_object.tags or []), *(check.scope_tags or [])] or None
     return checks
 
 
@@ -705,6 +720,10 @@ def _relationship_checks(
             return None if prop is None else prop.physicalName or prop.name
 
         columns = [physical(properties, name) for name in source_names]
+        scope_tags = [
+            *(schema_object.tags or []),
+            *(tag for prop in properties if prop.name in source_names for tag in prop.tags or []),
+        ] or None
         referenced = [
             physical(target_schema.properties, part[-1])
             if target_schema is not None and part[0] == target_schema.name
@@ -738,6 +757,7 @@ def _relationship_checks(
                     metric=MetricType.UNSUPPORTED,
                     preset_result="warning",
                     preset_reason=f"The relationship from {label} to {target_label} is not checked: {cause}.",
+                    scope_tags=scope_tags,
                 )
             )
             continue
@@ -759,10 +779,11 @@ def _relationship_checks(
                 model=model,
                 field=columns[0] if len(columns) == 1 else None,
                 metric=MetricType.MISSING_REFERENCE_COUNT,
-                threshold=Threshold(Op.EQ, 0),
+                threshold=Threshold([Comparison(Op.EQ, 0)]),
                 columns=columns,
                 referenced_model=referenced_model,
                 referenced_columns=referenced,
+                scope_tags=scope_tags,
             )
         )
     return checks
@@ -837,7 +858,7 @@ def _invalid_count_check(
         model=model,
         field=field,
         metric=MetricType.INVALID_COUNT,
-        threshold=threshold or Threshold(Op.EQ, 0),
+        threshold=threshold or Threshold([Comparison(Op.EQ, 0)]),
         threshold_is_percent=threshold_is_percent,
         severity=severity,
         dimension=dimension,
@@ -850,7 +871,7 @@ def _row_count_check(model, threshold: Threshold, severity=None, dimension=None)
         key=f"{model}__row_count",
         category="quality",
         type="row_count",
-        name=f"Check that model {model} has row_count {threshold.describe()}",
+        name=f"Check that model {model} has {threshold.describe('row_count')}",
         model=model,
         field=None,
         metric=MetricType.ROW_COUNT,
@@ -1128,6 +1149,7 @@ def _quality_metric_check(model, field, quality: DataQuality, threshold: Thresho
     severity = quality.severity
     dimension = quality.dimension
     is_percent = is_percent_unit(quality)
+    unit = "%" if is_percent else ""
 
     if metric == "rowCount":
         return [_row_count_check(model, threshold, severity=severity, dimension=dimension)]
@@ -1140,7 +1162,7 @@ def _quality_metric_check(model, field, quality: DataQuality, threshold: Thresho
                     key=f"{model}__model_duplicate_values",
                     category="quality",
                     type="model_duplicate_values",
-                    name=f"Check that model {model} has duplicate_count {threshold.describe()} for columns {col_joined}",
+                    name=f"Check that model {model} has {threshold.describe('duplicate_count')} for columns {col_joined}",
                     model=model,
                     field=None,
                     metric=MetricType.DUPLICATE_COUNT,
@@ -1156,7 +1178,7 @@ def _quality_metric_check(model, field, quality: DataQuality, threshold: Thresho
                 field,
                 "field_duplicate_values",
                 threshold,
-                name=f"Check that field {field} has duplicate_count {threshold.describe()}",
+                name=f"Check that field {field} has {threshold.describe('duplicate_count')}",
                 severity=severity,
                 dimension=dimension,
             )
@@ -1168,7 +1190,7 @@ def _quality_metric_check(model, field, quality: DataQuality, threshold: Thresho
                 field,
                 "field_null_values",
                 threshold,
-                name=f"Check that field {field} has missing_count {threshold.describe()}",
+                name=f"Check that field {field} has {threshold.describe('missing_count', unit)}",
                 threshold_is_percent=is_percent,
                 severity=severity,
                 dimension=dimension,
@@ -1185,7 +1207,7 @@ def _quality_metric_check(model, field, quality: DataQuality, threshold: Thresho
                 model,
                 field,
                 "field_invalid_values",
-                name=f"Check that field {field} has invalid_count {threshold.describe()}",
+                name=f"Check that field {field} has {threshold.describe('invalid_count', unit)}",
                 threshold=threshold,
                 category="quality",
                 valid_values=valid_values,
@@ -1205,7 +1227,7 @@ def _quality_metric_check(model, field, quality: DataQuality, threshold: Thresho
                 field,
                 "field_missing_values",
                 threshold,
-                name=f"Check that field {field} has missing_count {threshold.describe()}",
+                name=f"Check that field {field} has {threshold.describe('missing_count', unit)}",
                 missing_values=missing_values or None,
                 threshold_is_percent=is_percent,
                 severity=severity,

@@ -27,7 +27,11 @@ from ._utils import resolve_repo
 logger = logging.getLogger(__name__)
 
 
-from ._git_history import attach_history_coverage, churn_is_measurable
+from ._git_history import (
+    GitHistoryQueryError, attach_history_coverage, history_coverage,
+    history_coverage_is_complete,
+    history_query_succeeded,
+)
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes, str]:
@@ -62,14 +66,7 @@ def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
         cwd=cwd,
         timeout=60,
     )
-    if rc == 128:
-        # The caller's rev-parse gate already passed, so 128 here is an unborn
-        # branch ("does not have any commits yet"): no churn is the right answer.
-        logger.debug("git log exited 128 in %s (no commits yet)", cwd)
-        return {}
-    if rc != 0:
-        # A failing git is not a repository with no churn; say so.
-        logger.warning("churn unavailable: git log exited %s in %s: %s", rc, cwd, (err or "").strip()[:500])
+    if not history_query_succeeded(cwd, rc, err):
         return {}
     if not out:
         return {}
@@ -103,7 +100,8 @@ def get_hotspots(
         storage_path:    Optional index storage path override.
 
     Returns:
-        ``{repo, top_n, days, hotspots, git_available, _meta}``
+        ``{repo, top_n, days, hotspots, git_available, churn_measurable, _meta}``
+        Incomplete or unknown windows also include body-level ``git_history``.
         Each entry: ``{symbol_id, name, kind, file, line, cyclomatic,
                        max_nesting, param_count, churn, hotspot_score,
                        assessment}``
@@ -129,7 +127,10 @@ def get_hotspots(
         rc_check, _, _ = _run_git(["rev-parse", "--git-dir"], cwd=index.source_root)
         if rc_check == 0:
             git_available = True
-            file_churn = _get_file_churn(index.source_root, days)
+            try:
+                file_churn = _get_file_churn(index.source_root, days)
+            except GitHistoryQueryError as exc:
+                return exc.to_result()
 
     # Normalise file paths: git outputs forward-slash paths; index may use either
     file_churn_norm = {k.replace("\\", "/"): v for k, v in file_churn.items()}
@@ -185,10 +186,12 @@ def get_hotspots(
     # small number and exit status 0, so `hotspot_score` collapses toward
     # complexity alone and the ranking looks plausible while measuring nothing.
     # Measured on this repo at ONE commit: shallow 82.2 (B) vs full 75.5 (C).
-    # `churn_measurable` is the honest gate; `_meta.git_history` names why.
+    # `churn_measurable` is the gate; body-level `git_history` names why.
     churn_measurable = True
+    coverage = None
     if git_available and index.source_root:
-        churn_measurable = churn_is_measurable(index.source_root, days)
+        coverage = history_coverage(index.source_root, days)
+        churn_measurable = history_coverage_is_complete(coverage)
 
     result: dict = {
         "repo": f"{owner}/{name}",
@@ -203,8 +206,8 @@ def get_hotspots(
             "confidence_level": "medium" if churn_measurable else "low",
         },
     }
-    if git_available and index.source_root:
-        attach_history_coverage(result, index.source_root, days)
+    if coverage is not None:
+        attach_history_coverage(result, coverage)
     if note:
         result["note"] = note
     return result

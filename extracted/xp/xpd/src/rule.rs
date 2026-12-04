@@ -1,6 +1,6 @@
 //! One lint rule: an ast-grep rule, plus the settings xpd reads from its `metadata`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -94,6 +94,9 @@ macro_rules! metadata {
 
 metadata! {
     fix: Option<Applicability>,
+    structural_fix: Option<crate::rewrite::StructuralFix> => "structuralFix",
+    rewrite: Option<crate::rewrite::algebra::RewriteSpec> => "rewrite",
+    fix_plan: Option<crate::rewrite::plan::FixPlanSpec> => "fixPlan",
     #[serde(default)]
     fix_imports: Vec<String> => "fixImports",
     /// Several documents can report under the same name while keeping distinct IDs in ast-grep.
@@ -156,6 +159,9 @@ pub(crate) struct Rule {
     pub(crate) config: RuleConfig<SupportLang>,
     /// `None` when the rule has no fix.
     pub(crate) fix: Option<Applicability>,
+    pub(crate) structural_fix: Option<crate::rewrite::StructuralFix>,
+    pub(crate) rewrite: Option<crate::rewrite::algebra::RewriteSpec>,
+    pub(crate) fix_plan: Option<crate::rewrite::plan::FixPlanSpec>,
     pub(crate) fix_imports: Vec<String>,
     /// The first library version the rule applies to.
     pub(crate) since: Option<Version>,
@@ -188,6 +194,8 @@ pub(crate) struct Rule {
     /// From `metadata.frameScript`: the fewest frame statements at the top of a module that
     /// make it a script, which `frames::script_start` counts.
     frame_script: Option<usize>,
+    /// Conservative CNF identifier groups required in source text for this rule to match.
+    pub(crate) required_tokens: &'static [&'static [&'static str]],
 }
 
 /// One entry of a rule's `files:` or `ignores:`, as ast-grep writes it.
@@ -252,9 +260,31 @@ impl Rule {
         number: usize,
     ) -> Result<Self> {
         let metadata = Metadata::read(&config, origin)?;
-        let fix = origin
-            .fix_policy()
-            .resolve(config.fixer.len(), metadata.fix)?;
+        ensure!(
+            metadata.structural_fix.is_none()
+                || (config.language == SupportLang::Python
+                    && config.fixer.is_empty()
+                    && metadata.rewrite.is_none()
+                    && metadata.fix == Some(Applicability::Unsafe)),
+            "metadata.structuralFix requires an unsafe Python fix without a template"
+        );
+        ensure!(
+            metadata.rewrite.is_none()
+                || (config.language == SupportLang::Python
+                    && config.fixer.is_empty()
+                    && metadata.structural_fix.is_none()),
+            "metadata.rewrite requires a Python rule without fix: or metadata.structuralFix"
+        );
+        ensure!(
+            metadata.fix_plan.is_none() || config.language == SupportLang::Python,
+            "metadata.fixPlan works only in Python rules"
+        );
+        let fix = origin.fix_policy().resolve(
+            config.fixer.len()
+                + usize::from(metadata.structural_fix.is_some())
+                + usize::from(metadata.rewrite.is_some()),
+            metadata.fix,
+        )?;
         let python_checks = origin != Origin::Structural && config.language == SupportLang::Python;
         ensure!(
             metadata.fix_imports.is_empty()
@@ -307,6 +337,9 @@ impl Rule {
             declared_id,
             config,
             fix,
+            structural_fix: metadata.structural_fix,
+            rewrite: metadata.rewrite,
+            fix_plan: metadata.fix_plan,
             fix_imports: metadata.fix_imports,
             since: metadata.since,
             until: metadata.until,
@@ -319,6 +352,7 @@ impl Rule {
             style: metadata.style,
             frames,
             frame_script: metadata.frame_script,
+            required_tokens: &[],
         })
     }
 
@@ -348,6 +382,20 @@ impl Rule {
 }
 
 impl Rule {
+    pub(crate) fn matches_tokens(&self, tokens: &HashSet<&str>) -> bool {
+        self.required_tokens
+            .iter()
+            .all(|group| group.iter().any(|token| tokens.contains(token)))
+    }
+
+    pub(crate) fn has_unless_imported(&self) -> bool {
+        self.unless_imported.is_some()
+    }
+
+    pub(crate) fn path_restricted(&self) -> bool {
+        self.files.is_some() || self.ignores.is_some()
+    }
+
     /// Whether the rule runs on the file at `path`, by its `files:` and `ignores:` globs. A glob
     /// matches the path as it was given, so it starts with `**/` to match at any depth.
     pub(crate) fn runs_on(&self, path: &Path) -> bool {
@@ -366,7 +414,7 @@ impl Rule {
         root: &'r Root,
         matches: Vec<NodeMatch<'r, StrDoc<SupportLang>>>,
         disk: Option<&Path>,
-        library: Library<'_>,
+        library: Library<'_, '_>,
     ) -> Vec<NodeMatch<'r, StrDoc<SupportLang>>> {
         if !self.python_checks {
             return matches;

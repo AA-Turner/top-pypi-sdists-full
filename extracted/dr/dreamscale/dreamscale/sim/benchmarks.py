@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.resources import files
 from math import ceil
+from typing import Any
 
 from dreamscale_transport import _catalog_client as catalog
 
 from dreamscale import errors
 from dreamscale.model_names import public_model
 
+from . import isaac_libero, sana_libero, verne_libero
 from .abc_catalog import MODELS as ABC_MODELS
 
 BENCHMARK_LABELS = {"libero": "LIBERO", "robocasa365": "RoboCasa365",
@@ -27,6 +31,35 @@ BENCHMARK_MODELS["abc"] = ABC_MODELS
 LIBERO_MODELS = BENCHMARK_MODELS["libero"]
 LIBERO_SUITES = {"libero_spatial": 10, "libero_object": 10, "libero_goal": 10,
                  "libero_10": 10, "libero_90": 90}
+
+
+@dataclass(frozen=True)
+class LiberoRunner:
+    matches: Callable[[str | None], bool]
+    run: Callable[..., Any]
+    default_mode: str | None = None
+    deployment_camera_views: bool = False
+
+
+_LIBERO_RUNNERS = (
+    LiberoRunner(
+        sana_libero.is_sana_libero, lambda **options: sana_libero.run_sana_libero(**options),
+        default_mode="sync",
+    ),
+    LiberoRunner(
+        verne_libero.is_verne_libero,
+        lambda **options: verne_libero.run_verne_libero(real_time=True, **options),
+    ),
+    LiberoRunner(
+        isaac_libero.is_isaac_libero, lambda **options: isaac_libero.run_isaac_libero(**options),
+        deployment_camera_views=True,
+    ),
+)
+
+
+def libero_runner(model: str | None) -> LiberoRunner | None:
+    """The model's own LIBERO runner, if it doesn't use the shared loop."""
+    return next((runner for runner in _LIBERO_RUNNERS if runner.matches(model)), None)
 
 
 def robocasa_tasks(suite: str) -> list[dict]:

@@ -16,9 +16,10 @@ pub use data::{FastExcelColumn, FastExcelSeries};
 use error::ErrorContext;
 pub use error::{FastExcelError, FastExcelErrorKind, FastExcelResult};
 pub use types::{
-    ColumnInfo, ColumnNameFrom, DType, DTypeCoercion, DTypeFrom, DTypes, DefinedName, ExcelReader,
-    ExcelSheet, ExcelTable, IdxOrName, LoadSheetOrTableOptions, SelectedColumns, SheetVisible,
-    SkipRows,
+    ColumnInfo, ColumnNameFrom, DEFAULT_DUPLICATE_COLUMN_SEPARATOR, DEFAULT_UNNAMED_COLUMN_PREFIX,
+    DType, DTypeCoercion, DTypeFrom, DTypes, DefinedName, ExcelReader, ExcelSheet, ExcelTable,
+    IdxOrName, LoadSheetOrTableOptions, PropertyDate, SelectedColumns, SheetVisible, SkipRows,
+    WorkbookProperties,
 };
 
 /// Reads an excel file and returns an object allowing to access its sheets, tables, and a bit of metadata.
@@ -65,7 +66,10 @@ fn get_python_version() -> String {
 #[cfg(feature = "python")]
 #[pymodule(gil_used = false)]
 fn _fastexcel(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    use crate::types::excelsheet::column_info::{ColumnInfo, ColumnInfoNoDtype};
+    use crate::types::{
+        excelreader::{DEFAULT_DUPLICATE_COLUMN_SEPARATOR, DEFAULT_UNNAMED_COLUMN_PREFIX},
+        excelsheet::column_info::{ColumnInfo, ColumnInfoNoDtype},
+    };
 
     pyo3_log::init();
 
@@ -74,12 +78,21 @@ fn _fastexcel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ColumnInfo>()?;
     m.add_class::<ColumnInfoNoDtype>()?;
     m.add_class::<DefinedName>()?;
+    m.add_class::<WorkbookProperties>()?;
     m.add_class::<CellError>()?;
     m.add_class::<CellErrors>()?;
     m.add_class::<ExcelSheet>()?;
     m.add_class::<ExcelReader>()?;
     m.add_class::<ExcelTable>()?;
     m.add("__version__", get_python_version())?;
+    m.add(
+        "DEFAULT_DUPLICATE_COLUMN_SEPARATOR",
+        DEFAULT_DUPLICATE_COLUMN_SEPARATOR,
+    )?;
+    m.add(
+        "DEFAULT_UNNAMED_COLUMN_PREFIX",
+        DEFAULT_UNNAMED_COLUMN_PREFIX,
+    )?;
 
     // errors
     [

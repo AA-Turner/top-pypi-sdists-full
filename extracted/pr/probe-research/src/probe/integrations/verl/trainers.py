@@ -7,6 +7,7 @@ starts, on the module classes and on the class Ray builds for an actor; each fai
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import os
@@ -44,6 +45,7 @@ from .training.driver import (
     stamp_transfer_queue_batch,
 )
 from .training.plan import FULLY_ASYNC_UNLOGGED
+from .wrapping import GUARD, guard
 
 #: Marks a verl method Probe already wrapped (installs are idempotent).
 WRAPPED_MARK = "__probe_verl_wrapped__"
@@ -59,6 +61,7 @@ WRAPPERS = {
     "_maybe_log_val_generations": "_wrap_validation_texts",
     "_val_metrics_update": "_wrap_validation_metrics",
     "_get_gen_batch": "_wrap_generation_batch",
+    "_streaming_generation_main": "_wrap_generation",
 }
 #: What Ray puts in the class it builds for an actor (`ray/actor.py` `_modify_class`): the class it was made from.
 RAY_ACTOR_CLASS_MARK = "__ray_actor_class__"
@@ -136,6 +139,15 @@ class TrainerFamily:
     def watch_validation(self, trainer: Any, capture: ValidationCapture) -> Callable[[], None]:
         """Start collecting what the validation pass's prompts were; returns what puts things back."""
         return lambda: None
+
+    def begin_validation(self, trainer: Any) -> None:
+        """A validation pass starts, before it looks for a session."""
+
+    def end_validation(self, trainer: Any, status: str) -> None:
+        """A validation pass ended (``status``: how), after it was recorded."""
+
+    def end_generation(self, trainer: Any, status: str) -> None:
+        """The trainer's generation loop ended (``status``: how)."""
 
     # -- per-sample training metrics (`training/`) ----------------------------------------------------------
     #: `actor/entropy` folds per old-log-prob pass, then over the log's passes (`build_entropy_points`).
@@ -261,11 +273,28 @@ class RollouterFamily(DataProtoFamily):
     `RayPPOTrainer`): it generates and validates in its own process (`do_validate`, :648-653). Its `global_steps`
     counts samples, so a validation pass is placed at the weight version its responses were generated with, the one
     the trainer logs the pass's metrics at (`update_weights(global_steps=current_param_version)` then
-    `_fit_validate`, `fully_async_trainer.py:734-736, 812-830`). It defines none of the wrapped methods itself."""
+    `_fit_validate`, `fully_async_trainer.py:734-736, 812-830`). Of the wrapped methods it defines only its generation
+    loop, whose end finishes its session once no validation pass runs (N1)."""
 
     module = "verl.experimental.fully_async_policy.fully_async_rollouter"
     class_name = "FullyAsyncRollouter"
-    methods = ()
+    #: Its generation loop (:1017), awaited by its `fit` (:1076-1111): its end is the session's (`RollouterEnd`).
+    methods = ("_streaming_generation_main",)
+
+    def begin_validation(self, trainer: Any) -> None:
+        from .verl import ROLLOUTER_END
+
+        ROLLOUTER_END.begin_pass(trainer)
+
+    def end_validation(self, trainer: Any, status: str) -> None:
+        from .verl import ROLLOUTER_END
+
+        ROLLOUTER_END.end_pass(status)
+
+    def end_generation(self, trainer: Any, status: str) -> None:
+        from .verl import ROLLOUTER_END
+
+        ROLLOUTER_END.end_generation(status)
 
     def get_eval_step(self, trainer: Any, capture: ValidationCapture) -> int | None:
         return max(capture.versions) if capture.versions else None
@@ -656,23 +685,55 @@ class TrainerWraps:
     def _wrap_validation(self, original: Callable) -> Callable:
         @functools.wraps(original)
         def call_validate(trainer: Any, *args: Any, **kwargs: Any) -> Any:
-            session, family = self._get_recording(trainer, "_validate")
-            if session is None:
-                return original(trainer, *args, **kwargs)
-            capture = ValidationCapture()
-            self._validations[id(trainer)] = capture
-            restore = session.guard.call("a validation pass", family.watch_validation, trainer, capture)
+            family = get_family(trainer) if "_validate" not in self._get_inside() else None  # the outer call only
+            if family is not None:
+                guard(family.begin_validation, trainer)
+            status = "failed"
             try:
-                with self._mark_inside("_validate"):
-                    result = original(trainer, *args, **kwargs)
+                result = self._run_validation(original, trainer, *args, **kwargs)
+                status = "completed"
+                return result
             finally:
-                self._validations.pop(id(trainer), None)
-                if callable(restore):  # its own label: the guard warns once per label
-                    session.guard.call("undoing a validation watch", restore)
-            session.guard.call("a validation pass", self._record_validation, session, family, trainer, capture)
-            return result
+                if family is not None:
+                    guard(family.end_validation, trainer, status)
 
         return call_validate
+
+    def _run_validation(self, original: Callable, trainer: Any, *args: Any, **kwargs: Any) -> Any:
+        """One validation pass, recorded when this call records (`_get_recording`)."""
+        session, family = self._get_recording(trainer, "_validate")
+        if session is None:
+            return original(trainer, *args, **kwargs)
+        capture = ValidationCapture()
+        self._validations[id(trainer)] = capture
+        restore = session.guard.call("a validation pass", family.watch_validation, trainer, capture)
+        try:
+            with self._mark_inside("_validate"):
+                result = original(trainer, *args, **kwargs)
+        finally:
+            self._validations.pop(id(trainer), None)
+            if callable(restore):  # its own label: the guard warns once per label
+                session.guard.call("undoing a validation watch", restore)
+        session.guard.call("a validation pass", self._record_validation, session, family, trainer, capture)
+        return result
+
+    def _wrap_generation(self, original: Callable) -> Callable:
+        @functools.wraps(original)
+        async def call_generation(trainer: Any, *args: Any, **kwargs: Any) -> Any:
+            status = "failed"
+            try:
+                result = await original(trainer, *args, **kwargs)
+                status = "completed"
+                return result
+            finally:
+                family = get_family(trainer)
+                if family is not None:  # off the event loop: a finish waits on the outbox
+                    try:
+                        await asyncio.to_thread(guard, family.end_generation, trainer, status)
+                    except Exception as exc:  # noqa: BLE001 -- no thread to run it on (an executor shut down)
+                        GUARD.record_failure("the rollouter's end", exc)
+
+        return call_generation
 
     def _wrap_validation_texts(self, original: Callable) -> Callable:
         @functools.wraps(original)

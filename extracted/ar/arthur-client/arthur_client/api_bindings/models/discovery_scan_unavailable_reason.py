@@ -20,17 +20,15 @@ from typing_extensions import Self
 
 class DiscoveryScanUnavailableReason(str, Enum):
     """
-    Why \"Scan now\" has no engine to scan, naming the first thing to fix.  - `no_configs`: the organization has no discovery source configs. - `all_configs_paused`: every config is paused. - `all_sources_paused`: every enabled config belongs to a paused source. - `no_engines_assigned`: no enabled config of an enabled source is assigned to   an engine. - `no_engines_in_workspace`: the engines those configs are assigned to are all   in other workspaces. - `all_engines_skipped`: every engine with a config to run is skipped; each   target carries its own reason.
+    Why \"Scan now\" has no engine to scan, naming the first thing to fix.  - `no_engines`: the organization has no engines. - `no_engines_in_workspace`: the selected workspace has no engines. - `no_gen_ai_engines`: no engine in scope has GenAI enabled or an active   discovery source, so there are no agents to bring in. - `all_engines_skipped`: every engine in scope is skipped; each target carries   its own reason.
     """
 
     """
     allowed enum values
     """
-    NO_CONFIGS = 'no_configs'
-    ALL_CONFIGS_PAUSED = 'all_configs_paused'
-    ALL_SOURCES_PAUSED = 'all_sources_paused'
-    NO_ENGINES_ASSIGNED = 'no_engines_assigned'
+    NO_ENGINES = 'no_engines'
     NO_ENGINES_IN_WORKSPACE = 'no_engines_in_workspace'
+    NO_GEN_AI_ENGINES = 'no_gen_ai_engines'
     ALL_ENGINES_SKIPPED = 'all_engines_skipped'
 
     @classmethod

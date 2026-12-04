@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import contextlib
 import logging
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from ._artifact.creation import (
 from ._artifact.creation_normalized import NormalizedArtifactCreationRequest
 from ._artifact.creation_policy import (
     WEB_CREATION_POLICY,
+    coerce_question_types,
     normalize_creation,
     normalize_video_prompt,
 )
@@ -47,6 +49,7 @@ from ._types.enums import (
     InfographicStyle,
     QuizDifficulty,
     QuizQuantity,
+    QuizQuestionType,
     ReportFormat,
     SlideDeckFormat,
     SlideDeckLength,
@@ -192,9 +195,28 @@ class ArtifactsAPI(ABC):
                 "report",
                 ("report_format", "language", "custom_prompt", "extra_instructions", "later"),
             ),
-            ArtifactCreationCapability("quiz", ("instructions", "quantity", "difficulty", "later")),
             ArtifactCreationCapability(
-                "flashcards", ("instructions", "quantity", "difficulty", "later")
+                "quiz",
+                (
+                    "language",
+                    "instructions",
+                    "quantity",
+                    "difficulty",
+                    "question_types",
+                    "include_images",
+                    "later",
+                ),
+            ),
+            ArtifactCreationCapability(
+                "flashcards",
+                (
+                    "language",
+                    "instructions",
+                    "quantity",
+                    "difficulty",
+                    "include_images",
+                    "later",
+                ),
             ),
             ArtifactCreationCapability(
                 "infographic",
@@ -543,8 +565,17 @@ class ArtifactsAPI(ABC):
         difficulty: QuizDifficulty | None = None,
         *,
         later: bool = False,
+        language: str | None = None,
+        question_types: builtins.list[QuizQuestionType] | None = None,
+        include_images: bool | None = None,
     ) -> GenerationStatus:
         """Generate a quiz.
+
+        ``language`` is an output-language code (e.g. ``"vi"``); ``None`` omits it.
+        ``include_images=False`` generates text only (no images from the sources);
+        ``None`` keeps the server default (images included).
+        ``question_types`` limits the question types used (``None`` keeps the server
+        default of all types); it must be non-empty when given.
 
         Set ``later=True`` to queue generation; the returned status is ``scheduled``.
         The server chooses when to run it; account quota and availability still apply.
@@ -561,6 +592,9 @@ class ArtifactsAPI(ABC):
                     quantity,
                     difficulty,
                     later=later,
+                    language=language,
+                    include_images=include_images,
+                    question_types=coerce_question_types(question_types),
                 )
             )
 
@@ -573,8 +607,14 @@ class ArtifactsAPI(ABC):
         difficulty: QuizDifficulty | None = None,
         *,
         later: bool = False,
+        language: str | None = None,
+        include_images: bool | None = None,
     ) -> GenerationStatus:
         """Generate flashcards.
+
+        ``language`` is an output-language code (e.g. ``"vi"``); ``None`` omits it.
+        ``include_images=False`` generates text only (no images from the sources);
+        ``None`` keeps the server default (images included).
 
         Set ``later=True`` to queue generation; the returned status is ``scheduled``.
         The server chooses when to run it; account quota and availability still apply.
@@ -591,6 +631,8 @@ class ArtifactsAPI(ABC):
                     quantity,
                     difficulty,
                     later=later,
+                    language=language,
+                    include_images=include_images,
                 )
             )
 
@@ -669,7 +711,17 @@ class ArtifactsAPI(ABC):
         language: str | None = "en",
         instructions: str | None = None,
     ) -> GenerationStatus:
-        """Generate a data table."""
+        """Attempt to generate a new Studio Data Table.
+
+        NotebookLM Studio no longer supports creating new Data Tables. This
+        method emits a warning before contacting the backend.
+        """
+        warnings.warn(
+            "NotebookLM Studio no longer supports creating new Data Tables. "
+            "Use NotebookLM chat to request CSV text from your sources.",
+            UserWarning,
+            stacklevel=2,
+        )
         async with self._operation_scope("artifacts.generate_data_table"):
             language = self._resolve_language(language)
             source_ids = await self._resolve_source_ids(notebook_id, source_ids)

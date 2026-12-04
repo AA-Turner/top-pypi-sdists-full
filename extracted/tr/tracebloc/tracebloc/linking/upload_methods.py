@@ -47,6 +47,7 @@ class UserUploadMethods:
     _User__client: "TraceblocClient"
     _User__conversion: "ConversionOutcome | None"
     _User__data_shape: Any
+    _User__expected_category: str | None
     _User__model_upload_params: dict[str, Any] | None
     _User__tokenizer_arg: str | None
     _User__username: str | None
@@ -151,6 +152,7 @@ class UserUploadMethods:
                 self._User__progress_bar,
                 model_name=self._User__model_name,
                 model_path=self._User__model_file_path,
+                expected_category=getattr(self, "_User__expected_category", None),
             )
             (
                 status,
@@ -217,17 +219,24 @@ class UserUploadMethods:
                 installed. The error message includes the matching
                 ``pip install`` command.
         """
+        task = dataset_task(self._User__client, dataset_id) if dataset_id else None
         given = for_upload(
             model_name,
             weights,
             tokenizer,
-            task=dataset_task(self._User__client, dataset_id) if dataset_id else None,
+            task=task,
             licence_confirmed=licence_confirmed,
             confirmed_by=self._User__username or None,
         )
-        self._User__validate_model_file(
-            *given.arguments, upload=True, conversion=given.conversion
-        )
+        # The dataset's category, held for this upload only: the header rules
+        # compare the model's declared category with it before anything else.
+        self._User__expected_category = task.category.value if task else None
+        try:
+            self._User__validate_model_file(
+                *given.arguments, upload=True, conversion=given.conversion
+            )
+        finally:
+            self._User__expected_category = None
 
     @warnings_once()
     def _User__validate_model_file(  # noqa: N802 — User's mangled name, kept (RFC-0348 D.5)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-supervisor
-Version: 1.13.2
+Version: 1.13.3
 Summary: Supervisor operators and configuration for long-running tasks
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-supervisor
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-supervisor
@@ -28,7 +28,7 @@ Requires-Dist: apache-airflow<4,>=2.8; extra == 'airflow'
 Provides-Extra: airflow3
 Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow3'
 Requires-Dist: apache-airflow-providers-standard; extra == 'airflow3'
-Requires-Dist: apache-airflow<3.4,>=3; extra == 'airflow3'
+Requires-Dist: apache-airflow<3.5,>=3; extra == 'airflow3'
 Requires-Dist: sqlalchemy<2.2; extra == 'airflow3'
 Provides-Extra: develop
 Requires-Dist: airflow-balancer>=0.3.1; extra == 'develop'

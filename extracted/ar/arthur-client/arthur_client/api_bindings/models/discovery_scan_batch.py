@@ -29,7 +29,7 @@ class DiscoveryScanBatch(BaseModel):
     The scans one \"Scan now\" started: one per engine, each polled by its ID.
     """ # noqa: E501
     scans: List[DiscoveryScan] = Field(description="One scan per engine started.")
-    skipped: List[DiscoveryScanTarget] = Field(description="Engines in scope with a config to run that were left out, each with its skip reason.")
+    skipped: List[DiscoveryScanTarget] = Field(description="Engines in scope that were left out, each with its skip reason.")
     __properties: ClassVar[List[str]] = ["scans", "skipped"]
 
     model_config = ConfigDict(

@@ -18,7 +18,7 @@ class FirstRunStep:
         key (FirstRunStepKey): `plan` held; `site` created; `live` serving; `result` the product's first object. P1-072
             per product: Campaigns `sender` then `test_email` (an accepted test send); Cold Outreach `mailbox`; Live chat
             `widget` then `installed` (first conversation); Uptime `monitor`; Servers `server` (ordered) then `reachable`
-            (built and running); Boards `board`; Zinn Ads `ad_account`; Email `first_mailbox`.
+            (built and running); Boards `board`; Zinn® Ads `ad_account`; Email `first_mailbox`.
         done (bool):
         path (str): The dashboard path where the customer does this step.
     """

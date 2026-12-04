@@ -127,7 +127,8 @@ def _finish_points(
     lanes turn (vehicle_41, onto the kerb)."""
     out: list[tuple[float, float, float]] = []
     here = written.project(x, y)
-    marks = [written.vertex_distance(i) for i in range(len(written.xs))]
+    # Every point it resolved to, the ones following its lanes included.
+    marks = [written.point_distance(i) for i in range(len(written.xs))]
     along = here + _FINISH_STEP_M
     near = 0.0
     while along < written.length:
@@ -226,7 +227,7 @@ def _finish_from(
     last = changes[-1][0] if changes else -1
     finish = _FINISH_M
     if last >= 0:
-        left = path.length - path.vertex_distance(last)
+        left = path.length - path.point_distance(last)
         near = True
         if change_within is not None:
             within: float = change_within
@@ -335,7 +336,9 @@ class RoutingAction(TrajectoryRun):
             the road.  ``None`` (default): not by distance.  With neither, a
             pedestrian waits at the kerb only for the light.
         turn_back_within_m: How far onto the road, from the kerb, it may be
-            and still turn back (m).
+            and still turn back (m).  Across a road narrower than that it
+            turns back no more, unless more road starts within it ahead (at
+            most 30 m): on a median, it may turn back to the median.
         cross_factor: The probability (0..1) that a pedestrian walked by
             CARLA's walker controller (``driver`` mode, a map with a
             navigation mesh) may cross a road away from a crossing: 1 for a

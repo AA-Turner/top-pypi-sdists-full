@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.public_cart_item_allowed_years_type_0 import PublicCartItemAllowedYearsType0
+    from ..models.public_cart_item_brief_type_0 import PublicCartItemBriefType0
     from ..models.public_cart_plan_domain import PublicCartPlanDomain
 
 
@@ -72,6 +73,10 @@ class PublicCartItem:
         allowed_years (None | PublicCartItemAllowedYearsType0 | Unset): s1014 DOMAINS: for a domain line, the terms
             (years) it can be changed to with `updatePublicCartItem` — the extension's own range, served by the engine so
             the basket, the dashboard and the AI read one source. Null on any other line.
+        brief (None | PublicCartItemBriefType0 | Unset): P5-140 (g): a `marketplace_package` line's brief, asked in the
+            basket BEFORE payment. `questions` in the `?locale=` language (the listing type's then the seller's, the
+            document the sale freezes), `answers` stored for this basket, and `missing` = a required question is unanswered
+            (checkout refuses until it is not). Null on every other line and on a package that asks nothing.
         listing_package_id (None | Unset | UUID): The package a `marketplace_package` line sells, for the checkout's tax
             quote (`POST /v1/public/pricing/tax-quote` rates it by the listing's service type); null on every other line
             (L66).
@@ -108,6 +113,7 @@ class PublicCartItem:
     discount_minor: int
     line_total_minor: int
     allowed_years: None | PublicCartItemAllowedYearsType0 | Unset = UNSET
+    brief: None | PublicCartItemBriefType0 | Unset = UNSET
     listing_package_id: None | Unset | UUID = UNSET
     listed_amount_minor: int | None | Unset = UNSET
     listed_currency: None | str | Unset = UNSET
@@ -118,6 +124,7 @@ class PublicCartItem:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.public_cart_item_allowed_years_type_0 import PublicCartItemAllowedYearsType0  # noqa: PLC0415
+        from ..models.public_cart_item_brief_type_0 import PublicCartItemBriefType0  # noqa: PLC0415
         from ..models.public_cart_plan_domain import PublicCartPlanDomain  # noqa: PLC0415
 
         id = str(self.id)
@@ -166,6 +173,14 @@ class PublicCartItem:
             allowed_years = self.allowed_years.to_dict()
         else:
             allowed_years = self.allowed_years
+
+        brief: dict[str, Any] | None | Unset
+        if isinstance(self.brief, Unset):
+            brief = UNSET
+        elif isinstance(self.brief, PublicCartItemBriefType0):
+            brief = self.brief.to_dict()
+        else:
+            brief = self.brief
 
         listing_package_id: None | str | Unset
         if isinstance(self.listing_package_id, Unset):
@@ -218,6 +233,8 @@ class PublicCartItem:
         )
         if allowed_years is not UNSET:
             field_dict["allowed_years"] = allowed_years
+        if brief is not UNSET:
+            field_dict["brief"] = brief
         if listing_package_id is not UNSET:
             field_dict["listing_package_id"] = listing_package_id
         if listed_amount_minor is not UNSET:
@@ -236,6 +253,7 @@ class PublicCartItem:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.public_cart_item_allowed_years_type_0 import PublicCartItemAllowedYearsType0  # noqa: PLC0415
+        from ..models.public_cart_item_brief_type_0 import PublicCartItemBriefType0  # noqa: PLC0415
         from ..models.public_cart_plan_domain import PublicCartPlanDomain  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -308,6 +326,23 @@ class PublicCartItem:
 
         allowed_years = _parse_allowed_years(d.pop("allowed_years", UNSET))
 
+        def _parse_brief(data: object) -> None | PublicCartItemBriefType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                brief_type_0 = PublicCartItemBriefType0.from_dict(data)
+
+                return brief_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | PublicCartItemBriefType0 | Unset, data)
+
+        brief = _parse_brief(d.pop("brief", UNSET))
+
         def _parse_listing_package_id(data: object) -> None | Unset | UUID:
             if data is None:
                 return data
@@ -368,6 +403,7 @@ class PublicCartItem:
             discount_minor=discount_minor,
             line_total_minor=line_total_minor,
             allowed_years=allowed_years,
+            brief=brief,
             listing_package_id=listing_package_id,
             listed_amount_minor=listed_amount_minor,
             listed_currency=listed_currency,

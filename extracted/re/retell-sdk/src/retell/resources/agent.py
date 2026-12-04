@@ -335,6 +335,7 @@ class AgentResource(SyncAPIResource):
                 "s2-pro",
                 "s2.1-pro",
                 "drama-3",
+                "s3-pro",
                 "inworld-tts-2",
                 "inworld-tts-2-flash",
             ]
@@ -550,7 +551,8 @@ class AgentResource(SyncAPIResource):
               pre-defined variables extracted in the call analysis. This will be available
               after the call ends.
 
-          post_call_analysis_model: The model to use for post call analysis. Default to gpt-5.6-terra.
+          post_call_analysis_model: The model to use for post call analysis. Defaults to tell-1 when the agent is
+              created without one.
 
           post_session_tools: Integration (Agent Functions) tools run as a dependency graph during teardown,
               after post-call analysis. Each tool can be gated by a condition. On calls the
@@ -1042,6 +1044,7 @@ class AgentResource(SyncAPIResource):
                 "s2-pro",
                 "s2.1-pro",
                 "drama-3",
+                "s3-pro",
                 "inworld-tts-2",
                 "inworld-tts-2-flash",
             ]
@@ -1247,7 +1250,8 @@ class AgentResource(SyncAPIResource):
               pre-defined variables extracted in the call analysis. This will be available
               after the call ends.
 
-          post_call_analysis_model: The model to use for post call analysis. Default to gpt-5.6-terra.
+          post_call_analysis_model: The model to use for post call analysis. Defaults to tell-1 when the agent is
+              created without one.
 
           post_session_tools: Integration (Agent Functions) tools run as a dependency graph during teardown,
               after post-call analysis. Each tool can be gated by a condition. On calls the
@@ -2186,6 +2190,7 @@ class AsyncAgentResource(AsyncAPIResource):
                 "s2-pro",
                 "s2.1-pro",
                 "drama-3",
+                "s3-pro",
                 "inworld-tts-2",
                 "inworld-tts-2-flash",
             ]
@@ -2401,7 +2406,8 @@ class AsyncAgentResource(AsyncAPIResource):
               pre-defined variables extracted in the call analysis. This will be available
               after the call ends.
 
-          post_call_analysis_model: The model to use for post call analysis. Default to gpt-5.6-terra.
+          post_call_analysis_model: The model to use for post call analysis. Defaults to tell-1 when the agent is
+              created without one.
 
           post_session_tools: Integration (Agent Functions) tools run as a dependency graph during teardown,
               after post-call analysis. Each tool can be gated by a condition. On calls the
@@ -2893,6 +2899,7 @@ class AsyncAgentResource(AsyncAPIResource):
                 "s2-pro",
                 "s2.1-pro",
                 "drama-3",
+                "s3-pro",
                 "inworld-tts-2",
                 "inworld-tts-2-flash",
             ]
@@ -3098,7 +3105,8 @@ class AsyncAgentResource(AsyncAPIResource):
               pre-defined variables extracted in the call analysis. This will be available
               after the call ends.
 
-          post_call_analysis_model: The model to use for post call analysis. Default to gpt-5.6-terra.
+          post_call_analysis_model: The model to use for post call analysis. Defaults to tell-1 when the agent is
+              created without one.
 
           post_session_tools: Integration (Agent Functions) tools run as a dependency graph during teardown,
               after post-call analysis. Each tool can be gated by a condition. On calls the

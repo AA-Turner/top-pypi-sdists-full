@@ -25,7 +25,7 @@ import logging
 import math
 from typing import Any
 
-from agntspace.video import brand_kit, composition
+from agntspace.video import brand_kit, composition, facts
 from agntspace.video.edit_list import NoTranscript
 from agntspace.video.edit_store import EditConflict
 from agntspace.video.edit_times import Span
@@ -123,7 +123,49 @@ class VisualsDraftService:
             "no_effect_here": [{"type": t, "start_word": a, "end_word": b}
                                for t, a, b in await refused_effect_ranges(self.store, pid)],
             "effect_examples": await effect_examples(self.store, language, int(cfg.get("max_correction_examples", 12))),
+            # VID1-05: work the person kept in other projects, for similar
+            # passages, and the style rules they made the default.
+            "approved_examples": await self._approved_examples(pid, language),
+            # VID1-13: a recording made from the script has no camera; its
+            # visuals are full-screen scenes, one per script beat.
+            **(await self._script_context(pid)),
+            "style_rules": [{"kind": r["kind"], "text": r.get("text", "")} for r in self._style_rules()],
+            # VID1-08: what the quality gate found in the current draft.
+            "quality_findings": await self._quality_findings(pid),
         }
+
+    async def _script_context(self, pid: str) -> dict[str, Any]:
+        from agntspace.video.narrate import is_narrated
+        from agntspace.video.script import ScriptService
+
+        source = await self.store.get_source(pid, "combined")
+        view = await ScriptService(self.svc).view(pid)
+        beats = [{k: b.get(k) for k in ("section", "narration", "visual", "said", "start_word", "end_word")}
+                 for b in view.get("aligned") or []]
+        return {"camera": not is_narrated(source), "script_beats": beats}
+
+    def _style_rules(self) -> list[dict[str, Any]]:
+        from agntspace.video.style_rules import active_rules
+
+        return active_rules(getattr(self.edit, "_vault_root", None))
+
+    async def _approved_examples(self, pid: str, language: str) -> list[dict[str, Any]]:
+        from agntspace.video.approved import ApprovedWorkService
+
+        words = await self.store.all_words(pid)
+        return await ApprovedWorkService(self.svc).examples(language, " ".join(w["text"] for w in words),
+                                                           exclude_project=pid)
+
+    async def _quality_findings(self, pid: str) -> list[dict[str, Any]]:
+        from agntspace.video.quality_service import QualityService
+
+        try:
+            q = await QualityService(self.svc).state(pid)
+        except Exception:  # noqa: BLE001 — the findings are an addition; the draft runs without them
+            log.debug("quality findings unavailable for the visuals draft", exc_info=True)
+            return []
+        return [{"rule": f["rule"], "severity": f["severity"], "item_id": f["item_id"], "detail": f["detail"]}
+                for f in q["findings"] if not f["dismissed"]][:20]
 
     def _effect_budget(self, edited_ms: int) -> int:
         per_minute = float(self.edit.effect_rules().get("max_per_minute", 3))
@@ -164,7 +206,15 @@ class VisualsDraftService:
         await self.store.update_job(job_id, status="completed", progress=1.0, error_reason=None, error_detail=None)
         self.svc._emit("system", "video_visuals_draft_applied", "Visuals were suggested for a recording",
                        {"project": pid})
-        return {"ok": True, "status": "completed"}
+        # VID1-08: the gate checks the draft before the person sees it.
+        check = None
+        try:
+            from agntspace.video.quality_service import QualityService
+
+            check = (await QualityService(self.svc).request(pid))["id"]
+        except Exception:  # noqa: BLE001 — the draft stands; the Quality tab then reads "not run"
+            log.warning("could not queue the quality check after a visuals draft", exc_info=True)
+        return {"ok": True, "status": "completed", "quality_job": check}
 
     async def _fail(self, job_id: str, detail: str) -> None:
         await self.store.update_job(job_id, status="failed", error_reason="video_visuals_draft_failed",
@@ -184,9 +234,13 @@ class VisualsDraftService:
         templates = self.edit.templates()
         kit = brand_kit.load(getattr(self.edit, "_vault_root", None))
         lint_cfg = composition.lint_config(getattr(self.svc, "_skills", None))
-        kept = [Span(int(r["start_ms"]), int(r["end_ms"])) for r in state["kept_ranges"]]
+        # In play order (VID1-15), so windows are in output time when passages moved.
+        kept = [Span(int(r["start_ms"]), int(r["end_ms"])) for r in state.get("sequence_ranges") or state["kept_ranges"]]
         suppressed = await suppressed_pairs(self.store, language)
         no_visual = await refused_ranges(self.store, pid)
+        from agntspace.video.style_rules import forbidden
+
+        avoid = forbidden(self._style_rules())
         on_now = [o for o in state["overlays"] if o["state"] in ("on", "lint_failed")]
         budget = self._budget(state["edited_ms"])
         share = float(self._cfg().get("wild_card_share", 0.2))
@@ -221,6 +275,22 @@ class VisualsDraftService:
             if pair_key(spec.id, overlay_text(params, spec)) in suppressed:
                 refuse(raw, "suppressed_pair", "the person removed this template with this text before")
                 continue
+            if spec.id in avoid["template"]:
+                refuse(raw, "style_rule", "a style rule the person approved says not to use this template")
+                continue
+            # VID1-14: every figure, name, date and quote cites the words it
+            # came from, and those words must really contain it (Rule 16).
+            try:
+                origins = facts.validate_origins(ov.get("origins"), n)
+            except ValueError as exc:
+                refuse(raw, "video_overlay_bad_origin", str(exc))
+                continue
+            problems_f = facts.origin_problems({"params": params, "origins": origins}, spec, words)
+            if problems_f:
+                p0 = problems_f[0]
+                refuse(raw, p0["reason"], f"{p0['detail']} Cite the words with origins: "
+                       f"{{\"{p0['param']}\": {{\"kind\": \"transcript\", \"start_word\": i, \"end_word\": j}}}}.")
+                continue
             candidate = {"id": "candidate", "template": spec.id, "params": params, "start_word": a, "end_word": b,
                          "lead_ms": 0, "hold_ms": 0, "status": "applied"}
             (win,) = overlay_windows([candidate], words, kept, templates)
@@ -244,6 +314,8 @@ class VisualsDraftService:
                     continue
             op = {"op": "add_overlay", "template": spec.id, "params": params, "start_word": a, "end_word": b,
                   "why": why[:300], "wild_card": wild}
+            if origins:
+                op["origins"] = origins
             for key in ("lead_ms", "hold_ms"):
                 if _int(ov.get(key)) is not None:
                     op[key] = ov[key]
@@ -281,8 +353,12 @@ class VisualsDraftService:
         project = await self.store.get_project(pid) or {}
         ctx = self.edit.effect_context(project)
         rules = ctx["rules"]
-        kept = [Span(int(r["start_ms"]), int(r["end_ms"])) for r in state["kept_ranges"]]
+        # In play order (VID1-15), so windows are in output time when passages moved.
+        kept = [Span(int(r["start_ms"]), int(r["end_ms"])) for r in state.get("sequence_ranges") or state["kept_ranges"]]
         refused_here = await refused_effect_ranges(self.store, pid)
+        from agntspace.video.style_rules import forbidden
+
+        avoid_effects = forbidden(self._style_rules())["effect"]
         on_now = [e for e in state["effects"] if e["state"] in ("on", "hidden_by_layout")]
         budget = self._effect_budget(state["edited_ms"])
         zooms = [(e["start_word"], e["end_word"]) for e in on_now if e["type"] == "zoom"]
@@ -300,6 +376,9 @@ class VisualsDraftService:
             kind = str(ef.get("type") or "")
             a, b = _int(ef.get("start_word")), _int(ef.get("end_word"))
             why = str(ef.get("why") or "").strip()
+            if kind in avoid_effects:
+                refuse(raw, "style_rule", "a style rule the person approved says not to use this effect")
+                continue
             try:
                 params = validate_params(kind, ef.get("params") or {}, rules)
                 region = check_region(ef.get("region"), rules, ctx["protected"])

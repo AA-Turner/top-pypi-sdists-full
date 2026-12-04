@@ -36,7 +36,6 @@ class KubeRayWorkspaceDetails(object):
         'namespace': 'str',
         'cr_name': 'str',
         'kind': 'str',
-        'claim_name': 'str',
         'terminated_at': 'datetime'
     }
 
@@ -44,11 +43,10 @@ class KubeRayWorkspaceDetails(object):
         'namespace': 'namespace',
         'cr_name': 'cr_name',
         'kind': 'kind',
-        'claim_name': 'claim_name',
         'terminated_at': 'terminated_at'
     }
 
-    def __init__(self, namespace=None, cr_name=None, kind=None, claim_name=None, terminated_at=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, namespace=None, cr_name=None, kind=None, terminated_at=None, local_vars_configuration=None):  # noqa: E501
         """KubeRayWorkspaceDetails - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -57,7 +55,6 @@ class KubeRayWorkspaceDetails(object):
         self._namespace = None
         self._cr_name = None
         self._kind = None
-        self._claim_name = None
         self._terminated_at = None
         self.discriminator = None
 
@@ -67,8 +64,6 @@ class KubeRayWorkspaceDetails(object):
             self.cr_name = cr_name
         if kind is not None:
             self.kind = kind
-        if claim_name is not None:
-            self.claim_name = claim_name
         if terminated_at is not None:
             self.terminated_at = terminated_at
 
@@ -140,29 +135,6 @@ class KubeRayWorkspaceDetails(object):
         """
 
         self._kind = kind
-
-    @property
-    def claim_name(self):
-        """Gets the claim_name of this KubeRayWorkspaceDetails.  # noqa: E501
-
-        PersistentVolumeClaim holding the workspace's files.  # noqa: E501
-
-        :return: The claim_name of this KubeRayWorkspaceDetails.  # noqa: E501
-        :rtype: str
-        """
-        return self._claim_name
-
-    @claim_name.setter
-    def claim_name(self, claim_name):
-        """Sets the claim_name of this KubeRayWorkspaceDetails.
-
-        PersistentVolumeClaim holding the workspace's files.  # noqa: E501
-
-        :param claim_name: The claim_name of this KubeRayWorkspaceDetails.  # noqa: E501
-        :type: str
-        """
-
-        self._claim_name = claim_name
 
     @property
     def terminated_at(self):

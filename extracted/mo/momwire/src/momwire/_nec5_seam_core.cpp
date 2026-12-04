@@ -125,6 +125,13 @@ std::string refuse_buried_no_medium(const std::string &tag, double zmin, bool gd
            "card, raise the wire to the surface, or model in free space (GN -1)";
 }
 
+std::string refuse_ge_buried(const std::string &tag, double zmin, const std::string &ge) {
+    return "wire " + tag + " runs below the ground plane (min z = " + format_g(zmin) +
+           " m) on a deck whose GE card says GE " + ge + "; GE " + ge +
+           " declares a structure on or above the ground, and a structure with buried wires is "
+           "written with GE -1 - write GE -1, or raise the wire to the surface";
+}
+
 std::string refuse_bent_below(const std::string &tag) {
     return "wire " + tag +
            " is a GA arc or GH helix that reaches below the ground plane; this engine serves a "
@@ -547,16 +554,28 @@ std::vector<Span> span_table(const Deck &d) {
     return out;
 }
 
-// `_crossing_nodes`: the plane nodes a buried span ENDS on.
+// `_crossing_nodes`: the plane nodes a buried span ENDS on, less a node only
+// that one span end reaches (a buried wire's free end, momwire#2222).
 std::set<NodeKey> crossing_nodes(const Deck &d) {
     std::set<NodeKey> nodes;
     if (!has_interface(d)) return nodes;
-    for (const Span &s : span_table(d)) {
+    const auto spans = span_table(d);
+    for (const Span &s : spans) {
         if (!(std::min(s.a[2], s.b[2]) < -s.tol)) continue;
         for (const double *e : {s.a, s.b})
             if (std::fabs(e[2]) <= s.tol) nodes.insert(node_key(e));
     }
-    return nodes;
+    if (nodes.empty()) return nodes;
+    std::map<NodeKey, int> reached;
+    for (const Span &s : spans)
+        for (const double *e : {s.a, s.b}) {
+            const NodeKey k = node_key(e);
+            if (nodes.count(k)) reached[k]++;
+        }
+    std::set<NodeKey> out;
+    for (const NodeKey &k : nodes)
+        if (reached[k] >= 2) out.insert(k);
+    return out;
 }
 
 double ground_touch_tol(const double *a, const double *b) { return touch_tol(a, b); }
@@ -614,6 +633,11 @@ std::string geometry_refusal(const Deck &d) {
     const bool sommerfeld = d.ground.kind == Ground::sommerfeld;
     const bool gd = d.ground.kind == Ground::mininec;
     const std::vector<Span> spans = span_table(d);
+    if (sommerfeld && d.ge_flag != Int(-1))
+        for (const Span &s : spans) {
+            const double zmin = std::min(s.a[2], s.b[2]);
+            if (zmin < -s.tol) return refuse_ge_buried(s.tag.str(), zmin, d.ge_flag.str());
+        }
     for (const Span &s : spans) {
         const double z0 = s.a[2], z1 = s.b[2];
         const double zmin = std::min(z0, z1);
@@ -1460,7 +1484,11 @@ Prepared prepare(const Deck &d, const SeamEngine &engine) {
                                           "not served at this seam"};
                         site.spelling = cut || meeting >= 3 ? SeamSite::node : SeamSite::gap;
                         site.sign = start ? 1.0 : -1.0;
-                    } else if (grounded) {
+                    } else if (grounded &&
+                               !((start ? piece.end() : piece.start())[2] <
+                                 -touch_tol(piece.start(), piece.end()))) {
+                        // momwire#2222: a BURIED wire's lone end in the plane
+                        // is a free end, not a contact
                         site.spelling = SeamSite::gap;
                         site.sign = 1.0;
                         site.contact = true;

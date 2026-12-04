@@ -78,7 +78,22 @@ class RenderService:
 
     # ── start, list, delete ───────────────────────────────────────────
 
-    async def request(self, pid: str, revision: int | None = None) -> dict[str, Any]:
+    def export_rules(self) -> dict[str, Any]:
+        block = self.config().get("export")
+        return block if isinstance(block, dict) else {}
+
+    def checked_options(self, options: dict[str, Any] | None) -> dict[str, Any]:
+        """A render's options (VID1-06) against the ``export`` YAML: an aspect
+        it offers and whether to write the timeline package."""
+        options = options or {}
+        aspects = self.export_rules().get("aspects") or {"16:9": None}
+        aspect = str(options.get("aspect") or "16:9")
+        if aspect not in aspects:
+            raise RenderRefused(400, "render_bad_aspect", f"The aspect must be one of {', '.join(aspects)}.")
+        return {"aspect": aspect, "package": bool(options.get("package"))}
+
+    async def request(self, pid: str, revision: int | None = None,
+                      options: dict[str, Any] | None = None) -> dict[str, Any]:
         project = await self.store.get_project(pid)
         if project is None:
             raise KeyError(pid)
@@ -94,8 +109,9 @@ class RenderService:
             revision = int(head or 0)
         elif revision and await self.store.get_revision(pid, int(revision)) is None:
             raise RenderRefused(404, "render_unknown_revision", f"This recording has no edit revision {revision}.")
+        checked = self.checked_options(options)
         job = await self.store.create_job(pid, kind="render")
-        row = await self.store.create_render(pid=pid, revision=int(revision), job_id=job["id"])
+        row = await self.store.create_render(pid=pid, revision=int(revision), job_id=job["id"], options=checked)
         q = getattr(self.svc, "_work_queue", None)
         if q is not None:
             wq_id = await q.enqueue("video_render", {"job_id": job["id"]}, max_attempts=3, deduplicate=False)
@@ -108,16 +124,18 @@ class RenderService:
         page = await self.store.list_renders(pid, limit=limit, offset=offset)
         for row in page["items"]:
             row["job"] = await self.store.get_job(row["job_id"])
-            row["files"] = {k: bool(p and p.is_file()) for k, p in self.paths(row).items()}
+            row["files"] = {k: bool(p and (p.is_dir() if k == "package" else p.is_file()))
+                            for k, p in self.paths(row).items()}
         return page
 
     def paths(self, row: dict[str, Any]) -> dict[str, Path | None]:
         if not row.get("logical_path"):
-            return {"mp4": None, "srt": None, "vtt": None}
+            return {"mp4": None, "srt": None, "vtt": None, "package": None}
         from agntspace.projects.workspace import resolve_logical
 
         mp4 = resolve_logical(self.svc._paths, row["logical_path"])
-        return {"mp4": mp4, "srt": mp4.with_suffix(".srt"), "vtt": mp4.with_suffix(".vtt")}
+        return {"mp4": mp4, "srt": mp4.with_suffix(".srt"), "vtt": mp4.with_suffix(".vtt"),
+                "package": mp4.with_name(f"{mp4.stem}-package")}
 
     async def delete(self, pid: str, rid: str) -> dict[str, Any]:
         """Move the render's files to the vault trash (Rule 30) and forget the
@@ -296,7 +314,9 @@ class _RenderRun:
             raise _Fail("render_failed", "The edit removes the whole recording; there is nothing to render.")
         rendered = render.frames_to_spans(ranges, fps)
         expected_ms = round(sum(r.frames for r in ranges) * 1000 / fps)
-        cut_spans = kept_ranges(rendered, basis["duration_ms"])  # the gaps between kept ranges: the cuts really made
+        # The gaps between kept ranges, in the recording's order: the cuts
+        # really made (``rendered`` is in output order when passages moved).
+        cut_spans = kept_ranges(sorted(rendered, key=lambda s: s.start_ms), basis["duration_ms"])
         ing = self.svc.config().get("ingest") or {}
         factor = float(self.rcfg.get("wall_clock_factor") or ing.get("wall_clock_factor") or 4.0)
         floor = float(self.rcfg.get("wall_clock_floor_seconds") or ing.get("wall_clock_floor_seconds") or 1800)
@@ -315,14 +335,26 @@ class _RenderRun:
             inputs += ["-i", str(path)]
         screen_probe = (sources[roles[0]].get("probe") or {})
         size = (int(screen_probe.get("width") or 1920), int(screen_probe.get("height") or 1080))
+        options = self.row.get("options") or {}
+        aspects = self.owner.export_rules().get("aspects") or {}
+        frame = aspects.get(options.get("aspect")) if options.get("aspect") not in (None, "16:9") else None
+        out_frame = (int(frame["width"]), int(frame["height"])) if isinstance(frame, dict) else None
         graph_args = {
             "layout": layout, "ranges": ranges, "fps": fps, "crossfade_ms": int(self.rcfg.get("crossfade_ms") or 0),
             "sync_offset_ms": int(self.project.get("sync_offset_ms") or 0), "screen_size": size,
-            "camera_box": self.project.get("camera_box") or self.rcfg.get("camera_box"),
+            "camera_box": (basis["document"].get("camera_box") or self.project.get("camera_box")
+                           or self.rcfg.get("camera_box")),
             "corner_radius_ratio": float(self.rcfg.get("corner_radius_ratio") or 0.12),
+            "voice_filter": self._voice_filter(basis),
         }
         fx_plan, camera_full, fx_skipped = self._effect_plan(basis, rendered)
         expected_s = expected_ms / 1000
+        # VID1-11: music and sound effects join the inputs after the sources,
+        # so both passes see them at the same indexes; overlays follow them.
+        bed, bed_inputs, sound_report = await self._sound_bed(basis, rendered, ff, len(roles))
+        graph_args["bed"] = bed
+        inputs = [*inputs, *bed_inputs]
+        roles_and_bed = len(roles) + sum(1 for a in bed_inputs if a == "-i")
 
         # 1. loudness, measured on the edited sound alone
         await self.enter("loudness")
@@ -335,14 +367,23 @@ class _RenderRun:
 
         # 2. the overlays, each drawn once to a transparent clip (VID1-03)
         await self.enter("overlays")
-        plan, skipped = self._overlay_plan(basis, rendered, fps)
+        from agntspace.video.assets import AssetService, asset_ids_in, rights_manifest
+
+        applied_overlays = [o for o in (basis["document"].get("overlays") or []) if o.get("status") == "applied"]
+        templates_now = self.svc.edit_list.templates()
+        used_assets = asset_ids_in(applied_overlays, templates_now)
+        asset_uris = await AssetService(self.svc).data_uris(used_assets) if used_assets else {}
+        plan, skipped = self._overlay_plan(basis, rendered, fps, asset_uris)
         overlay_inputs: list[str] = []
-        overlay_specs: list[tuple[int, int]] = []
+        overlay_specs: list[tuple[int, int] | tuple[int, int, dict[str, float]]] = []
         for k, item in enumerate(plan):
             clip = await self._overlay_clip(item, ff=ff, encoders=encoders, fps=fps)
             item["clip"] = clip
             overlay_inputs += ["-i", str(clip)]
-            overlay_specs.append((len(roles) + k, item["start_ms"]))
+            if item.get("transform"):
+                overlay_specs.append((roles_and_bed + k, item["start_ms"], item["transform"]))
+            else:
+                overlay_specs.append((roles_and_bed + k, item["start_ms"]))
             await self.progress((k + 1) / max(1, len(plan)), force=True)
 
         # 3. the one encode pass
@@ -355,7 +396,7 @@ class _RenderRun:
         self.partials.append(tmp)
         g2 = render.build_filter(**graph_args, video=True, loudnorm=render.loudnorm_apply(self.rcfg, measured),
                                  overlays=overlay_specs, out_size=size, effects=fx_plan, camera_full=camera_full,
-                                 effect_style=self._effect_style())
+                                 effect_style=self._effect_style(), out_frame=out_frame)
         order = (["h264_nvenc"] if encoders.get("h264_nvenc") else []) + ["libx264"]
         last = ""
         for enc in order:
@@ -391,9 +432,14 @@ class _RenderRun:
 
         # 5. the verification gate
         await self.enter("verify")
+        # A cropped frame cannot be compared with the full-frame overlay and
+        # blur references; those checks are reported as not measured.
         check = await self._verify(ff, fp, final, fps=fps, expected_ms=expected_ms, cut_spans=cut_spans,
                                    rendered=rendered, words=basis["words"], cues=cues, sources=sources,
-                                   overlays=plan, size=size, blurs=_blurs_to_check(fx_plan))
+                                   overlays=None if out_frame else plan, size=size,
+                                   blurs=None if out_frame else _blurs_to_check(fx_plan))
+        check["not_measured"] = (["overlay_placement", "blur_detail"] if out_frame and (plan or fx_plan) else [])
+        check["aspect"] = options.get("aspect") or "16:9"
         video_ms, _audio = check.pop("_durations")
         check["overlays"] = [{k: item[k] for k in ("id", "template", "start_ms", "end_ms", "words")} for item in plan]
         check["overlays_skipped"] = skipped
@@ -406,7 +452,83 @@ class _RenderRun:
         # What was known about the screen when this was rendered (spec 7):
         # recorded, never blocking; the Render button asks first.
         check["privacy"] = {"state": review["state"], "counts": review["counts"]}
+        check["sound"] = sound_report
+        # VID1-17: what this video shows and on what terms; unknown terms are flagged.
+        from agntspace.video import brand_kit
+
+        drawn = {item["id"] for item in plan}
+        check["rights"] = await rights_manifest(
+            self.svc, [o for o in applied_overlays if o["id"] in drawn], templates_now,
+            brand_kit.load(getattr(self.svc._paths, "root_dir", None) if self.svc._paths is not None else None))
+        # VID1-11: the music (the person's asset, with its terms) and the
+        # sound effects (made by AgntSpace, CC0) are listed with the images.
+        music = (check.get("sound") or {}).get("music")
+        if music:
+            check["rights"]["assets"].append({"id": music["asset"], "name": music["name"], "kind": "music",
+                                              "origin": music["origin"], "terms": music["terms"],
+                                              "attribution": "", "terms_known": music["terms_known"]})
+            if not music["terms_known"]:
+                check["rights"]["unknown_terms"].append(music["asset"])
+        check["rights"]["sounds"] = [{"sound": e["sound"], "origin": e["origin"], "terms": e["terms"]}
+                                     for e in (check.get("sound") or {}).get("effects") or []]
+        if check["ok"] and not out_frame:
+            # VID1-05: what passed a render is approved work, saved with a still.
+            from agntspace.video.approved import ApprovedWorkService
+
+            try:
+                check["approved"] = await ApprovedWorkService(self.svc).capture(
+                    pid, render_id=self.row["id"], document=basis["document"],
+                    language=basis["transcript"]["language"] or "und", drawn=plan, effects=fx_plan, final=final, ff=ff)
+            except Exception:  # noqa: BLE001 — saving examples never fails a verified render; logged
+                log.warning("saving approved work for %s failed", pid, exc_info=True)
+                check["approved"] = {"saved": 0, "adopted": 0, "error": "approved_work_failed"}
+        if options.get("package"):
+            check["package"] = await self._write_package(final, basis, ranges, plan, sources, roles, fps, size,
+                                                         ok=check["ok"], credits=check.get("rights"))
         return {"verification": check, "duration_ms": video_ms, "logical_path": logical}
+
+    async def _write_package(self, final: Path, basis: dict[str, Any], ranges: list[Any], plan: list[dict[str, Any]],
+                             sources: dict[str, Any], roles: tuple[str, ...], fps: int, size: tuple[int, int], *,
+                             ok: bool, credits: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The timeline package beside the MP4 (VID1-06). Only a verified
+        render gets one: a timeline of a cut that failed its checks would hand
+        the same defect to the next editor."""
+        from agntspace.video import export
+
+        if not ok:
+            return {"written": False, "reason": "The render did not pass verification, so no timeline was exported."}
+        rules = self.owner.export_rules()
+        overlays = []
+        for item in plan:
+            ov = next((o for o in basis["document"].get("overlays") or [] if o["id"] == item["id"]), {})
+            overlays.append({**item, "params": ov.get("params") or {}})
+        marks = export.chapters(overlays, title=self.project.get("title") or "",
+                                chapter_templates=list(rules.get("chapter_templates") or []),
+                                param_names=list(rules.get("chapter_params") or []))
+        paths = {r: self.svc.source_path(sources[r]) for r in roles}
+        durations = {r: round(float((sources[r].get("probe") or {}).get("duration") or 0) * fps) for r in roles}
+        offset = round(int(self.project.get("sync_offset_ms") or 0) * fps / 1000) if "screen" in paths else 0
+        folder = final.with_name(f"{final.stem}-package")
+        files = await asyncio.to_thread(
+            export.write_package, folder, title=self.project.get("title") or "recording", fps=fps, size=size,
+            sources=paths, ranges=[(r.first, r.end) for r in ranges], overlays=[o for o in overlays if o.get("clip")],
+            durations=durations, screen_offset=offset, marks=marks)
+        rights = credits or {}
+        if rights:
+            await asyncio.to_thread((folder / "CREDITS.txt").write_text, export.credits_text(rights), encoding="utf-8")
+            files.append("CREDITS.txt")
+        return {"written": True, "files": files, "chapters": len(marks),
+                "unknown_terms": len(rights.get("unknown_terms") or [])}
+
+    def _voice_filter(self, basis: dict[str, Any]) -> str | None:
+        """The checked cleanup chain for the edit's voice level (VID1-18)."""
+        from agntspace.video.voice import VoiceCleanupError, voice_filter
+
+        level = ((basis["document"].get("audio") or {}).get("cleanup")) or "off"
+        try:
+            return voice_filter(self.svc.edit_list.config(), level)
+        except VoiceCleanupError as exc:
+            raise _Fail(exc.reason, exc.detail) from None
 
     # effects and layouts (VID1-16) ----------------------------------------
 
@@ -478,7 +600,8 @@ class _RenderRun:
 
     # overlays ---------------------------------------------------------------
 
-    def _overlay_plan(self, basis: dict[str, Any], rendered: list[Span], fps: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    def _overlay_plan(self, basis: dict[str, Any], rendered: list[Span], fps: int,
+                      assets: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """The overlays to draw, each with its window on THIS render's frame
         grid and its linted composition; and the ones that will not be drawn,
         each with the reason (never dropped silently)."""
@@ -512,6 +635,11 @@ class _RenderRun:
             except TemplateParamError as exc:
                 skipped.append({**base, "reason": "video_overlay_bad_params", "detail": exc.detail})
                 continue
+            missing = [v for n, r in spec.params.items() if r.get("type") == "asset"
+                       for v in [params.get(n)] if v and v not in (assets or {})]
+            if missing:
+                skipped.append({**base, "reason": "video_overlay_missing_asset", "detail": ", ".join(missing)})
+                continue
             fragment, _extra = composition.fill(spec, params)
             problems = composition.lint(fragment, kit, lint_cfg)
             if problems:
@@ -519,8 +647,10 @@ class _RenderRun:
                 continue
             duration = int(win["end_ms"]) - int(win["start_ms"])
             seed = composition.overlay_seed(ov["id"])
-            document = composition.build(spec, params, kit, duration_ms=duration, fps=fps, lang=lang, seed=seed)
+            document = composition.build(spec, params, kit, duration_ms=duration, fps=fps, lang=lang, seed=seed,
+                                         assets=assets)
             plan.append({**base, "start_ms": int(win["start_ms"]), "end_ms": int(win["end_ms"]),
+                         "transform": ov.get("transform"),
                          "duration_ms": duration, "document": document, "width": width, "height": height,
                          "key": composition.composition_hash(document, width=width, height=height, fps=fps)})
         return plan, skipped
@@ -590,6 +720,58 @@ class _RenderRun:
             results.append({"id": item["id"], "template": item["template"], "words": item["words"], "at_ms": mid,
                              "opaque": opaque, "mean_diff": round(diff, 1)})
         return results
+
+    async def _sound_bed(self, basis: dict[str, Any], rendered: list[Span], ff: str,
+                         first_index: int) -> tuple[dict[str, Any] | None, list[str], dict[str, Any]]:
+        """The music and sound effects of the edit as extra inputs, the bed
+        for ``render.build_filter``, and what the verification records."""
+        from agntspace.video.assets import AssetService
+        from agntspace.video.overlay_times import to_output
+        from agntspace.video.sound import SoundError, effect_file, sound_cfg
+
+        audio = basis["document"].get("audio") or {}
+        cfg = self.svc.edit_list.config()
+        report: dict[str, Any] = {"music": None, "effects": [], "skipped": []}
+        argv: list[str] = []
+        bed: dict[str, Any] = {"music": None, "sfx": [], "duck": sound_cfg(cfg).get("duck") or {}}
+        index = first_index
+        music = audio.get("music")
+        if music:
+            service = AssetService(self.svc)
+            row = await service.get(str(music.get("asset")))
+            path = service._path(row) if row and row.get("kind") == "music" else None
+            if path is None or not path.is_file():
+                report["skipped"].append({"item": "music", "reason": "video_sound_music_missing",
+                                          "detail": f"The music asset {music.get('asset')!r} is gone."})
+            else:
+                argv += ["-stream_loop", "-1", "-i", str(path)]
+                bed["music"] = (index, float(music.get("gain_db", -18)))
+                report["music"] = {"asset": row["id"], "name": row["name"], "terms": row["terms"],
+                                   "terms_known": row["terms_known"], "origin": row["origin"]}
+                index += 1
+        words = basis["words"]
+        cache = self.svc.cache_dir(self.project["id"]) / "sound" if hasattr(self.svc, "cache_dir") else None
+        for s in audio.get("sfx") or []:
+            w = int(s["word"])
+            at = to_output(int(words[w]["start_ms"]), rendered) if 0 <= w < len(words) else None
+            if at is None:
+                report["skipped"].append({"item": s["id"], "reason": "video_sound_word_cut",
+                                          "detail": f"The word under the {s['sound']} effect is cut from the edit."})
+                continue
+            try:
+                f = await effect_file(cache or Path(self.svc._paths.root_dir) / "agntspace" / ".cache" / "sound",
+                                      ff, cfg, str(s["sound"]))
+            except SoundError as exc:
+                report["skipped"].append({"item": s["id"], "reason": exc.reason, "detail": exc.detail})
+                continue
+            argv += ["-i", str(f)]
+            bed["sfx"].append((index, at, float(s.get("gain_db", -6))))
+            report["effects"].append({"id": s["id"], "sound": s["sound"], "at_ms": at,
+                                      "origin": "made by AgntSpace from a recipe", "terms": "CC0"})
+            index += 1
+        if not bed["music"] and not bed["sfx"]:
+            return None, [], report
+        return bed, argv, report
 
     def _authorize(self, logical: str) -> Path:
         writer = getattr(self.svc, "_writer", None)

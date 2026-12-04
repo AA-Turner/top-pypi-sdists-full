@@ -67,6 +67,15 @@ impl RunKind {
     }
 }
 
+/// What a run does, read from its frozen request; a request without a command builds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default)]
+pub struct RunWork {
+    pub command: RunCommand,
+    /// The target a clone run copies from; null for every other run.
+    pub clone_from: Option<String>,
+}
+
 /// The `sqb` command a run executes; a job run executes its job's, and a group run builds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -423,6 +432,12 @@ pub struct RunRecord {
         deserialize_with = "crate::runs::_helpers::lifecycle::narrowing::authored_command"
     )]
     pub command: Option<Vec<String>>,
+    /// What the run does: a build, or a clone or janitor that copies or cleans up each object as a node.
+    #[serde(
+        default,
+        deserialize_with = "crate::runs::_helpers::lifecycle::narrowing::frozen_work"
+    )]
+    pub work: RunWork,
     /// Each node a claimed run waits to write while another run holds it; empty when it waits for none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting_for: Vec<NodeWait>,
@@ -677,9 +692,11 @@ pub struct RunEventRecord {
     /// A summary of what an event names, such as a member retry, the command a worker started or why an audit was not run; never error or SQL text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// For a check's result: its name as declared, its ID and this result's, and how many rows it found; never its SQL or rows.
+    /// For a check's result: its name as declared, the column it is attached to, its ID and this result's, and how many rows it found; never its SQL or rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_column: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_binding_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1274,7 +1291,6 @@ pub(crate) struct GroupContext {
     pub(crate) parent: GroupRun,
     pub(crate) children: Vec<GroupRun>,
     pub(crate) definitions: crate::declarations::models::Definitions,
-    pub(crate) critical_failed: bool,
 }
 
 /// Differing retries retain conflict evidence while preserving the first output bytes.

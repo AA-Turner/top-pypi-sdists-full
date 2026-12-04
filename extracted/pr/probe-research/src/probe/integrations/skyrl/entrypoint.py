@@ -45,6 +45,7 @@ def main() -> None:
     run, is_owner = opened if opened else (None, False)
     restore = None
     if run is not None:  # the policy workers join as their own producers (per-sample metrics, T3)
+        guard.bind(run)
         restore = guard.call("the workers' setup hook", add_setup_hook, os.environ)
     try:
         initialize_ray(train_config)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-config
-Version: 1.13.0
+Version: 1.13.1
 Summary: Airflow utilities for configuration of many DAGs and DAG environments
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-config
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-config
@@ -31,7 +31,7 @@ Requires-Dist: apache-airflow<3,>=2.9; extra == 'airflow'
 Provides-Extra: airflow3
 Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow3'
 Requires-Dist: apache-airflow-providers-standard; extra == 'airflow3'
-Requires-Dist: apache-airflow<3.4,>=3; extra == 'airflow3'
+Requires-Dist: apache-airflow<3.5,>=3; extra == 'airflow3'
 Provides-Extra: develop
 Requires-Dist: airflow-balancer>=0.6.0; extra == 'develop'
 Requires-Dist: airflow-common; extra == 'develop'

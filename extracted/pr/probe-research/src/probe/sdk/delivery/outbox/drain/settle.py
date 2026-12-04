@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import Any, Callable
 
 from probe.foundation.durable.durable import fsync_directory, now_iso, write_text_atomic
 from probe.sdk import errors
@@ -25,6 +25,23 @@ MIN_TRANSIENT_ATTEMPTS = 50
 _RUN_BUSY_RECHECK_SECONDS = 5.0
 #: A lane's note while the server holds its run's close for queued data (I15d).
 SERVER_STORING_NOTE = "the server is storing this run's queued data; the close is sent again shortly"
+#: Called with the run ref of each write set aside because a newer attempt owns its run (B-2): the run layer counts
+#: it on that run's `losses` (`run.losses.count_superseded_write`), so delivery never imports the run.
+_superseded_listeners: list[Callable[[str], None]] = []
+
+
+def listen_superseded(callback: Callable[[str], None]) -> None:
+    """Call ``callback(run_ref)`` for every superseded write set aside in this process. Once per callback."""
+    if callback not in _superseded_listeners:
+        _superseded_listeners.append(callback)
+
+
+def _send_superseded(op: dict) -> None:
+    for callback in list(_superseded_listeners):
+        try:
+            callback(str(op.get("run_ref") or ""))
+        except Exception:  # noqa: BLE001 -- a count never breaks the drain
+            pass
 
 
 def _is_own_run_in_trash(op: dict, exc: Exception) -> bool:
@@ -43,6 +60,17 @@ def _is_own_run_in_trash(op: dict, exc: Exception) -> bool:
     upload = op.get("upload")
     anchor = upload.get("anchor_id") if isinstance(upload, dict) else None
     return run_id in (op.get("run_ref"), anchor) or re.search(rf"/runs/{re.escape(run_id)}(?:[/?]|$)", path) is not None
+
+
+def _is_refused_for_good(exc: Exception) -> bool:
+    """The server (a 4xx that is not a "not now", or a 501) or the credential gate refused the write itself; not
+    an outage or a rate limit that outlasted its patience, nor a refusal on the adopted route (B-5)."""
+    if isinstance(exc, AdoptedRouteRefused):
+        return False
+    status = getattr(exc, "status", None)
+    if isinstance(exc, CredentialBlocked) or status in _PERMANENT_STATUSES:
+        return True
+    return isinstance(status, int) and 400 <= status < 500 and status not in _TRANSIENT_STATUSES
 
 
 def _stamp_trash_refusal(op: dict, exc: Exception) -> None:
@@ -259,6 +287,7 @@ class DrainSettleMixin:
         if errors.names_stale_write_epoch(exc) and not _is_multipart(op):
             from ..... import analytics as _telemetry
 
+            _send_superseded(op)
             return self._set_aside(path, op, exc, lane, _telemetry.DiscardReason.SUPERSEDED)
         _stamp_trash_refusal(op, exc)
         verdict = classify(exc)
@@ -315,6 +344,8 @@ class DrainSettleMixin:
         fsync_directory(target)
         fsync_directory(path.parent)
         self.report.set_aside.setdefault(reason, DiscardCounts()).add(op)
+        if isinstance(op.get("run_ref"), str):
+            self.report.set_aside_refs.add(op["run_ref"])
         self.report.progressed_runs.add(lane)
         self.report.note_run_progress(op, delivered=False)
         self.settled_upload = self.settled_upload or op.get("kind") == "upload"
@@ -342,7 +373,11 @@ class DrainSettleMixin:
 
     @staticmethod
     def _apply_transient_budget(verdict: str, exc: Exception, op: dict) -> str:
-        """``"permanent"`` for a transient failure that has spent its patience, else ``verdict``."""
+        """``"permanent"`` for a transient failure that has spent its patience, else ``verdict``. A failure that
+        never reached the server is an outage, not this op's fault: it spends none and restarts the clock (B-5)."""
+        if verdict == "transient" and getattr(exc, "unreachable", False):
+            op.pop("first_failed_at", None)
+            return verdict
         if (
             verdict == "transient"
             # This computer's workspace limit refused (e.g. it names a deleted workspace):
@@ -430,11 +465,11 @@ class DrainSettleMixin:
             and not isinstance(exc, (CredentialBlocked, AdoptedRouteRefused))
         ):
             self._record_fallback_row(op)
-        if _is_multipart(op) and not isinstance(exc, AdoptedRouteRefused):
-            # Plan (g): a dead multipart upload keeps no bytes (one refused on the adopted
-            # route keeps them, for a retry with its own credential, and is never aborted
-            # with the adopting login: that is a DELETE). Its staged copy goes and the
-            # server's upload is aborted (best-effort: the server sweeps an idle one).
+        if _is_multipart(op) and _is_refused_for_good(exc):
+            # Plan (g): a multipart upload the server refused (a 4xx) keeps no bytes. One that ran out of
+            # transient patience keeps them for `probe outbox retry` (B-5), as does one refused on the adopted
+            # route, for a retry with its own credential (never aborted with the adopting login: a DELETE).
+            # Otherwise its staged copy goes and the server's upload is aborted (the server sweeps an idle one).
             try:
                 multipart_storage("multipart").on_dead_letter(self.journal, self.choose_client, op)
             except Exception:  # noqa: BLE001 -- cleanup never breaks the drain
@@ -522,6 +557,25 @@ class DrainSettleMixin:
             # audit trail `probe outbox status` shows), no longer counting as
             # blocking (`Run._queued_ops`).
             op["blocking"] = False
+            return
+        shaped = None if self.journal.receipt_enabled else _upload_fallback_request(op)
+        if shaped is not None:
+            # No answer now (a multipart copy past its 7-day TTL fails before any request, often offline): the row
+            # is queued in the run's lane, as `settle_for_close` queues one, never lost with the bytes (C-11).
+            try:
+                row = self.journal._base_op("http", op.get("run_ref"), path=shaped[0])
+                # Sent as the upload would have been: its credential and attribution, not this drain's.
+                row.update(context=op.get("context"), attribution=op.get("attribution", row["attribution"]))
+                for key in ("agent_session", "event_at", "write_origin"):
+                    if key in op:
+                        row[key] = op[key]
+                    else:
+                        row.pop(key, None)
+                row.update({"method": "POST", "path": shaped[0], "body": shaped[1]})
+                self.journal._append(row)
+                op["blocking"] = False
+            except Exception:  # noqa: BLE001 -- the dead letter still names the file
+                pass
 
     def _is_unreachable(self, exc: Exception) -> bool:
         """Whether ``exc`` says nobody's op can land, so the pass stops (`report.unreachable`)."""
@@ -590,10 +644,12 @@ from probe.sdk.delivery.ops.ingest_queue import get_data_pending_points  # noqa:
 from probe.sdk.delivery.outbox.drain.coalesce import _count_producers  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import CONFLICT_KEY, _edge_already_there, _is_conflict_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.classify import _PERMANENT_STATUSES, _TRANSIENT_STATUSES  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _failing_for_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _is_multipart  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _meta_of  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.op_handler import _upload_fallback_request  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _record_upload_fallback  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import DiscardCounts, TRASH_REFUSAL_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _redact  # noqa: E402 -- pieces need each other; the front door loads this one first

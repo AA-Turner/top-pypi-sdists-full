@@ -171,6 +171,29 @@ class Keyspace:
                 demanded |= region.spans
         return frozenset(demanded)
 
+    @cached_property
+    def base_only_completes(self) -> frozenset[str]:
+        """The spans only a base-region completion pads (`returns` beside
+        `lines`): no extension region keeps them, so a row their padding
+        keeps is a row of the complete source, which every branch holds.
+        Padding them in each branch manufactures nothing twice."""
+        return self.regions[0].live_completes - frozenset().union(
+            *(r.spans for r in self.live_regions)
+        )
+
+    @cached_property
+    def completion_kept_spans(self) -> frozenset[str]:
+        """The spans only regions without rows of their own keep apart: every
+        row of such a region is a row of a complete source beside a partial
+        one (`customers` beside `notes`), so nothing there is manufactured."""
+        own = frozenset().union(*(r.spans for r in self.live_regions if r.has_own_rows))
+        return (
+            frozenset().union(
+                *(r.spans for r in self.live_regions if not r.has_own_rows)
+            )
+            - own
+        )
+
     def carries_output(self, region: Region) -> bool:
         """An extension row of ``region`` holds a value for some output."""
         return self._output_within(region.own_reach)

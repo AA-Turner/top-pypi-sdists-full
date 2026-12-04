@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exomem
-Version: 0.220.0
+Version: 0.224.0
 Summary: Local knowledge substrate for owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
 Project-URL: Homepage, https://evermatter.ai
 Project-URL: Documentation, https://github.com/substrate-systems/evermatter/blob/main/QUICKSTART.md
@@ -661,9 +661,8 @@ exact queries. YAML, JSONL, XML and TOML exports get bounded text previews.
 These paths need no optional extras; see [source formats](docs/source-formats.md)
 for limits and governance behavior.
 
-`lean` and `hybrid` remain available for constrained machines. Generated image
-captioning and speaker diarization are advanced opt-ins, not requirements for
-the standard multimodal path.
+`lean` and `hybrid` remain available for constrained machines. The standard
+profile offers OCR, ASR, and CLIP. Speaker diarization is optional.
 
 System tools: Tesseract is required for image OCR. On Windows:
 

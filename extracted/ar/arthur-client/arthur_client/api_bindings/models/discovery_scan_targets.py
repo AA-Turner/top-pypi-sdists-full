@@ -26,9 +26,9 @@ from typing_extensions import Self
 
 class DiscoveryScanTargets(BaseModel):
     """
-    What \"Scan now\" would do in a scope, read without starting anything.  A plan rather than a `ResourceList`: `unavailable_reason` describes the whole scope - its configs and sources as much as its engines - so it has no place on a page of records, and the targets are bounded by the organization's engines.
+    What \"Scan now\" would do in a scope, read without starting anything.  A plan rather than a `ResourceList`: `unavailable_reason` describes the whole scope, so it has no place on a page of records, and the targets are bounded by the organization's engines.
     """ # noqa: E501
-    targets: List[DiscoveryScanTarget] = Field(description="Every engine in scope that has a config to run, whether it would be scanned or skipped, sorted by name.")
+    targets: List[DiscoveryScanTarget] = Field(description="Every engine in scope that has a config to run or GenAI enabled, whether it would be scanned or skipped, sorted by name.")
     unavailable_reason: Optional[DiscoveryScanUnavailableReason]
     __properties: ClassVar[List[str]] = ["targets", "unavailable_reason"]
 

@@ -196,7 +196,9 @@ class MongodbEmployeeAccessGrant(pulumi.CustomResource):
 
         ## Import
 
-        The resource can be imported using project ID and cluster name, in the format `PROJECTID-CLUSTERNAME`, e.g.
+        The resource can be imported using project ID and cluster name, in the format `{project_id}/{cluster_name}`, e.g.
+
+        The legacy `{project_id}-{cluster_name}` format is still accepted but deprecated.
 
         For more information see: [MongoDB Employee Access Grant API doc](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-grantmongodbemployeeaccess).
 
@@ -241,7 +243,9 @@ class MongodbEmployeeAccessGrant(pulumi.CustomResource):
 
         ## Import
 
-        The resource can be imported using project ID and cluster name, in the format `PROJECTID-CLUSTERNAME`, e.g.
+        The resource can be imported using project ID and cluster name, in the format `{project_id}/{cluster_name}`, e.g.
+
+        The legacy `{project_id}-{cluster_name}` format is still accepted but deprecated.
 
         For more information see: [MongoDB Employee Access Grant API doc](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-grantmongodbemployeeaccess).
 
@@ -321,6 +325,20 @@ class MongodbEmployeeAccessGrant(pulumi.CustomResource):
         __props__.__dict__["grant_type"] = grant_type
         __props__.__dict__["project_id"] = project_id
         return MongodbEmployeeAccessGrant(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            cluster_name: pulumi.Input[Optional[_builtins.str]] = None,
+            expiration_time: pulumi.Input[Optional[_builtins.str]] = None,
+            grant_type: pulumi.Input[Optional[_builtins.str]] = None,
+            project_id: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["clusterName"] = cluster_name
+        __props__["expirationTime"] = expiration_time
+        __props__["grantType"] = grant_type
+        __props__["projectId"] = project_id
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/mongodbEmployeeAccessGrant:MongodbEmployeeAccessGrant', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="clusterName")

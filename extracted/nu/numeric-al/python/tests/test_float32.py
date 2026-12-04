@@ -47,13 +47,13 @@ class SinglePrecisionStorage(unittest.TestCase):
             for real in ("float32", "float64"):
                 with self.assertRaises(numerical.error):
                     numerical.asarray(source, real)
-        self.assertEqual(numerical.asarray(np.int16([1, 2])).dtype, "float64")  # integers: float64, no integer dtype
+        self.assertEqual(numerical.asarray(np.int16([1, 2])).dtype, "int64")  # integers: int64, as NumPy reads them
 
     def test_constructors_take_the_four_dtypes(self):
         for dtype in DTYPES:
             self.assertEqual(numerical.zeros((2, 3), dtype).dtype, dtype)
             self.assertEqual(numerical.ones(2, dtype).dtype, dtype)
-            self.assertEqual(numerical.eye(3, dtype).dtype, dtype)
+            self.assertEqual(numerical.eye(3, dtype=dtype).dtype, dtype)
             self.assertEqual(numerical.Tensor([1, 2], dtype=dtype).dtype, dtype)
         self.assertEqual(numerical.full(2, 1 + 1j, "complex64").tolist(), [1 + 1j, 1 + 1j])
         with self.assertRaises(TypeError):
@@ -132,7 +132,7 @@ class SinglePrecisionArithmetic(unittest.TestCase):
         want = self.x.astype(float) @ self.x.T.astype(float)
         self.assertLess(np.max(np.abs(np.asarray(product) - want)), 32 * EPS32 * np.max(np.abs(want)))
         self.assertEqual(numerical.einsum("ij,ij->i", x, x).dtype, "float32")
-        self.assertIsInstance(x[1, 2], float)
+        self.assertEqual((x[1, 2].dtype, x[1, 2].shape), ("float32", ()))  # an element: a rank-0 Tensor of its dtype
         self.assertEqual(x[1, 2], float(self.x[1, 2]))
         self.assertEqual(x[1:, ::2].dtype, "float32")
         self.assertEqual(x.reshape(63).dtype, "float32")
@@ -216,8 +216,8 @@ class SinglePrecisionLinearAlgebra(unittest.TestCase):
         near = (np.eye(n) + 0.01 * a).astype(np.float32)  # a determinant float32 holds (a's own overflows it)
         exact = np.linalg.det(near.astype(np.float64))
         determinant = numerical.det(near)
-        self.assertIsInstance(determinant, float)
-        self.assertLess(abs(determinant - exact), 20 * n * EPS32 * abs(exact))
+        self.assertEqual((determinant.dtype, determinant.shape), ("float32", ()))
+        self.assertLess(abs(float(determinant) - exact), 20 * n * EPS32 * abs(exact))
         sign, logarithm = numerical.slogdet(near)
         self.assertEqual(sign, float(np.sign(exact)))
         self.assertLess(abs(logarithm - np.log(abs(exact))), 20 * n * EPS32)

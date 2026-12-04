@@ -4,7 +4,7 @@ requires = ["uv-build>=0.8"]
 
 [project]
 name = "extra-platforms"
-version = "14.0.1"
+version = "15.0.0"
 description = "🔎 Detect architectures, platforms, shells, terminals, CI systems and agents, grouped by family"
 readme = "readme.md"
 keywords = [
@@ -112,6 +112,7 @@ keywords = [
     "Nobara",
     "Nushell",
     "NuTyX",
+    "Omarchy",
     "OpenAI Codex",
     "OpenBSD",
     "openSUSE",
@@ -166,6 +167,7 @@ keywords = [
     "VS Code Terminal",
     "WebAssembly (32-bit)",
     "WebAssembly (64-bit)",
+    "webOS",
     "WezTerm",
     "Windows",
     "Windows Subsystem for Linux",
@@ -256,12 +258,12 @@ name = "Kevin Deldycke"
 email = "kevin@deldycke.com"
 
 [project.optional-dependencies]
-pytest = ["pytest>=8.4"]
+pytest = ["pytest>=7.3.2"]
 
 [project.urls]
 Changelog = "https://github.com/kdeldycke/extra-platforms/blob/main/changelog.md"
 Documentation = "https://kdeldycke.github.io/extra-platforms"
-Download = "https://github.com/kdeldycke/extra-platforms/releases/tag/v14.0.1"
+Download = "https://github.com/kdeldycke/extra-platforms/releases/tag/v15.0.0"
 Funding = "https://github.com/sponsors/kdeldycke"
 Homepage = "https://github.com/kdeldycke/extra-platforms"
 Issues = "https://github.com/kdeldycke/extra-platforms/issues"
@@ -275,23 +277,24 @@ extra-platforms = "extra_platforms.pytest"
 
 [dependency-groups]
 test = [
-    "coverage[toml]>=7.13",
+    "coverage>=7.13",
     "pytest>=9",
-    "pytest-github-actions-annotate-failures>=0.3",
-    "pytest-randomly>=4",
-    "pytest-xdist[psutil]>=3.7",
+    "pytest-github-actions-annotate-failures>=0.4.2",
+    "pytest-randomly>=3.8",
+    "pytest-xdist[psutil]>=3.0.2",
     "requests>=2.34",
 ]
 docs = [
-    "click-extra[sphinx]>=9.4",
+    "click-extra[sphinx]>=10.4",
     "furo>=2025.12.19",
-    "myst-parser>=5.1",
-    "pytest>=8.4",
+    "myst-parser>=5.2",
+    "pytest>=7.3.2",
     "sphinx>=9.1",
-    "sphinx-autodoc-typehints>=2",
-    "sphinx-copybutton>=0.5",
-    "sphinx-design>=0.7",
-    "sphinxcontrib-mermaid>=1.2.3",
+    "sphinx-autodoc-typehints>=3.14",
+    "sphinx-copybutton>=0.5.2",
+    "sphinx-design>=0.8",
+    "sphinx-sitemap>=2.6",
+    "sphinxcontrib-mermaid>=2.1",
     "sphinxext-opengraph>=0.11",
 ]
 
@@ -301,6 +304,9 @@ exclude-newer = "1 week"
 
 [tool.uv.dependency-groups.docs]
 requires-python = ">= 3.12"
+
+[tool.uv.exclude-newer-package]
+click-extra = "2026-11-29T00:00:00Z"
 
 [tool.uv.build-backend]
 module-root = ""
@@ -360,7 +366,6 @@ extend-ignore-re = ["(?s)<!-- typos:off -->.*?<!-- typos:on -->"]
 extend-ignore-identifiers-re = [
     "Tru64",
     "PASE",
-    "Sur",
 ]
 
 [tool.typos.default.extend-identifiers]
@@ -435,7 +440,7 @@ fail_under = 86.5
 precision = 2
 
 [tool.bumpversion]
-current_version = "14.0.1"
+current_version = "15.0.0"
 parse = '(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(\.dev(?P<dev>\d+))?'
 serialize = [
     "{major}.{minor}.{patch}.dev{dev}",
@@ -526,6 +531,14 @@ PLC0415 = "Function-level imports are deliberate here: they break the import cyc
 [tool.repomatic.nuitka]
 enabled = false
 
+[tool.repomatic.sphinx]
+fail-on-warning = true
+
+[[tool.repomatic.test-matrix.full-include]]
+os = "ubuntu-26.04-arm"
+python-version = "3.15"
+source = "sdist"
+
 [tool.repomatic.test-matrix.variations]
 os = [
     "ubuntu-24.04",
@@ -533,7 +546,6 @@ os = [
     "ubuntu-22.04",
     "macos-15",
     "macos-15-intel",
-    "macos-14",
     "windows-2022",
 ]
 

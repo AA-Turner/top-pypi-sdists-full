@@ -118,11 +118,13 @@ def additive_operations(client: Composio) -> None:
         name="project",
         config={
             "is_2FA_enabled": True,
-            "mask_secret_keys_in_connected_account": False,
             "log_visibility_setting": "show_all",
         },
     )
     client.org.owner.project.create(name="project", config={"is_2FA_enabled": "yes"})  # type: ignore[call-overload]
+    client.org.owner.project.create(  # type: ignore[call-overload]
+        name="project", config={"mask_secret_keys_in_connected_account": False}
+    )
     # A path parameter is a string.
     client.logs.retrieve_tool_execution(1)  # type: ignore[arg-type]
 

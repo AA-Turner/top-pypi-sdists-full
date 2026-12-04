@@ -209,9 +209,14 @@ class SampleReadsMixin:
         pass_rule: str | None = None,
         include: Iterable[str] | None = None,
         split: str | None = None,
+        task: str | None = None,
+        evidence_snapshot: str | None = None,
+        should_pin_snapshot: bool = False,
     ) -> dict:
         """`GET /v1/runs/{id}/samples/stats`: grouped measures (`SampleStats`). Several runs read
-        side by side (`runs=a,b`)."""
+        side by side (`runs=a,b`). `task`: one task instance's samples (its id). With
+        `should_pin_snapshot`, one run's answer carries its `evidence_snapshot` (none if the run
+        moved during the read); given back, a read is that moment's or a 409."""
         runs = [run_ids] if isinstance(run_ids, str) else list(run_ids)
         query = _build_query(
             by=list(by),
@@ -220,6 +225,9 @@ class SampleReadsMixin:
             **{"pass": pass_rule},
             include=list(include or ()),
             split=split,
+            task=task,
+            evidence_snapshot=evidence_snapshot,
+            pin_snapshot=should_pin_snapshot or None,
             runs=runs if len(runs) > 1 else None,
         )
         return self.transport.get(f"/v1/runs/{_quote(runs[0])}/samples/stats", params=query)
@@ -243,11 +251,13 @@ class SampleReadsMixin:
         runs: Iterable[str] | None = None,
         cursor: str | None = None,
         limit: int | None = None,
+        task: str | None = None,
     ) -> dict:
         """`GET /v1/runs/{id}/tasks`: the run's task instances with their totals (`TaskList`); `split` train (the
-        default), eval or sft."""
+        default), eval or sft; `task` one task instance (its id)."""
         query = _build_query(
-            sort=sort, split=split, where=_build_where(where), runs=list(runs or ()), cursor=cursor, limit=limit
+            sort=sort, split=split, where=_build_where(where), runs=list(runs or ()), cursor=cursor, limit=limit,
+            task=task,
         )
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/tasks", params=query)
 

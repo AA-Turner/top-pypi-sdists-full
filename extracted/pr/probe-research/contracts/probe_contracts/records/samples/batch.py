@@ -134,12 +134,18 @@ class SamplePointsIn(BaseModel):
                              points=self.points, updates=self.updates)  # fmt: skip
 
 
+#: Why a batch answer names what it did not store (`ignored`): what an older client never reads, so never a 4xx.
+IGNORED_DOC = ("what of the batch this server did not store, by name: a field a part's role does not own "
+               "(`<role>.<field>`, stripped), a per-sample metric key past the run's key budget (`metrics.<key>`)")
+
+
 class SampleBatchOut(BaseModel):
     """201, once applied: `unchanged` parts were already stored by an earlier delivery (a retry)."""
 
     accepted: int
     written: int
     unchanged: int
+    ignored: list[str] = Field(default_factory=list, description=IGNORED_DOC)
 
 
 class SampleBatchQueued(BaseModel):
@@ -148,3 +154,4 @@ class SampleBatchQueued(BaseModel):
     accepted: int
     queued: bool = True
     messages: list[str] = Field(default_factory=list)
+    ignored: list[str] = Field(default_factory=list, description=IGNORED_DOC)

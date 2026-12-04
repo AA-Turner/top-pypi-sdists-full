@@ -27,9 +27,9 @@ from typing_extensions import Self
 
 class DiscoveryScanFetchStatus(BaseModel):
     """
-    One fetch a leg of the scan chained: the job that carries what the leg found from the engine's GenAI Engine to the Platform's agents.  A leg is chained a fetch when it succeeds, and when it fails after publishing something. A leg that failed before publishing anything chains none, so there is nothing here to wait for on its behalf.
+    One fetch of the scan: the job that carries agents from the engine's GenAI Engine to the Platform's agents.  A leg is chained a fetch when it succeeds, and when it fails after publishing something. A leg that failed before publishing anything chains none, so there is nothing here to wait for on its behalf. A scan of an engine with no active discovery source has no legs and exactly one fetch, with no source: it brings in the agents the engine knows on its own, from traces or manual creation.
     """ # noqa: E501
-    discovery_source_id: StrictStr = Field(description="ID of the discovery source whose tasks this fetch uploads.")
+    discovery_source_id: Optional[StrictStr]
     job_id: StrictStr = Field(description="ID of the fetch job.")
     state: DiscoveryScanSourceState = Field(description="Whether this fetch is still pending, and how it ended if not.")
     job_state: JobState = Field(description="Raw state of the fetch job.")
@@ -76,6 +76,11 @@ class DiscoveryScanFetchStatus(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # set to None if discovery_source_id (nullable) is None
+        # and model_fields_set contains the field
+        if self.discovery_source_id is None and "discovery_source_id" in self.model_fields_set:
+            _dict['discovery_source_id'] = None
+
         # set to None if finished_at (nullable) is None
         # and model_fields_set contains the field
         if self.finished_at is None and "finished_at" in self.model_fields_set:

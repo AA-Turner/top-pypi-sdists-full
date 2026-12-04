@@ -704,9 +704,9 @@ class Databases(object):
                     if dumpMode and colList:
                         if conf.db not in kb.data.cachedColumns:
                             kb.data.cachedColumns[conf.db] = {}
-                        kb.data.cachedColumns[conf.db][safeSQLIdentificatorNaming(conf.tbl, True)] = dict((_, None) for _ in colList)
+                        kb.data.cachedColumns[conf.db][safeSQLIdentificatorNaming(tbl, True)] = dict((_, None) for _ in colList)
                     else:
-                        parseSqliteTableSchema(unArrayizeValue(values))
+                        parseSqliteTableSchema(unArrayizeValue(values), tbl)
 
                 elif not isNoneValue(values):
                     table = {}
@@ -813,13 +813,13 @@ class Databases(object):
                     if dumpMode and colList:
                         if conf.db not in kb.data.cachedColumns:
                             kb.data.cachedColumns[conf.db] = {}
-                        kb.data.cachedColumns[conf.db][safeSQLIdentificatorNaming(conf.tbl, True)] = dict((_, None) for _ in colList)
+                        kb.data.cachedColumns[conf.db][safeSQLIdentificatorNaming(tbl, True)] = dict((_, None) for _ in colList)
                     else:
                         query = rootQuery.blind.query % unsafeSQLIdentificatorNaming(tbl)
                         value = unArrayizeValue(inject.getValue(query, union=False, error=False))
-                        parseSqliteTableSchema(unArrayizeValue(value))
+                        parseSqliteTableSchema(unArrayizeValue(value), tbl)
 
-                    return kb.data.cachedColumns
+                    continue
 
                 table = {}
                 columns = {}
@@ -1058,7 +1058,7 @@ class Databases(object):
         query = agent.whereQuery(query)
         count = inject.getValue(query, expected=EXPECTED.INT, charsetType=CHARSET_TYPE.DIGITS)
 
-        if isNumPosStrValue(count):
+        if isNumPosStrValue(count) or count in (0, "0"):     # Note: including empty tables (i.e. 0 entries)
             if safeSQLIdentificatorNaming(db) not in kb.data.cachedCounts:
                 kb.data.cachedCounts[safeSQLIdentificatorNaming(db)] = {}
 
@@ -1234,7 +1234,8 @@ class Databases(object):
         infoMsg = "fetching stored procedures"
         logger.info(infoMsg)
 
-        rootQuery = queries[Backend.getIdentifiedDbms()].procedures
+        dbms = Backend.getIdentifiedDbms()
+        rootQuery = queries[dbms].procedures if dbms in queries and "procedures" in queries[dbms] else {}
 
         # Generic-first by design: a DBMS is supported iff it declares a <procedures> query block in
         # queries.xml (INFORMATION_SCHEMA.ROUTINES / pg_proc / sys.sql_modules / ALL_SOURCE / RDB$PROCEDURES).

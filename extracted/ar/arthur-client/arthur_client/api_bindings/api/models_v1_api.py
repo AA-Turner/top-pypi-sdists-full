@@ -20,6 +20,7 @@ from pydantic import Field, StrictStr
 from typing import List, Optional
 from typing_extensions import Annotated
 from arthur_client.api_bindings.models.dashboard_preferences import DashboardPreferences
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
 from arthur_client.api_bindings.models.display_settings import DisplaySettings
 from arthur_client.api_bindings.models.generate_metrics_spec_request import GenerateMetricsSpecRequest
 from arthur_client.api_bindings.models.infrastructure import Infrastructure
@@ -1974,8 +1975,10 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter the results for the models with a name similar to this name. Optional.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter the results for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -2009,10 +2012,14 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -2049,6 +2056,8 @@ class ModelsV1Api:
             infrastructure=infrastructure,
             model_problem_type=model_problem_type,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -2084,8 +2093,10 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter the results for the models with a name similar to this name. Optional.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter the results for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -2119,10 +2130,14 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -2159,6 +2174,8 @@ class ModelsV1Api:
             infrastructure=infrastructure,
             model_problem_type=model_problem_type,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -2194,8 +2211,10 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter the results for the models with a name similar to this name. Optional.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter the results for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -2229,10 +2248,14 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -2269,6 +2292,8 @@ class ModelsV1Api:
             infrastructure=infrastructure,
             model_problem_type=model_problem_type,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -2301,6 +2326,8 @@ class ModelsV1Api:
         infrastructure,
         model_problem_type,
         exclude_model_problem_types,
+        dataset_kinds,
+        exclude_dataset_kinds,
         page,
         page_size,
         _request_auth,
@@ -2313,6 +2340,8 @@ class ModelsV1Api:
 
         _collection_formats: Dict[str, str] = {
             'exclude_model_problem_types': 'multi',
+            'dataset_kinds': 'multi',
+            'exclude_dataset_kinds': 'multi',
         }
 
         _path_params: Dict[str, str] = {}
@@ -2359,6 +2388,14 @@ class ModelsV1Api:
         if exclude_model_problem_types is not None:
             
             _query_params.append(('exclude_model_problem_types', exclude_model_problem_types))
+            
+        if dataset_kinds is not None:
+            
+            _query_params.append(('dataset_kinds', dataset_kinds))
+            
+        if exclude_dataset_kinds is not None:
+            
+            _query_params.append(('exclude_dataset_kinds', exclude_dataset_kinds))
             
         if page is not None:
             
@@ -2415,9 +2452,11 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter for models with a name similar to this name.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
         model_ids: Annotated[Optional[Annotated[List[Optional[StrictStr]], Field(max_length=50)]], Field(description="Filter for models whose ID is in this list. Optional.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -2451,12 +2490,16 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
         :param model_ids: Filter for models whose ID is in this list. Optional.
         :type model_ids: List[Optional[str]]
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -2494,6 +2537,8 @@ class ModelsV1Api:
             model_problem_type=model_problem_type,
             model_ids=model_ids,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -2529,9 +2574,11 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter for models with a name similar to this name.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
         model_ids: Annotated[Optional[Annotated[List[Optional[StrictStr]], Field(max_length=50)]], Field(description="Filter for models whose ID is in this list. Optional.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -2565,12 +2612,16 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
         :param model_ids: Filter for models whose ID is in this list. Optional.
         :type model_ids: List[Optional[str]]
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -2608,6 +2659,8 @@ class ModelsV1Api:
             model_problem_type=model_problem_type,
             model_ids=model_ids,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -2643,9 +2696,11 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter for models with a name similar to this name.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
         model_ids: Annotated[Optional[Annotated[List[Optional[StrictStr]], Field(max_length=50)]], Field(description="Filter for models whose ID is in this list. Optional.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -2679,12 +2734,16 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
         :param model_ids: Filter for models whose ID is in this list. Optional.
         :type model_ids: List[Optional[str]]
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -2722,6 +2781,8 @@ class ModelsV1Api:
             model_problem_type=model_problem_type,
             model_ids=model_ids,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -2755,6 +2816,8 @@ class ModelsV1Api:
         model_problem_type,
         model_ids,
         exclude_model_problem_types,
+        dataset_kinds,
+        exclude_dataset_kinds,
         page,
         page_size,
         _request_auth,
@@ -2768,6 +2831,8 @@ class ModelsV1Api:
         _collection_formats: Dict[str, str] = {
             'model_ids': 'multi',
             'exclude_model_problem_types': 'multi',
+            'dataset_kinds': 'multi',
+            'exclude_dataset_kinds': 'multi',
         }
 
         _path_params: Dict[str, str] = {}
@@ -2818,6 +2883,14 @@ class ModelsV1Api:
         if exclude_model_problem_types is not None:
             
             _query_params.append(('exclude_model_problem_types', exclude_model_problem_types))
+            
+        if dataset_kinds is not None:
+            
+            _query_params.append(('dataset_kinds', dataset_kinds))
+            
+        if exclude_dataset_kinds is not None:
+            
+            _query_params.append(('exclude_dataset_kinds', exclude_dataset_kinds))
             
         if page is not None:
             
@@ -2873,9 +2946,11 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter for models with a name similar to this name.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
         model_ids: Annotated[Optional[Annotated[List[StrictStr], Field(max_length=50)]], Field(description="Filter for models whose ID is in this list. Optional.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -2907,12 +2982,16 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
         :param model_ids: Filter for models whose ID is in this list. Optional.
         :type model_ids: List[str]
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -2949,6 +3028,8 @@ class ModelsV1Api:
             model_problem_type=model_problem_type,
             model_ids=model_ids,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -2983,9 +3064,11 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter for models with a name similar to this name.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
         model_ids: Annotated[Optional[Annotated[List[StrictStr], Field(max_length=50)]], Field(description="Filter for models whose ID is in this list. Optional.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -3017,12 +3100,16 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
         :param model_ids: Filter for models whose ID is in this list. Optional.
         :type model_ids: List[str]
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -3059,6 +3146,8 @@ class ModelsV1Api:
             model_problem_type=model_problem_type,
             model_ids=model_ids,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -3093,9 +3182,11 @@ class ModelsV1Api:
         name: Annotated[Optional[StrictStr], Field(description="Filter for models with a name similar to this name.")] = None,
         onboarding_identifier: Annotated[Optional[StrictStr], Field(description="Filter for models whose 'onboarding_identifier' matches the provided string.")] = None,
         infrastructure: Annotated[Optional[Infrastructure], Field(description="Filter for models by infrastructure type.")] = None,
-        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Filter for models by problem type.")] = None,
+        model_problem_type: Annotated[Optional[ModelProblemType], Field(description="Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.")] = None,
         model_ids: Annotated[Optional[Annotated[List[StrictStr], Field(max_length=50)]], Field(description="Filter for models whose ID is in this list. Optional.")] = None,
-        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        exclude_model_problem_types: Annotated[Optional[List[ModelProblemType]], Field(description="Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.")] = None,
+        dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Filter for models linked to at least one dataset of any of these kinds. Optional.")] = None,
+        exclude_dataset_kinds: Annotated[Optional[List[DatasetKind]], Field(description="Exclude models linked to any dataset of these kinds. Optional.")] = None,
         page: Annotated[Optional[Annotated[int, Field(strict=True, ge=1)]], Field(description="The page to return starting from 1 up to total_pages.")] = None,
         page_size: Annotated[Optional[Annotated[int, Field(le=1000, strict=True, ge=1)]], Field(description="The number of records per page. The max is 1000.")] = None,
         _request_timeout: Union[
@@ -3127,12 +3218,16 @@ class ModelsV1Api:
         :type onboarding_identifier: str
         :param infrastructure: Filter for models by infrastructure type.
         :type infrastructure: Infrastructure
-        :param model_problem_type: Filter for models by problem type.
+        :param model_problem_type: Deprecated: use dataset_kinds. Filter for models linked to a dataset of this problem type. Optional.
         :type model_problem_type: ModelProblemType
         :param model_ids: Filter for models whose ID is in this list. Optional.
         :type model_ids: List[str]
-        :param exclude_model_problem_types: Exclude models linked to any dataset with these problem types. Optional.
+        :param exclude_model_problem_types: Deprecated: use exclude_dataset_kinds. Exclude models linked to any dataset with these problem types. Optional.
         :type exclude_model_problem_types: List[ModelProblemType]
+        :param dataset_kinds: Filter for models linked to at least one dataset of any of these kinds. Optional.
+        :type dataset_kinds: List[DatasetKind]
+        :param exclude_dataset_kinds: Exclude models linked to any dataset of these kinds. Optional.
+        :type exclude_dataset_kinds: List[DatasetKind]
         :param page: The page to return starting from 1 up to total_pages.
         :type page: int
         :param page_size: The number of records per page. The max is 1000.
@@ -3169,6 +3264,8 @@ class ModelsV1Api:
             model_problem_type=model_problem_type,
             model_ids=model_ids,
             exclude_model_problem_types=exclude_model_problem_types,
+            dataset_kinds=dataset_kinds,
+            exclude_dataset_kinds=exclude_dataset_kinds,
             page=page,
             page_size=page_size,
             _request_auth=_request_auth,
@@ -3201,6 +3298,8 @@ class ModelsV1Api:
         model_problem_type,
         model_ids,
         exclude_model_problem_types,
+        dataset_kinds,
+        exclude_dataset_kinds,
         page,
         page_size,
         _request_auth,
@@ -3214,6 +3313,8 @@ class ModelsV1Api:
         _collection_formats: Dict[str, str] = {
             'model_ids': 'multi',
             'exclude_model_problem_types': 'multi',
+            'dataset_kinds': 'multi',
+            'exclude_dataset_kinds': 'multi',
         }
 
         _path_params: Dict[str, str] = {}
@@ -3262,6 +3363,14 @@ class ModelsV1Api:
         if exclude_model_problem_types is not None:
             
             _query_params.append(('exclude_model_problem_types', exclude_model_problem_types))
+            
+        if dataset_kinds is not None:
+            
+            _query_params.append(('dataset_kinds', dataset_kinds))
+            
+        if exclude_dataset_kinds is not None:
+            
+            _query_params.append(('exclude_dataset_kinds', exclude_dataset_kinds))
             
         if page is not None:
             

@@ -173,11 +173,18 @@ class CurrentItemConfigHookVariant0AppliesToVariant1(BaseModel):
     toolkits: list[str]
 
 
-class CurrentItemConfigHookVariant0Handler(BaseModel):
+class CurrentItemConfigHookVariant0HandlerVariant0(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     type: Literal["condition_check"]
     condition: str
     action: Literal["block"]
+
+
+class CurrentItemConfigHookVariant0HandlerVariant1(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    type: Literal["webhook"]
+    timeout_ms: int | None = None
+    fallback_action: Literal["block", "continue"]
 
 
 class CurrentItemConfigHookVariant0(BaseModel):
@@ -186,7 +193,7 @@ class CurrentItemConfigHookVariant0(BaseModel):
     id: str
     name: str | None = None
     applies_to: Literal["all"] | CurrentItemConfigHookVariant0AppliesToVariant1
-    handler: CurrentItemConfigHookVariant0Handler
+    handler: CurrentItemConfigHookVariant0HandlerVariant0 | CurrentItemConfigHookVariant0HandlerVariant1
 
 
 class CurrentItemConfigHookVariant1AppliesToVariant1(BaseModel):
@@ -207,13 +214,20 @@ class CurrentItemConfigHookVariant1HandlerVariant1(BaseModel):
     action: Literal["block"]
 
 
+class CurrentItemConfigHookVariant1HandlerVariant2(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    type: Literal["webhook"]
+    timeout_ms: int | None = None
+    fallback_action: Literal["block", "continue"]
+
+
 class CurrentItemConfigHookVariant1(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     type: Literal["after_execute"]
     id: str
     name: str | None = None
     applies_to: Literal["all"] | CurrentItemConfigHookVariant1AppliesToVariant1
-    handler: CurrentItemConfigHookVariant1HandlerVariant0 | CurrentItemConfigHookVariant1HandlerVariant1
+    handler: CurrentItemConfigHookVariant1HandlerVariant0 | CurrentItemConfigHookVariant1HandlerVariant1 | CurrentItemConfigHookVariant1HandlerVariant2
 
 
 class ItemConfig(BaseModel):
@@ -302,10 +316,12 @@ __all__ = [
     "CurrentItemConfigInstantVariant1",
     "CurrentItemConfigProxyExecute",
     "CurrentItemConfigHookVariant0AppliesToVariant1",
-    "CurrentItemConfigHookVariant0Handler",
+    "CurrentItemConfigHookVariant0HandlerVariant0",
+    "CurrentItemConfigHookVariant0HandlerVariant1",
     "CurrentItemConfigHookVariant0",
     "CurrentItemConfigHookVariant1AppliesToVariant1",
     "CurrentItemConfigHookVariant1HandlerVariant0",
     "CurrentItemConfigHookVariant1HandlerVariant1",
+    "CurrentItemConfigHookVariant1HandlerVariant2",
     "CurrentItemConfigHookVariant1",
 ]

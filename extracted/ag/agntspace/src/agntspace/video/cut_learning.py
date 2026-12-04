@@ -5,7 +5,9 @@ Two things come back to the next draft:
 * **Suppressed filler words** for the recording's language: a word whose
   filler cut the person restored. One restore is enough (property b), and it
   applies to that word only. Re-cutting it later lifts the suppression
-  (property f). The draft passes the list to the agent as "do not cut", and
+  (property f). Moving a filler cut's edge so it gives words back
+  (``adjusted``, VID1-15) suppresses those words like a restore. The draft
+  passes the list to the agent as "do not cut", and
   ``propose_video_cuts`` refuses a filler cut made only of such words, so the
   rule holds even when the model ignores the instruction.
 * **Examples**: the most recent retake, false-start and own-cut corrections
@@ -35,7 +37,7 @@ async def suppressed_fillers(store: Any, language: str) -> set[str]:
             continue
         words = {normalize_word(w) for w in str(row.get("words") or "").split()}
         words.discard("")
-        if row.get("action") == "restored":
+        if row.get("action") in ("restored", "adjusted"):
             suppressed |= words
         elif row.get("action") == "recut":
             suppressed -= words

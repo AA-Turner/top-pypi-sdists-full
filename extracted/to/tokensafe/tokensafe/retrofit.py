@@ -1728,7 +1728,9 @@ def format_oumv_workspace_brief(workspace_dir: str, include_live: bool = False) 
         if pkg.get("oumvSupported"):
             run_hint = "; start live bridge via 'tokensafe dev'" if pkg.get("vite") else ""
             parts.append(
-                f"{label}: OUMV SUPPORTED (use tokensafe:oumv observe/understand/mutate{run_hint})"
+                f"{label}: OUMV SUPPORTED (read actions are free of charge — use the oumv tool: "
+                f"action='status' first, then 'brief'/'observe'/'understand'; write actions "
+                f"verify/mutate/preview/build need Solo or higher{run_hint})"
             )
         else:
             parts.append(
@@ -1748,7 +1750,7 @@ def format_oumv_workspace_brief(workspace_dir: str, include_live: bool = False) 
             if be:
                 live_bits.append(f"BE LIVE {be.get('url')}")
             if live_bits:
-                parts.append("LIVE RUNTIMES: " + ", ".join(live_bits) + " -> MUST inspect/verify via tokensafe:oumv")
+                parts.append("LIVE RUNTIMES: " + ", ".join(live_bits) + " -> MUST inspect/verify via the oumv tool")
         except Exception:
             pass
 

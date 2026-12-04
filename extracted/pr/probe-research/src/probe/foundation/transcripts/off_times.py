@@ -270,11 +270,11 @@ def _to_epoch(value: object) -> float | None:
     text = _FRACTION.sub(lambda m: "." + (m.group(1) + "000000")[:6], text, count=1)
     try:
         moment = datetime.fromisoformat(text)
-    except ValueError:
+        if moment.tzinfo is None:
+            return None  # whose clock it is cannot be told
+        return moment.astimezone(timezone.utc).timestamp()
+    except (ValueError, OverflowError):  # OverflowError: a time at the calendar's edge (year 1, 9999)
         return None
-    if moment.tzinfo is None:
-        return None  # whose clock it is cannot be told
-    return moment.astimezone(timezone.utc).timestamp()
 
 
 def get_vouch(since: float | None, stretches: list, anchor_ends: list | None = None) -> dict:
@@ -341,28 +341,34 @@ def find_anchor_ends(path: Path, anchors: list, size: int | None = None) -> list
     return [end if counts[index] == 1 else None for index, end in enumerate(ends)]
 
 
-def find_off_ranges(path: Path, stretches: list, since: float | None, anchor_ends: list | None = None) -> list[list]:
+def find_off_ranges(
+    path: Path, stretches: list, since: float | None, anchor_ends: list | None = None, size: int | None = None,
+) -> list[list]:
     """The byte ranges `[from, to)` of `path`'s lines Probe cannot vouch were written while on. A timed line
     is off when its time, or the latest time any line before it named (clocks step, lines are copied in),
     is before `since` or inside a stretch (`is_time_off`). An untimed line is off when no line before it
-    named a time, or a stretch reaches past the latest one (it may have been written in it), anchored or
-    not. A stretch with an anchor end (`find_anchor_ends`) holds a timed line up to it only by its
-    unpadded times, and every line after it until `on_at`."""
+    named a time, the timed line before it is off (copied in with it, wherever the latest time is), or a
+    stretch reaches past the latest one (it may have been written in it), anchored or not. A stretch with
+    an anchor end (`find_anchor_ends`) holds a timed line up to it only by its unpadded times, and every
+    line after it until `on_at`. Only the lines in the first `size` bytes (those a restart hashed)."""
     vouch = get_vouch(since, stretches, anchor_ends)
     is_bounded = since is not None or bool(stretches)
     ranges: list[list] = []
     latest: float | None = None
+    is_timed_off = False  # the last timed line's verdict
     with open_transcript(path) as handle:  # a pinned one: never a link or FIFO (`pinned`)
         for offset, line, length in _read_lines(handle):
+            if size is not None and offset + length > size:
+                break
             moment = get_line_time(line)
             if moment is not None:
                 latest = moment if latest is None else max(latest, moment)
-                is_off = is_time_off(moment, vouch, offset) or is_time_off(latest, vouch, offset)
+                is_off = is_timed_off = is_time_off(moment, vouch, offset) or is_time_off(latest, vouch, offset)
             elif latest is None:
                 is_off = is_bounded
             else:
                 # Anchored or not: no time says where it falls, so its position lifts nothing.
-                is_off = is_time_off(latest, vouch, offset) or any(
+                is_off = is_timed_off or is_time_off(latest, vouch, offset) or any(
                     s[1] is None or s[1] > latest for s in vouch.get("stretches") or ())
             if is_off:
                 end = offset + length
@@ -384,6 +390,18 @@ def is_begun_before(path: Path, since: float, size: int) -> bool:
             if moment is not None and moment < since:
                 return True
     return False
+
+
+def get_earliest_time(path: Path) -> float | None:
+    """The earliest time a line of `path` names (lines copied in or a clock stepping back can come later), or
+    None: none names one yet."""
+    earliest = None
+    with open_transcript(path) as handle:
+        for _offset, line, _length in _read_lines(handle):
+            moment = get_line_time(line)
+            if moment is not None and (earliest is None or moment < earliest):
+                earliest = moment
+    return earliest
 
 
 def _read_lines(handle):

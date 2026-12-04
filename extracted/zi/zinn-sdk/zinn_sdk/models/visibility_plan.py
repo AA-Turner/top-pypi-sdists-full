@@ -29,6 +29,9 @@ class VisibilityPlan:
         external_allowance (int):
         external_used (int):
         external_remaining (int | Unset):
+        seo_basics_start_when_paid (bool | Unset): True while the organisation is on a site trial only (TRIALCUT, owner
+            2026-12-03). A trial gets no free SEO basics (index checks, Trust Flow, rank phrases); they start the moment it
+            moves to a paid plan. A surface shows that notice instead of an upsell.
         byo_seo_providers (list[str] | Unset): SEO providers this organisation has connected its **own** API key for, by
             name (`majestic`, `ahrefs`, `moz`, `dataforseo_backlinks`). Their checks run against the customer's own
             subscription and cost nothing here.
@@ -80,6 +83,7 @@ class VisibilityPlan:
     external_allowance: int
     external_used: int
     external_remaining: int | Unset = UNSET
+    seo_basics_start_when_paid: bool | Unset = UNSET
     byo_seo_providers: list[str] | Unset = UNSET
     product_allowance: int | Unset = UNSET
     mention_phrase_allowance: int | Unset = UNSET
@@ -115,6 +119,8 @@ class VisibilityPlan:
         external_used = self.external_used
 
         external_remaining = self.external_remaining
+
+        seo_basics_start_when_paid = self.seo_basics_start_when_paid
 
         byo_seo_providers: list[str] | Unset = UNSET
         if not isinstance(self.byo_seo_providers, Unset):
@@ -159,6 +165,8 @@ class VisibilityPlan:
         )
         if external_remaining is not UNSET:
             field_dict["external_remaining"] = external_remaining
+        if seo_basics_start_when_paid is not UNSET:
+            field_dict["seo_basics_start_when_paid"] = seo_basics_start_when_paid
         if byo_seo_providers is not UNSET:
             field_dict["byo_seo_providers"] = byo_seo_providers
         if product_allowance is not UNSET:
@@ -215,6 +223,8 @@ class VisibilityPlan:
 
         external_remaining = d.pop("external_remaining", UNSET)
 
+        seo_basics_start_when_paid = d.pop("seo_basics_start_when_paid", UNSET)
+
         byo_seo_providers = cast(list[str], d.pop("byo_seo_providers", UNSET))
 
         product_allowance = d.pop("product_allowance", UNSET)
@@ -262,6 +272,7 @@ class VisibilityPlan:
             external_allowance=external_allowance,
             external_used=external_used,
             external_remaining=external_remaining,
+            seo_basics_start_when_paid=seo_basics_start_when_paid,
             byo_seo_providers=byo_seo_providers,
             product_allowance=product_allowance,
             mention_phrase_allowance=mention_phrase_allowance,

@@ -13,12 +13,18 @@ from typing import Any
 
 from probe.foundation.compat.compat import StrEnum
 
+from ...losses import HeldLosses, LossKind
+
 logger = logging.getLogger(__name__)
 
 #: Updates held while the join is in flight; past it the newest are dropped (counted), training never waits.
 MAX_QUEUED_UPDATES = 1024
 #: How long the process's exit waits for what is queued.
 EXIT_FLUSH_SECONDS = 30.0
+#: Why queued per-sample rows never went (S5), as `run.losses` names them (kind `metric_points`).
+BEHIND_DETAIL = f"per-sample training metrics dropped: the sender was {MAX_QUEUED_UPDATES} updates behind"
+UNSENT_AT_CLOSE_DETAIL = "per-sample training metrics still queued when the sender closed or the process exited"
+FAILED_SEND_DETAIL = "per-sample training metrics whose send raised"
 
 
 class _Item(StrEnum):
@@ -45,6 +51,8 @@ class PointsSender:
         self.run: Any = None
         self.is_disabled = False
         self.dropped_updates = 0
+        #: What this sender dropped, counted on the joined run's `run.losses` (held until the join lands; S5).
+        self.losses = HeldLosses()
         self._attach = attach
         self._queue: collections.deque = collections.deque()
         self._condition = threading.Condition()
@@ -58,7 +66,7 @@ class PointsSender:
             if self._thread is not None or self.is_disabled or self._is_closed:
                 return
             self._thread = threading.Thread(target=self._run, args=(producer,), name=f"probe-{producer}", daemon=True)
-            atexit.register(self.flush, EXIT_FLUSH_SECONDS)  # under the lock, never after a close; a job shorter
+            atexit.register(self._flush_at_exit)  # under the lock, never after a close; a job shorter
             thread = self._thread  # than its join still waits for it (moved after the join's own release in `_run`)
         thread.start()
 
@@ -69,6 +77,7 @@ class PointsSender:
                 return
             if len(self._queue) >= MAX_QUEUED_UPDATES:
                 self.dropped_updates += 1
+                self.losses.add(LossKind.METRIC_POINTS, _count_points(rows, records), BEHIND_DETAIL)
                 if not self._has_warned_drop:
                     self._has_warned_drop = True
                     logger.warning("Probe's %s sender is %d updates behind (the run is not joined yet, or sends are "
@@ -104,9 +113,9 @@ class PointsSender:
         self.flush(timeout)
         with self._condition:
             self._is_closed = True
-            self._queue.clear()
+            self._drop_queued()
             self._condition.notify_all()
-            atexit.unregister(self.flush)  # under the lock: a join finishing now sees `_is_closed` and never re-adds it
+            atexit.unregister(self._flush_at_exit)  # under the lock: a late join sees `_is_closed`, never re-adds it
             run, thread = self.run, self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=1.0)
@@ -115,6 +124,20 @@ class PointsSender:
 
             release_producer(run)
         self._attach, self.run = None, None
+
+    def _flush_at_exit(self) -> None:
+        """The process's exit: wait for the queue, then count what is still in it (the run's own exit hook, after this
+        one, closes the line that shows the count)."""
+        self.flush(EXIT_FLUSH_SECONDS)
+        with self._condition:
+            self._drop_queued()
+
+    def _drop_queued(self) -> None:
+        """Empty the queue (the lock held), counting its updates' rows on `run.losses` (S5: a close used to drop them
+        unsaid)."""
+        lost = sum(_count_points(*item[2:]) for kind, item in self._queue if kind is _Item.UPDATE)
+        self._queue.clear()
+        self.losses.add(LossKind.METRIC_POINTS, lost, UNSENT_AT_CLOSE_DETAIL)
 
     # -- the background thread ---------------------------------------------------------------------------
     def _run(self, producer: str) -> None:
@@ -125,16 +148,17 @@ class PointsSender:
                            "not recorded and %s continues: %s", self.framework, self.framework, exc)  # fmt: skip
             with self._condition:
                 self.is_disabled = True
-                self._queue.clear()
+                self._queue.clear()  # never joined: no run to count them on, and the warning says so
                 self._condition.notify_all()
             return
         with self._condition:
             is_closed = self._is_closed
             if not is_closed:
-                atexit.unregister(self.flush)  # again after the join's own release, so it runs first (LIFO)
-                atexit.register(self.flush, EXIT_FLUSH_SECONDS)
+                atexit.unregister(self._flush_at_exit)  # again after the join's own release, so it runs first (LIFO)
+                atexit.register(self._flush_at_exit)
                 self.run = run
                 self._condition.notify_all()
+        self.losses.bind(run)
         if is_closed:  # closed while joining: no exit hook again, and the lease goes now (outside the lock)
             from ..producer import release_producer
 
@@ -155,6 +179,8 @@ class PointsSender:
             except Exception as exc:  # noqa: BLE001 -- one item lost, never the thread
                 what = "its training declaration" if kind is _Item.PLAN else "an update's per-sample training metrics"
                 logger.warning("Probe could not send %s: %s", what, exc)
+                if kind is _Item.UPDATE:
+                    self.losses.add(LossKind.METRIC_POINTS, _count_points(*item[2:]), FAILED_SEND_DETAIL)
             finally:
                 with self._condition:
                     self._is_sending = False
@@ -166,3 +192,8 @@ class PointsSender:
         GIL for most of it, which the training loop beside it waits on."""
         if rows or records:
             run.samples.log_update_rows(step, update, rows, records)
+
+
+def _count_points(rows: Sequence[Any], records: Sequence[Any]) -> int:
+    """An update's rows and records, at least one: what `run.losses` counts for it."""
+    return max(1, len(rows) + len(records))

@@ -16,6 +16,7 @@ def _get_kwargs(
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
     price_format: ListCatalogPlansPriceFormat | Unset = ListCatalogPlansPriceFormat.ROWS,
+    locale: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -33,6 +34,8 @@ def _get_kwargs(
         json_price_format = price_format.value
 
     params["price_format"] = json_price_format
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -91,6 +94,7 @@ def sync_detailed(
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
     price_format: ListCatalogPlansPriceFormat | Unset = ListCatalogPlansPriceFormat.ROWS,
+    locale: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> Response[Any | CatalogPlanList | Error]:
     """List the sellable plans with their prices.
@@ -130,6 +134,7 @@ def sync_detailed(
         currency (str | Unset):
         price_format (ListCatalogPlansPriceFormat | Unset):  Default:
             ListCatalogPlansPriceFormat.ROWS.
+        locale (str | Unset):
         if_none_match (str | Unset):
 
     Raises:
@@ -144,6 +149,7 @@ def sync_detailed(
         product_line=product_line,
         currency=currency,
         price_format=price_format,
+        locale=locale,
         if_none_match=if_none_match,
     )
 
@@ -160,6 +166,7 @@ def sync(
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
     price_format: ListCatalogPlansPriceFormat | Unset = ListCatalogPlansPriceFormat.ROWS,
+    locale: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> Any | CatalogPlanList | Error | None:
     """List the sellable plans with their prices.
@@ -199,6 +206,7 @@ def sync(
         currency (str | Unset):
         price_format (ListCatalogPlansPriceFormat | Unset):  Default:
             ListCatalogPlansPriceFormat.ROWS.
+        locale (str | Unset):
         if_none_match (str | Unset):
 
     Raises:
@@ -214,6 +222,7 @@ def sync(
         product_line=product_line,
         currency=currency,
         price_format=price_format,
+        locale=locale,
         if_none_match=if_none_match,
     ).parsed
 
@@ -224,6 +233,7 @@ async def asyncio_detailed(
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
     price_format: ListCatalogPlansPriceFormat | Unset = ListCatalogPlansPriceFormat.ROWS,
+    locale: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> Response[Any | CatalogPlanList | Error]:
     """List the sellable plans with their prices.
@@ -263,6 +273,7 @@ async def asyncio_detailed(
         currency (str | Unset):
         price_format (ListCatalogPlansPriceFormat | Unset):  Default:
             ListCatalogPlansPriceFormat.ROWS.
+        locale (str | Unset):
         if_none_match (str | Unset):
 
     Raises:
@@ -277,6 +288,7 @@ async def asyncio_detailed(
         product_line=product_line,
         currency=currency,
         price_format=price_format,
+        locale=locale,
         if_none_match=if_none_match,
     )
 
@@ -291,6 +303,7 @@ async def asyncio(
     product_line: str | Unset = UNSET,
     currency: str | Unset = UNSET,
     price_format: ListCatalogPlansPriceFormat | Unset = ListCatalogPlansPriceFormat.ROWS,
+    locale: str | Unset = UNSET,
     if_none_match: str | Unset = UNSET,
 ) -> Any | CatalogPlanList | Error | None:
     """List the sellable plans with their prices.
@@ -330,6 +343,7 @@ async def asyncio(
         currency (str | Unset):
         price_format (ListCatalogPlansPriceFormat | Unset):  Default:
             ListCatalogPlansPriceFormat.ROWS.
+        locale (str | Unset):
         if_none_match (str | Unset):
 
     Raises:
@@ -346,6 +360,7 @@ async def asyncio(
             product_line=product_line,
             currency=currency,
             price_format=price_format,
+            locale=locale,
             if_none_match=if_none_match,
         )
     ).parsed

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from probe.generated.samples import AttemptOutcome, AttemptPhase
+from probe.sdk.run.losses import LossKind
 
 from .. import _rl_owner
 from .._live import LiveAttempts, refuse_commands
@@ -36,6 +37,8 @@ CARRY_VERSION = "_probe_rollout_version"
 #: How long the first rollout waits for this process to join the run (off the event loop) before rollouts go
 #: unrecorded until the join is done; the join starts as the loop is built, well before the first rollout.
 START_WAIT_SECONDS = 5.0
+#: What a rollout that ran before the join landed leaves out (counted on `run.losses`).
+UNJOINED_ROLLOUT = "rollouts' live rows left out: they ran before this TRL rollout process joined the run"
 #: How long the producer's release may wait for its outbox when the loops stop: TRL waits 15 s for the process
 #: to exit, then terminates it (`AsyncRolloutWorker.stop`).
 RELEASE_FLUSH_SECONDS = 8.0
@@ -282,6 +285,7 @@ class RolloutRecorder:
             samples = run.samples.as_producer(ROLLOUT_PRODUCER)
             refuse_commands(samples, COMMAND_REFUSAL)
             self._run = run
+            self.guard.bind(run)
             self.attempts = LiveAttempts(samples, reward_max=self.spec.reward_max)
             self._joined.set_result(self.attempts)
         except Exception as exc:  # noqa: BLE001 -- fail open: the rollouts run unrecorded
@@ -297,10 +301,12 @@ class RolloutRecorder:
         if self._deadline is None:
             self._deadline = now + START_WAIT_SECONDS
         if now >= self._deadline:
+            self.guard.losses.add(LossKind.LIVE_PROGRESS, 1, UNJOINED_ROLLOUT)  # A-tj: counted once the join lands
             return None
         try:
             return await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(self._joined)), self._deadline - now)
         except asyncio.TimeoutError:
+            self.guard.losses.add(LossKind.LIVE_PROGRESS, 1, UNJOINED_ROLLOUT)
             return None
 
 

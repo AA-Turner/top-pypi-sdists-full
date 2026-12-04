@@ -38,14 +38,11 @@ import logging
 import re
 from asyncio import Lock
 from datetime import UTC, datetime
-from pathlib import Path
 from urllib.parse import urlsplit
 
-import frontmatter
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from agntspace.skills.references import parse_manifest
 from agntspace.vault.reader import dump_frontmatter
 
 log = logging.getLogger(__name__)
@@ -313,13 +310,9 @@ async def reference_skills(request: Request) -> dict:
 
 
 def _reference_target_allowed(skill) -> bool:
-    return bool(
-        skill.status == "active"
-        and skill.execution != "engine"
-        and skill.category != "_meta"
-        and not skill.signature
-        and not skill.reference_errors
-    )
+    from agntspace.skills.reference_library import reference_target_allowed
+
+    return reference_target_allowed(skill)
 
 
 def _safe_reference_slug(value: str) -> str:
@@ -359,119 +352,56 @@ def _format_reference_clip(body: ClipRequest, image_name: str = "") -> str:
 
 
 async def _save_reference_clip(body: ClipRequest, request: Request) -> dict:
+    from agntspace.skills.reference_library import ReferenceLibraryError, add_reference
+
     loader = getattr(request.app.state, "skills", None)
     writer = getattr(request.app.state, "vault_writer", None)
     if loader is None or writer is None:
         raise HTTPException(status_code=503, detail="Skills or vault not configured")
     image_bytes = decode_screenshot(body.screenshot) if body.screenshot is not None else b""
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+    digest = hashlib.sha256(body.url.encode("utf-8")).hexdigest()[:8]
+    stem = f"{stamp}-{_safe_reference_slug(body.title or urlsplit(body.url).hostname or 'web-clip')}-{digest}"
+    try:
+        out = await add_reference(
+            loader, writer, body.reference_skill, folder="clips", stem=stem,
+            title=body.title or _hostname_fallback(body.url),
+            description=(body.note.strip() or f"Clipped excerpt from {urlsplit(body.url).hostname or 'the web'}"),
+            source=body.url,
+            tags=["web-clipper", "screenshot" if image_bytes else ("selection" if body.selection else "page")],
+            content=_format_reference_clip(body, "{image}" if image_bytes else ""),
+            image=image_bytes, image_ext=".png", trust_reason="web_clipper_reference")
+    except ReferenceLibraryError as exc:
+        if exc.status == 409 and exc.detail == "Skill cannot accept references":
+            raise HTTPException(status_code=409, detail="Skill cannot accept clipper references") from exc
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
-    async with _reference_write_lock:
-        skill = loader.get_skill(body.reference_skill)
-        if skill is None:
-            raise HTTPException(status_code=404, detail="Reference skill not found")
-        if not _reference_target_allowed(skill):
-            raise HTTPException(status_code=409, detail="Skill cannot accept clipper references")
-
-        skills_root = Path(loader.skills_dir).resolve()
-        skill_md = (skills_root / skill.path).resolve()
-        skill_dir = skill_md.parent
-        try:
-            if not skill_md.is_file() or not skill_md.is_relative_to(skills_root):
-                raise ValueError
-        except (OSError, ValueError):
-            raise HTTPException(status_code=409, detail="Skill path is not contained") from None
-
-        try:
-            post = frontmatter.loads(skill_md.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError) as exc:
-            raise HTTPException(status_code=409, detail=f"Skill manifest is unreadable: {exc}") from exc
-        manifest, errors = parse_manifest(post.metadata)
-        if errors:
-            raise HTTPException(status_code=409, detail={"message": "Skill reference manifest is invalid", "errors": errors})
-        rows = [] if manifest is None else [
-            {
-                "path": ref.path, "title": ref.title, "description": ref.description,
-                "source": ref.source, "tags": list(ref.tags), "wildcard": ref.wildcard,
-            }
-            for ref in manifest.files
-        ]
-        if len(rows) >= 256:
-            raise HTTPException(status_code=409, detail="Skill reference library has reached 256 items")
-
-        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
-        digest = hashlib.sha256(body.url.encode("utf-8")).hexdigest()[:8]
-        stem = f"{stamp}-{_safe_reference_slug(body.title or urlsplit(body.url).hostname or 'web-clip')}-{digest}"
-        ref_rel = f"references/clips/{stem}.md"
-        image_rel = f"references/clips/{stem}.png" if image_bytes else ""
-        row = {
-            "path": ref_rel,
-            "title": body.title or _hostname_fallback(body.url),
-            "description": (body.note.strip() or f"Clipped excerpt from {urlsplit(body.url).hostname or 'the web'}")[:2000],
-            "source": body.url[:2000],
-            "tags": ["web-clipper", "screenshot" if image_bytes else ("selection" if body.selection else "page")],
-            "wildcard": False,
-        }
-
-        raw_refs = post.metadata.get("references")
-        nested = post.metadata.get("metadata")
-        uses_flat = isinstance(raw_refs, dict)
-        target_meta = post.metadata if uses_flat else (nested if isinstance(nested, dict) else {})
-        existing_max = manifest.max_items if manifest is not None else 12
-        target_meta["references"] = {"max_items": existing_max, "files": [row, *rows]}
-        if not uses_flat:
-            post.metadata["metadata"] = target_meta
-        updated = frontmatter.dumps(post)
-        _, validation_errors = parse_manifest(post.metadata)
-        if validation_errors:
-            raise HTTPException(status_code=500, detail={"message": "Generated reference manifest is invalid", "errors": validation_errors})
-
-        skill_rel_dir = skill_dir.relative_to(skills_root).as_posix()
-        vault_skill_root = f"system/skills/{skill_rel_dir}"
-        written: list[Path] = []
-        try:
-            if image_bytes:
-                written.append(await writer.awrite_bytes(f"{vault_skill_root}/{image_rel}", image_bytes, trust_reason="web_clipper_reference"))
-            content = _format_reference_clip(body, Path(image_rel).name if image_rel else "")
-            written.append(await writer.awrite(f"{vault_skill_root}/{ref_rel}", content, trust_reason="web_clipper_reference"))
-            await writer.awrite(f"system/skills/{skill.path}", updated, trust_reason="web_clipper_reference")
-        except Exception as exc:  # noqa: BLE001
-            for path in written:
-                try:
-                    resolved = path.resolve()
-                    if resolved.is_relative_to(skill_dir / "references"):
-                        resolved.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            log.exception("reference clip write failed: %s", exc)
-            raise HTTPException(status_code=500, detail=f"Failed to save reference clip: {exc}") from exc
-        loader.load_all()
-
-        try:
-            activity = getattr(request.app.state, "activity_logger", None)
-            if activity is not None:
-                activity.log(
-                    category="user",
-                    action="web_clipped_reference",
-                    summary=f"Clipped a reference into {skill.title or skill.name}",
-                    details={
-                        "url": body.url,
-                        "skill": skill.name,
-                        "path": ref_rel,
-                        "image_path": image_rel,
-                        "selection_length": len(body.selection),
-                        "content_length": len(body.content),
-                    },
-                    importance="low",
-                )
-        except Exception:  # noqa: BLE001
-            pass
+    try:
+        activity = getattr(request.app.state, "activity_logger", None)
+        if activity is not None:
+            activity.log(
+                category="user",
+                action="web_clipped_reference",
+                summary=f"Clipped a reference into {body.reference_skill}",
+                details={
+                    "url": body.url,
+                    "skill": out["skill"],
+                    "path": out["path"],
+                    "image_path": out["image_path"],
+                    "selection_length": len(body.selection),
+                    "content_length": len(body.content),
+                },
+                importance="low",
+            )
+    except Exception:  # noqa: BLE001
+        pass
 
     return {
         "ok": True,
         "destination": "reference",
         "skill": body.reference_skill,
-        "path": ref_rel,
-        "image_path": image_rel,
+        "path": out["path"],
+        "image_path": out["image_path"],
     }
 
 

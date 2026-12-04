@@ -37,6 +37,17 @@
 #include "optimaru/score/score.hpp"
 #include "optimaru/solver_config.hpp"
 
+// Extension point: a build may put `optimaru/ext/python_config.hpp` on the
+// include path. Its ext::bind_config(cls) binds the build's own settings at the
+// end of bind_solver_config, for a Config on SolverConfigBase (see optimaru/settings.hpp for the
+// C++ side, and
+// `_optimaru_fields` in optimaru/_config.py for their groups). This repository
+// has no such header.
+#if __has_include("optimaru/ext/python_config.hpp")
+#include "optimaru/ext/python_config.hpp"
+#define OPTIMARU_EXT_PYTHON_CONFIG 1
+#endif
+
 namespace optimaru {
 namespace python {
 
@@ -305,6 +316,11 @@ Class& bind_solver_config(Class& cls, bool late_acceptance_auto = true) {
                             detail::non_negative_gap(gap, "record_to_record_end_gap");
                 });
     }
+#ifdef OPTIMARU_EXT_PYTHON_CONFIG
+    if constexpr (optimaru::detail::HasSolverConfigBase<Config>::value) {
+        ext::bind_config(cls);  // only a Config that carries a RunExtension
+    }
+#endif
     return cls;
 }
 

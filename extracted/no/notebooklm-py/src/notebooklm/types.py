@@ -46,12 +46,15 @@ from ._types.artifacts import (
 )
 from ._types.chat import (
     AskResult,
+    ChatHistoryTurn,
     ChatMode,
     ChatReference,
     ChatSessionStatus,
     ChatSettings,
+    ChatTurnStatus,
     ConversationTurn,
     ConversationTurnKey,
+    EmptyAnswerReason,
     NextStepSuggestion,
 )
 from ._types.collections import Collection
@@ -93,6 +96,7 @@ from ._types.enums import (
     MagicArtifactType,
     QuizDifficulty,
     QuizQuantity,
+    QuizQuestionType,
     ReportFormat,
     ShareAccess,
     SharePermission,
@@ -131,6 +135,7 @@ from ._types.notebooks import (
     PromptSuggestion,
     SourceSummary,
     SuggestedTopic,
+    ToolsetPreference,
 )
 from ._types.notes import Note
 from ._types.research import (
@@ -248,6 +253,7 @@ __all__ = [
     "Notebook",
     "PremiumFeatureInfo",
     "ChatSession",
+    "ToolsetPreference",
     "NotebookDescription",
     "NotebookMetadata",
     "SuggestedTopic",
@@ -284,6 +290,9 @@ __all__ = [
     "Note",
     "Label",
     "Collection",
+    "ChatHistoryTurn",
+    "ChatTurnStatus",
+    "EmptyAnswerReason",
     "ConversationTurn",
     "ConversationTurnKey",
     "NextStepSuggestion",
@@ -348,6 +357,7 @@ __all__ = [
     "VideoStyle",
     "QuizQuantity",
     "QuizDifficulty",
+    "QuizQuestionType",
     "InfographicOrientation",
     "InfographicDetail",
     "InfographicStyle",
@@ -422,6 +432,9 @@ for _public_moved_type in (
     ChatSettings,
     ChatSession,
     Collection,
+    ChatHistoryTurn,
+    ChatTurnStatus,
+    EmptyAnswerReason,
     ConversationTurn,
     ConversationTurnKey,
     CopiedArtifact,
@@ -459,6 +472,7 @@ for _public_moved_type in (
     SourceSummary,
     SourceType,
     SuggestedTopic,
+    ToolsetPreference,
 ):
     _public_moved_type.__module__ = __name__
 del _public_moved_type

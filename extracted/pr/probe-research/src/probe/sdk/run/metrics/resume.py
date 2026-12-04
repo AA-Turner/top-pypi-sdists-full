@@ -6,6 +6,7 @@ from __future__ import annotations
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import errors
 from ..context import context as unit_context
+from ..losses import LossKind
 
 
 class ResumeGuardMixin:
@@ -27,6 +28,31 @@ class ResumeGuardMixin:
         self._resume_key_floors = key_floors
         with self._steps_lock:
             self._auto_step_floor = last_step + 1
+
+    def is_resumed_step(self, step: int | None) -> bool:
+        """Whether a sample ``step`` is at or below the resume point: the first execution already sent its
+        samples, so a relaunch from an older checkpoint must not send them (or seal the step) again (C-4)."""
+        resume = self._resume_from_step
+        return resume is not None and isinstance(step, int) and not isinstance(step, bool) and step <= resume
+
+    def is_resumed_sample(self, sample, step: int | None) -> bool:
+        """`is_resumed_step` for one sample part (its seal step: ``step``, else its consumed or scheduled step),
+        and every later part of a sample this dropped (its end, its score). Each drop is counted on `losses`."""
+        if self._resume_from_step is None:
+            return False
+        from ..samples.wire import get_default_seal_step, to_plain
+
+        part = to_plain(sample) if not isinstance(sample, dict) else sample
+        key = part.get("key")
+        if step is None:  # as `PartPreparer` picks it
+            step = part["seal_step"] if part.get("seal_step") is not None else get_default_seal_step(part)
+        if not (key in self._resumed_sample_keys or self.is_resumed_step(step)):
+            return False
+        if key is not None:
+            self._resumed_sample_keys.add(key)
+        self.losses.add(LossKind.SAMPLES, detail=f"sent again at or below the resume point (step "
+                        f"{self._resume_from_step}): the first execution already sent that step")
+        return True
 
     def _keep_above_key_floors(
         self, kind: str, step: int, numeric: dict, other: dict, *, is_strict: bool | None

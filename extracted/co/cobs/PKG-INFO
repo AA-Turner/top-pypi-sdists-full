@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cobs
-Version: 1.2.2
+Version: 1.2.3
 Summary: Consistent Overhead Byte Stuffing (COBS)
 Author-email: Craig McQueen <python@craig.mcqueen.id.au>
 License: ----------------------------------------------------------------------------

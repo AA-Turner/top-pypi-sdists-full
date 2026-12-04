@@ -527,8 +527,6 @@ class Span(BaseModel):
     ended_at: datetime | None = None
     attributes: dict = Field(default_factory=dict)
     summary_metrics: dict = Field(default_factory=dict)
-    generated_description: str | None = None
-    generated_description_meta: dict = Field(default_factory=dict)
     dimensions: dict = Field(default_factory=dict)
     dims_hash: str | None = None
     created_at: datetime

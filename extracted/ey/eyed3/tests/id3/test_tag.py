@@ -1,6 +1,7 @@
 import os
 import pytest
 import unittest
+import zlib
 
 import deprecation
 
@@ -8,6 +9,8 @@ import eyed3
 from eyed3.core import Date
 from eyed3.id3 import frames
 from eyed3.id3 import Tag, ID3_DEFAULT_VERSION, ID3_V2_3, ID3_V2_4
+from eyed3.id3.headers import TagHeader
+from eyed3.id3.frames import setMaxZlibSZ
 from .. import DATA_D
 
 
@@ -25,16 +28,149 @@ def testTagConstructor():
     assert len(t.frame_set) == 0
 
 
+@pytest.mark.parametrize("bad_image, warning", [
+    (b"\x03image/png", "does not contain a picture type"),
+    (b"\x03image/png\x00", "does not contain a picture type"),
+    (b"\x03image/png\x00\x03\xff\xfe\xfa\x00image", "invalid description"),
+    (b"\x01image/png\x00\x03\xff\xfe\x00\xd8\x00\x00image", "invalid description"),
+])
+def testMalformedImageFrameDoesNotStopTagParsing(tmp_path, caplog, bad_image, warning):
+    data = b""
+    for frame_id, payload in [
+        (b"TIT2", b"\x03Retained title"),
+        (b"APIC", bad_image),
+        (b"APIC", b"\x03image/png\x00\x00Valid image\x00image data"),
+    ]:
+        data += frames.FrameHeader(frame_id, ID3_V2_4).render(len(payload)) + payload
+
+    path = tmp_path / "malformed-image.id3"
+    path.write_bytes(TagHeader(ID3_V2_4).render(len(data)) + data)
+    tag = Tag()
+    with caplog.at_level("WARNING", logger="eyed3.id3.frames"):
+        assert tag.parse(str(path))
+        loaded_tag = eyed3.load(path).tag
+
+    for parsed_tag in (tag, loaded_tag):
+        assert parsed_tag.title == "Retained title"
+        assert len(parsed_tag.images) == 1
+        image = parsed_tag.images[0]
+        assert image.picture_type == frames.ImageFrame.OTHER
+        assert image.description == "Valid image"
+        assert image.image_data == b"image data"
+    assert warning in caplog.text
+
+
 def testFileInfoConstructor():
     from eyed3.id3.tag import FileInfo
 
-    # Both bytes and unicode input file names must be accepted and the former
-    # must be converted to unicode.
+    # Both bytes and Unicode input file names must be accepted and the former
+    # must be converted to Unicode.
     for name in [__file__, str(__file__)]:
         fi = FileInfo(name)
         assert type(fi.name) is str
         assert name == str(name)
         assert fi.tag_size == 0
+
+
+@pytest.mark.parametrize("version", [ID3_V2_3, ID3_V2_4])
+@pytest.mark.parametrize("bad_data", [b"not zlib data", zlib.compress(b"\x00Bad title")[:-2]])
+def testInvalidCompressedFrameRetainsOtherFrames(tmp_path, caplog, version, bad_data):
+    title = b"\x00Retained title"
+    data = b""
+    for frame_id, payload, compressed in [
+        (b"TPE1", b"\x00Retained artist", False),
+        (b"TIT2", bad_data, True),
+        (b"TIT2", zlib.compress(title), True),
+    ]:
+        header = frames.FrameHeader(frame_id, version)
+        header.compressed = compressed
+        if compressed:
+            header.data_length_indicator = version == ID3_V2_4
+            payload = len(title).to_bytes(4, "big") + payload
+        data += header.render(len(payload)) + payload
+
+    path = tmp_path / "invalid-compression.id3"
+    path.write_bytes(TagHeader(version).render(len(data)) + data)
+    tag = Tag()
+    with caplog.at_level("WARNING", logger="eyed3.id3.frames"):
+        assert tag.parse(str(path))
+        loaded_tag = eyed3.load(path).tag
+    for parsed in (tag, loaded_tag):
+        assert parsed.artist == "Retained artist"
+        assert parsed.title == "Retained title"
+        assert len(parsed.frame_set[b"TIT2"]) == 1
+    assert "Invalid compressed frame" in caplog.text or "Incomplete compressed frame" in caplog.text
+
+
+@pytest.mark.parametrize("version", [ID3_V2_3, ID3_V2_4])
+@pytest.mark.parametrize("header_length", range(4, 10))
+def testTruncatedFrameHeaderRetainsEarlierFrames(tmp_path, version, header_length):
+    payload = b"\x00Retained title"
+    data = frames.FrameHeader(b"TIT2", version).render(len(payload)) + payload
+    next_frame = frames.FrameHeader(b"TALB", version).render(20)
+    path = tmp_path / "truncated-header.id3"
+    path.write_bytes(TagHeader(version).render(len(data) + 30) + data +
+                     next_frame[:header_length])
+    tag = Tag()
+    assert tag.parse(str(path))
+    for parsed in (tag, eyed3.load(path).tag):
+        assert parsed.title == "Retained title"
+        assert parsed.album is None
+
+@pytest.mark.parametrize("version", [ID3_V2_3, ID3_V2_4])
+@pytest.mark.parametrize("params", [
+    (b"A" * 2047, 2048), # Just fits
+    (b"B" * 2048, 2048), # One too many because the encoding byte makes 2049
+])
+def testDecompressedSizeLimitOnLoad(tmp_path, caplog, version, params):
+    decompressed, limit = b"\x00" + params[0], params[1]
+    compressed = zlib.compress(decompressed)
+    data = b""
+    for frame_id, payload, compressed in [
+        (b"TPE1", b"\x00Retained artist", False),
+        (b"TIT2", compressed, True),
+    ]:
+        header = frames.FrameHeader(frame_id, version)
+        header.compressed = compressed
+        if compressed:
+            header.data_length_indicator = version == ID3_V2_4
+            payload = len(decompressed).to_bytes(4, "big") + payload
+        data += header.render(len(payload)) + payload
+
+    path = tmp_path / "toobig-compression.id3"
+    path.write_bytes(TagHeader(version).render(len(data)) + data)
+    tag = Tag()
+    with caplog.at_level("WARNING", logger="eyed3.id3.frames"):
+        assert tag.parse(str(path))
+        try:
+            orig = setMaxZlibSZ(limit)
+            loaded_tag = eyed3.load(path).tag
+        finally:
+            setMaxZlibSZ(orig)
+    for parsed in (tag, loaded_tag):
+        assert parsed.artist == "Retained artist"
+        if len(decompressed) > limit:
+            assert f"Decompressed size {len(decompressed)} exceeds maximum {limit}"
+        else:
+            assert parsed.title == decompressed.decode("utf-8")[1:]
+
+@pytest.mark.parametrize("version", [ID3_V2_3, ID3_V2_4])
+def testDecompressedSizeLimitOnRender(tmp_path, caplog, version):
+    f1 = frames.TextFrame(b"TPE1", "Ambulance LTD"*100)
+    f1.header = frames.FrameHeader(f1.id, version)
+    f1.header.compressed = True
+    try:
+        orig = setMaxZlibSZ(len(f1.text)-1)
+        try:
+            _ = f1.render()
+        except Exception as ex:
+            if version == ID3_V2_3:
+                # utf16 doubles the text bytes
+                assert str(ex) == "Decompressed size 2603 exceeds maximum 1299"
+            else:
+                assert str(ex) == "Decompressed size 1301 exceeds maximum 1299"
+    finally:
+        setMaxZlibSZ(orig)
 
 
 def testTagMainProps():
@@ -1286,3 +1422,38 @@ def testRecordingDate_v23_issue517(id3tag, eyed3_version):
         assert id3tag.recording_date.year == d.year
         assert id3tag.recording_date.month is None
         assert id3tag.recording_date.day is None
+
+
+def testRecordingDate_v23_single_digit_day_hour(tmpdir):
+    """TDAT (DDMM) and TIME (HHmm) frames with leading-zero values must
+    survive a save/reload round-trip when the day or hour is < 10.
+
+    Previously DateFrame.parse() called core.Date.parse() to validate TDAT and
+    TIME text, but those frames store raw 'DDMM'/'HHmm' values that are not
+    ISO-8601.  A value like '0501' (day 5, month 1) was mis-parsed as year 501,
+    which then failed Date's own self-validation and caused parse() to silently
+    clear the frame text, losing the month/day/time information entirely.
+    """
+    import tempfile, os
+
+    cases = [
+        Date(2023, 1, 5, 9, 5),    # single-digit day and hour
+        Date(2023, 1, 5, 9, 15),   # single-digit day, two-digit minute
+        Date(2023, 1, 5, 19, 5),   # two-digit hour, single-digit minute
+        Date(2023, 1, 15, 9, 5),   # two-digit day, single-digit hour
+        Date(2023, 10, 5, 9, 5),   # two-digit month, single-digit day+hour
+    ]
+
+    for d in cases:
+        tmpfile = str(tmpdir.join("test.mp3"))
+        tag = Tag()
+        tag.file_info = type("obj", (object,), {"name": tmpfile})()
+        tag.recording_date = d
+        with open(tmpfile, "wb") as f:
+            f.write(b"\xff\xfb\x90\x00" * 10)
+        tag.save(tmpfile, version=ID3_V2_3)
+
+        af = eyed3.load(tmpfile)
+        assert af.tag.recording_date == d, (
+            f"round-trip failed for {d}: got {af.tag.recording_date}"
+        )

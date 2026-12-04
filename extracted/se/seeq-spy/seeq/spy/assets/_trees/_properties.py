@@ -360,7 +360,8 @@ def pull_node(session: Session, node_id) -> pd.Series:
     node['Type'] = item_output.type
     node['ID'] = item_output.id  # If this should be a copy, it'll be converted to 'Referenced ID' later
     for prop in item_output.properties:  # type: PropertyOutputV1
-        add_tree_property(node, prop.name, prop.value)
+        if prop.name != 'Previous Data ID':
+            add_tree_property(node, prop.name, prop.value)
     if 'Metric' in node['Type']:
         node = pull_calculation(node, session)
 
@@ -401,6 +402,39 @@ def formula_parameters_to_dict(formula_parameters) -> dict:
                 raise SPyException(f'Formula Parameter: {param} needs to be in the format \'paramName=inputItem\'.')
             formula_dictionary[split_list[0].strip()] = split_list[1].strip()
     return formula_dictionary  # output == {'x': '2b17adfd-3308-4c03-bdfb-bf4419bf7b3a'}
+
+
+def rename_references(df: pd.DataFrame, new_lists: dict) -> None:
+    """
+    Updates each reference in df that names a renamed item by its sibling name or full path.
+    """
+    both_paths = {tuple(df.at[j, 'Full Path List']): new_list for j, new_list in new_lists.items()}
+
+    def _renamed(full_path_list: list, reference) -> object:
+        if not isinstance(reference, str) or _common.is_guid(reference):
+            return reference
+        path = _common.path_string_to_list(reference)
+        if len(path) == 1:
+            new_list = both_paths.get(tuple(full_path_list[:-1] + path))
+            return new_list[-1] if new_list is not None else reference
+        new_list = both_paths.get(tuple(path))
+        return _common.path_list_to_string(new_list) if new_list is not None else reference
+
+    # TODO CRAB-69165 Roll Up Parameters are not updated, so a rename can change which items a roll-up matches
+    # TODO CRAB-69313 Relative path references (such as 'Pump A >> Temperature') to a renamed item are not updated,
+    #  so the rename fails validation. Update them too, or say which reference to change
+    for index, row in df.iterrows():
+        for column in ['Formula Parameters', 'Thresholds']:
+            references = row.get(column)
+            if pd.api.types.is_dict_like(references):
+                renamed = {name: _renamed(row['Full Path List'], reference) for name, reference in references.items()}
+                if renamed != references:
+                    # A new dict, since insert() can share one dict between rows
+                    df.at[index, column] = renamed
+        for column in ['Measured Item', 'Bounding Condition']:
+            renamed = _renamed(row['Full Path List'], row.get(column))
+            if renamed is not row.get(column):
+                df.at[index, column] = renamed
 
 
 def format_references(df) -> pd.DataFrame:

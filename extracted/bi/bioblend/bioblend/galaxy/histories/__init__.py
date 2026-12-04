@@ -33,8 +33,7 @@ if typing.TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-class HistoryClient(Client):
-    gi: "GalaxyInstance"
+class HistoryClient(Client["GalaxyInstance"]):
     module = "histories"
 
     def __init__(self, galaxy_instance: "GalaxyInstance") -> None:
@@ -163,7 +162,7 @@ class HistoryClient(Client):
         if offset:
             params["offset"] = offset
 
-        url = "/".join((self._make_url(), "published")) if get_all_published else None
+        url = f"{self._make_url()}/published" if get_all_published else None
         histories = self._get(url=url, params=params)
 
         if name is not None:
@@ -210,8 +209,7 @@ class HistoryClient(Client):
 
         :type all: bool
         :param all: Whether to include histories from other users. This
-          parameter works only on Galaxy 20.01 or later and can be specified
-          only if the user is a Galaxy admin.
+          parameter can be specified only if the user is a Galaxy admin.
 
         :type create_time_min: str
         :param create_time_min: Return histories created after the provided

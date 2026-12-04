@@ -8,13 +8,10 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from datetime import UTC
-from importlib.metadata import distributions
 from pathlib import Path
-from typing import ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Self
 
 from .config import user_cache_path
-from packaging.requirements import InvalidRequirement, Requirement
-from packaging.utils import canonicalize_name
 from pydantic import Field, computed_field, model_validator
 
 from .base_types import _HOST_BIN_PATH_ADAPTER
@@ -28,7 +25,6 @@ from .base_types import (
     abxpkg_install_root_default,
     bin_abspath,
 )
-from .binary import Binary
 from .binprovider import (
     BinProvider,
     EnvProvider,
@@ -39,6 +35,9 @@ from .binprovider import (
 from .config import load_derived_cache
 from .logging import format_command, format_subprocess_output, get_logger
 from .semver import SemVer
+
+if TYPE_CHECKING:
+    from packaging.requirements import Requirement
 
 USER_CACHE_PATH = user_cache_path("uv", "abxpkg")
 logger = get_logger(__name__)
@@ -231,6 +230,7 @@ class UvProvider(BinProvider):
         return None
 
     def _install_installer_binary(self, no_cache: bool = False):
+        from .binary import Binary
         from .binprovider_pip import PipProvider
 
         pip_root = self._installer_provider_root()
@@ -402,7 +402,17 @@ class UvProvider(BinProvider):
         if self.euid is None:
             self.euid = self._managed_install_euid()
         if self.install_root:
-            self._ensure_venv(no_cache=no_cache)
+            if (
+                self.install_root.name == "uv"
+                and self.install_root.parent.name != "packages"
+            ):
+                # The centralized uv root installs into per-package venvs in
+                # _managed_package_root(). A shared venv here is never used by
+                # those installs, but starts another interpreter/tool process.
+                self.install_root.mkdir(parents=True, exist_ok=True)
+                self._ensure_managed_root_access(self.install_root)
+            else:
+                self._ensure_venv(no_cache=no_cache)
         else:
             self.tool_dir.mkdir(parents=True, exist_ok=True)
             if self.bin_dir:
@@ -735,7 +745,21 @@ class UvProvider(BinProvider):
         self,
         bin_name: BinName,
         venv_root: Path | None = None,
-    ) -> list[Requirement]:
+    ) -> list["Requirement"]:
+        # Every PEP 440 version constraint contains an operator. Unversioned
+        # package names cannot contribute a constraint, so avoid importing the
+        # full requirement parser just to discard them. Any potential constraint
+        # still goes through packaging, including extras and environment markers.
+        arguments = [
+            argument
+            for argument in self.get_install_args(bin_name, quiet=True)
+            if any(operator in argument for operator in "<>=!~")
+        ]
+        if not arguments:
+            return []
+
+        from packaging.requirements import InvalidRequirement, Requirement
+
         environment = {}
         if venv_root is not None and (venv_root / "pyvenv.cfg").is_file():
             for line in (venv_root / "pyvenv.cfg").read_text().splitlines():
@@ -746,7 +770,7 @@ class UvProvider(BinProvider):
                         value.strip().split(".")[:2],
                     )
         requirements = []
-        for argument in self.get_install_args(bin_name, quiet=True):
+        for argument in arguments:
             try:
                 requirement = Requirement(argument)
             except InvalidRequirement:
@@ -775,6 +799,8 @@ class UvProvider(BinProvider):
                 None,
             )
             if owning_venv is not None:
+                from importlib.metadata import distributions
+
                 # Managed uv environments use this runtime's interpreter.
                 # A matching CLI version does not prove its pinned libraries
                 # were upgraded when a plugin changed only install_args.
@@ -806,20 +832,30 @@ class UvProvider(BinProvider):
         if cache_info is None or self.install_root is None:
             return cache_info
 
-        package_name = self.get_package_names(str(bin_name))[0]
         venv_roots = self._managed_venv_roots(str(bin_name))
+        original_abspath = Path(abspath).expanduser().absolute()
+        resolved_abspath = original_abspath.resolve(strict=False)
         owning_venv = next(
             (
                 venv_root
                 for venv_root in venv_roots
-                if Path(abspath)
-                .resolve(strict=False)
-                .is_relative_to(
+                if original_abspath.is_relative_to(venv_root)
+                or resolved_abspath.is_relative_to(
                     venv_root.resolve(strict=False),
                 )
             ),
-            venv_roots[0] if venv_roots else self.install_root / "venv",
+            None,
         )
+        # A host installer is a dependency, not a package in our first venv.
+        # Its owner validates its state; scanning unrelated package metadata
+        # both wastes cold-start work and couples its cache to that environment.
+        # Retain the lexical path too: a venv's Python can link outside the venv.
+        if owning_venv is None:
+            return cache_info
+
+        from packaging.utils import canonicalize_name
+
+        package_name = self.get_package_names(str(bin_name))[0]
         venv_python = owning_venv / "bin" / "python"
         if venv_python.exists():
             cache_info["fingerprint_paths"].append(venv_python)
@@ -868,11 +904,16 @@ class UvProvider(BinProvider):
             else:
                 venv_roots = self._managed_venv_roots(package_name)
             for venv_root in venv_roots:
+                location = self._runtime_site_packages(venv_root)
+                if not location.is_dir():
+                    continue
+                from importlib.metadata import distributions
+
                 # Installed metadata is readable without invoking uv, whose
                 # interpreter discovery writes to its download/build cache.
                 for distribution in distributions(
                     name=package_name,
-                    path=[str(self._runtime_site_packages(venv_root))],
+                    path=[str(location)],
                 ):
                     version = SemVer.parse(distribution.version)
                     if version:
@@ -1250,6 +1291,13 @@ class UvProvider(BinProvider):
 
             for venv_root in self._managed_venv_roots(str(bin_name)):
                 location = self._runtime_site_packages(venv_root)
+                # Fresh provider roots have no installed metadata. Avoid
+                # loading its readers (and scanning nonexistent directories)
+                # until there is an actual environment to inspect.
+                if not location.is_dir():
+                    continue
+                from importlib.metadata import distributions
+
                 if (
                     next(
                         iter(distributions(name=tool_name, path=[str(location)])),

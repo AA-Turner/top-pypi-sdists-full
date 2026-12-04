@@ -204,6 +204,7 @@ class RequestMetricsFactory:
         dp_rank: int | None = None,
         b10_request_id: str | None = None,
         org_id: str | None = None,
+        user_provided_salt: str | None = None,
     ) -> RequestMetrics: ...
     def snapshot(self) -> RequestMetricsSnapshot: ...
     def prometheus_samples(

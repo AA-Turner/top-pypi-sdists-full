@@ -74,7 +74,10 @@ def sync_detailed(
 ) -> Response[Cart | Error]:
     """Get a cart.
 
-     Returns the cart with its lines re-priced from the live catalog and its pre-tax totals.
+     Returns the cart with its lines re-priced from the live catalog and its pre-tax totals. An open cart
+    is always priced in the account currency (the organization's billing currency): a cart opened in
+    another currency is re-priced from the catalog in the account currency on read, all lines or none; a
+    cart that cannot be priced in it keeps its own currency (P2-056).
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -106,7 +109,10 @@ def sync(
 ) -> Cart | Error | None:
     """Get a cart.
 
-     Returns the cart with its lines re-priced from the live catalog and its pre-tax totals.
+     Returns the cart with its lines re-priced from the live catalog and its pre-tax totals. An open cart
+    is always priced in the account currency (the organization's billing currency): a cart opened in
+    another currency is re-priced from the catalog in the account currency on read, all lines or none; a
+    cart that cannot be priced in it keeps its own currency (P2-056).
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -133,7 +139,10 @@ async def asyncio_detailed(
 ) -> Response[Cart | Error]:
     """Get a cart.
 
-     Returns the cart with its lines re-priced from the live catalog and its pre-tax totals.
+     Returns the cart with its lines re-priced from the live catalog and its pre-tax totals. An open cart
+    is always priced in the account currency (the organization's billing currency): a cart opened in
+    another currency is re-priced from the catalog in the account currency on read, all lines or none; a
+    cart that cannot be priced in it keeps its own currency (P2-056).
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -163,7 +172,10 @@ async def asyncio(
 ) -> Cart | Error | None:
     """Get a cart.
 
-     Returns the cart with its lines re-priced from the live catalog and its pre-tax totals.
+     Returns the cart with its lines re-priced from the live catalog and its pre-tax totals. An open cart
+    is always priced in the account currency (the organization's billing currency): a cart opened in
+    another currency is re-priced from the catalog in the account currency on read, all lines or none; a
+    cart that cannot be priced in it keeps its own currency (P2-056).
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

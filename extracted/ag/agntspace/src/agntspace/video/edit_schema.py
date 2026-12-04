@@ -15,6 +15,12 @@ Schema 3 (VID1-16) adds ``effects`` (footage effects on a region of the screen
 picture: zoom, magnify, spotlight, blur) and ``layouts`` (word ranges shown as
 the camera full frame), both anchored to inclusive word ranges like overlays.
 
+Schema 4 (VID1-15) adds three optional fields for edits by hand: an overlay's
+``transform`` (move and scale the whole composition), the document's
+``camera_box`` (where the camera sits over the screen, two files only) and
+``sequence`` (passages in output order). Each is absent or ``null`` in an
+upgraded document, which means exactly what the older schema meant.
+
 Validation is structural only. Whether a cut is a good idea is the skill's and
 the person's call; whether it is well-formed is this module's.
 """
@@ -39,11 +45,13 @@ __all__ = [
     "new_layout_id",
     "new_overlay_id",
     "validate_region",
+    "validate_sequence",
+    "validate_transform",
     "upgrade_document",
     "validate_document",
 ]
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 # arch:deterministic — the schema's own vocabularies (stored identifiers, not content policy).
 CUT_REASONS = ("dead_air", "retake", "false_start", "filler", "user")
 AUTHORS = ("engine", "agent", "user")
@@ -77,16 +85,22 @@ def new_layout_id() -> str:
 
 def empty_document(transcript_id: str) -> dict[str, Any]:
     return {"schema": SCHEMA_VERSION, "transcript_id": transcript_id, "cuts": [], "overlays": [], "effects": [],
-            "layouts": [], "captions": {"enabled": True, "style": "default"}}
+            "layouts": [], "captions": {"enabled": True, "style": "default"}, "camera_box": None, "sequence": None}
 
 
 def upgrade_document(doc: dict[str, Any]) -> dict[str, Any]:
-    """An earlier document as schema 3: schema 1 gains overlays, effects and
-    layouts; schema 2 gains effects and layouts, all empty. Returns ``doc``
-    itself when it is already schema 3; never mutates its input."""
-    if isinstance(doc, dict) and doc.get("schema") in (1, 2):
-        return {**doc, "schema": SCHEMA_VERSION, "overlays": list(doc.get("overlays") or []),
-                "effects": [], "layouts": []}
+    """An earlier document as schema 4: schema 1 gains overlays, schema 1 and
+    2 gain effects and layouts (empty), and every earlier schema gains
+    ``camera_box`` and ``sequence`` as ``null`` (the project's box, the
+    recording's order). Returns ``doc`` itself when it is already schema 4;
+    never mutates its input."""
+    if isinstance(doc, dict) and doc.get("schema") in (1, 2, 3):
+        out = {**doc, "schema": SCHEMA_VERSION, "overlays": list(doc.get("overlays") or [])}
+        if doc.get("schema") in (1, 2):
+            out.update(effects=[], layouts=[])
+        out.setdefault("camera_box", None)
+        out.setdefault("sequence", None)
+        return out
     return doc
 
 
@@ -115,6 +129,67 @@ def _validate_overlay(ov: Any, word_count: int) -> None:
         raise EditDocumentError(f"overlay {oid}: author must be one of {', '.join(AUTHORS)}")
     if ov.get("status") not in OVERLAY_STATUSES:
         raise EditDocumentError(f"overlay {oid}: status must be one of {', '.join(OVERLAY_STATUSES)}")
+    if ov.get("origins") is not None:
+        from agntspace.video.facts import validate_origins
+
+        try:
+            validate_origins(ov["origins"], max(1, word_count))
+        except ValueError as exc:
+            raise EditDocumentError(f"overlay {oid}: {exc}") from None
+    if ov.get("transform") is not None:
+        try:
+            validate_transform(ov["transform"])
+        except EditDocumentError as exc:
+            raise EditDocumentError(f"overlay {oid}: {exc}") from None
+
+
+def validate_transform(transform: Any, bounds: dict[str, Any] | None = None) -> dict[str, float]:
+    """An overlay's move and scale: ``{x, y, scale}``. ``x`` and ``y`` move the
+    composition by fractions of the canvas, ``scale`` resizes it around the
+    canvas centre. Without ``bounds`` only the shape is checked (the document
+    stays readable when the YAML bounds are later narrowed); the operations
+    pass the ``hand_edits.transform`` block. Returns floats."""
+    if not isinstance(transform, dict):
+        raise EditDocumentError("a transform must be an object with x, y and scale")
+    out: dict[str, float] = {}
+    for key in ("x", "y", "scale"):
+        v = transform.get(key, 1.0 if key == "scale" else 0.0)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+            raise EditDocumentError(f"transform {key} must be a number")
+        out[key] = float(v)
+    if out["scale"] <= 0:
+        raise EditDocumentError("transform scale must be more than 0")
+    if bounds:
+        lo, hi = float(bounds.get("scale_min", 0.25)), float(bounds.get("scale_max", 2.0))
+        reach = float(bounds.get("offset_max", 0.5))
+        if not lo <= out["scale"] <= hi:
+            raise EditDocumentError(f"the size must be between {lo:g} and {hi:g} times the template's")
+        if abs(out["x"]) > reach or abs(out["y"]) > reach:
+            raise EditDocumentError(f"an overlay can move at most {reach:g} of the picture in each direction")
+    return out
+
+
+def validate_sequence(sequence: Any, word_count: int) -> list[list[int]] | None:
+    """Passages in output order: ``[[start_word, end_word], ...]`` covering
+    every word exactly once, or ``None`` for the recording's own order."""
+    if sequence is None:
+        return None
+    if not isinstance(sequence, list) or not sequence:
+        raise EditDocumentError("sequence must be null or a non-empty list of [start_word, end_word]")
+    seen: list[tuple[int, int]] = []
+    for part in sequence:
+        if (not isinstance(part, (list, tuple)) or len(part) != 2 or not _whole(part[0]) or not _whole(part[1])
+                or not 0 <= part[0] <= part[1] < max(1, word_count)):
+            raise EditDocumentError(f"each passage must be [start_word, end_word] inside 0..{word_count - 1}")
+        seen.append((int(part[0]), int(part[1])))
+    pos = 0
+    for a, b in sorted(seen):
+        if a != pos:
+            raise EditDocumentError("the passages must cover every word exactly once")
+        pos = b + 1
+    if pos != max(1, word_count):
+        raise EditDocumentError("the passages must cover every word exactly once")
+    return [list(p) for p in seen]
 
 
 def validate_region(region: Any, *, min_size: float = 0.0) -> dict[str, float]:
@@ -234,4 +309,19 @@ def validate_document(doc: Any, word_count: int) -> dict[str, Any]:
     captions = doc.get("captions")
     if not isinstance(captions, dict) or not isinstance(captions.get("enabled"), bool):
         raise EditDocumentError("captions must be an object with a boolean 'enabled'")
+    if doc.get("camera_box") is not None:
+        validate_region(doc["camera_box"], min_size=0.02)
+    audio = doc.get("audio")
+    if audio is not None and (not isinstance(audio, dict) or not isinstance(audio.get("cleanup", "off"), str)):
+        raise EditDocumentError("audio must be an object with a cleanup level")
+    if isinstance(audio, dict):
+        music = audio.get("music")
+        if music is not None and (not isinstance(music, dict) or not isinstance(music.get("asset"), str)
+                                  or not isinstance(music.get("gain_db"), (int, float))):
+            raise EditDocumentError("audio.music must be an object with an asset and a gain_db")
+        for s in audio.get("sfx") or []:
+            if not isinstance(s, dict) or not isinstance(s.get("word"), int) or not 0 <= s["word"] < max(word_count, 1) \
+                    or not isinstance(s.get("sound"), str) or not isinstance(s.get("id"), str):
+                raise EditDocumentError("audio.sfx entries need an id, a sound and a word inside the transcript")
+    validate_sequence(doc.get("sequence"), word_count)
     return doc

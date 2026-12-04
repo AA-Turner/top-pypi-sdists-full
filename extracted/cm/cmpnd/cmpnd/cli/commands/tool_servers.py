@@ -1,7 +1,7 @@
 """`cmpnd tool-servers` — the MCP servers your org's programs may call tools on.
 
-A program declares its tools in its own source, through `cmpnd.mcp_tools(url, auth=…)`
-and `dspy.ReAct(tools=…)`. This group is the other half: what your *organization* has
+A program declares its tools in its own source, through `cmpnd.mcp_tools(url)` and
+`dspy.ReAct(tools=…)`. This group is the other half: what your *organization* has
 agreed those declarations may reach. A server here carries the credential it is called
 with, and the allow-list of tools on it a deploy is permitted to name.
 
@@ -29,8 +29,9 @@ CLI and never the app that holds your sessions and org tables.
 up as a diff you approve rather than as a tool that has quietly changed shape.
 
 `--credential` names one of the keys sealed with `cmpnd credentials create --kind mcp
---server <url>`; omit it for a server that wants none. `--name` is a label for humans,
-and defaults to something derived from the URL.
+--server <url>`; omit it for a server that wants none. `show` prints the environment
+variable a run outside Cmpnd reads that credential from (`mcp_servers.credential_variable`).
+`--name` is a label for humans, and defaults to something derived from the URL.
 
 **Deleting a server does both destructive things at once**, and the confirmation says
 so: new dispatches naming its tools are refused, AND calls from runs already in flight
@@ -48,6 +49,7 @@ import json
 from argparse import ArgumentParser, _SubParsersAction
 from typing import Any
 
+from ... import mcp_servers
 from .. import api_client, views
 from . import provider_credentials
 
@@ -139,9 +141,16 @@ def _render_server(payload: dict[str, Any], *, schemas: bool = False) -> None:
     server = payload.get("server") or {}
     print(f"{server.get('name') or server.get('id', '')}  {server.get('url', '')}")
     print(f"  id          {server.get('id', '')}")
-    print(f"  credential  {server.get('credential_name') or '(none)'}")
+    print(f"  credential  {_credential_line(str(server.get('credential_name') or ''))}")
     _render_diff(payload)
     _render_tools(payload.get("tools") or [], schemas=schemas, wildcard=bool(server.get("all_tools_allowed")))
+
+
+def _credential_line(credential_name: str) -> str:
+    """The credential's name, and the variable a run outside Cmpnd reads it from."""
+    if not credential_name:
+        return "(none)"
+    return f"{credential_name}  (outside Cmpnd, set {mcp_servers.credential_variable(credential_name)})"
 
 
 def _render_diff(payload: dict[str, Any]) -> None:

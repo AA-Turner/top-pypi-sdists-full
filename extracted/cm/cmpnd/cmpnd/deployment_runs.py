@@ -94,17 +94,28 @@ class RunSubmissionUncertain(RuntimeError):
     """Serve may have accepted a run, but its POST reply was lost or was a server error.
 
     ``status_code`` is the HTTP status serve answered with, or ``None`` when no
-    reply arrived. Nothing is retried automatically.
+    reply arrived. ``request_id`` is the id serve minted for a server fault, to
+    quote to support, or ``None``. Nothing is retried automatically.
     """
 
-    def __init__(self, deployment_id: str, *, status_code: int | None = None, run_id: str | None = None):
+    def __init__(
+        self,
+        deployment_id: str,
+        *,
+        status_code: int | None = None,
+        run_id: str | None = None,
+        request_id: str | None = None,
+    ):
         answered = f" after serve answered {status_code}" if status_code is not None else ""
+        quote = _http.quote_request_id(request_id)
         super().__init__(
             f"Submission outcome for deployment {deployment_id} is uncertain{answered}. "
             f"Inspect recent runs with `{_list_command(deployment_id)}` before submitting again."
+            + (f" {quote}" if quote else "")
         )
         self.deployment_id = deployment_id
         self.status_code = status_code
+        self.request_id = request_id
         _set_run_id(self, run_id)
 
 
@@ -542,6 +553,7 @@ class _RunClient:
                 deployment_id,
                 status_code=response.status_code,
                 run_id=_http.response_deployment_run_id(response),
+                request_id=_http.response_request_id(response),
             )
         if response.status_code >= 400:
             raise _submission_refusal(response, deployment_id, tagged=_runs_by_address(path))

@@ -27,7 +27,10 @@ class EntitlementUsage:
         source (EntitlementUsageSource): Where the grant came from. The customer's next move differs: a `staff` grant is
             not upgradable, a `subscription` one is, and `none` means there is nothing to upgrade *from* — buy a plan rather
             than change tier.
-        plan_name (None | str):  Example: Reseller Launch.
+        plan_name (None | str): The newest live plan's name. When `plan_count` is above 1 the allowances are the SUM of
+            every live plan (ADR 0036), so name the count, not only this plan. Example: Reseller Launch.
+        plan_count (int): How many live plans pool into these allowances (P2-114). 0 for a staff grant, a Boards-only
+            grant or no plan; 1 for a single plan.
         has_plan (bool):
         allowances (list[EntitlementAllowance]):
         features (list[EntitlementFeature]):
@@ -36,6 +39,7 @@ class EntitlementUsage:
     entitling_org_id: None | UUID
     source: EntitlementUsageSource
     plan_name: None | str
+    plan_count: int
     has_plan: bool
     allowances: list[EntitlementAllowance]
     features: list[EntitlementFeature]
@@ -52,6 +56,8 @@ class EntitlementUsage:
 
         plan_name: None | str
         plan_name = self.plan_name
+
+        plan_count = self.plan_count
 
         has_plan = self.has_plan
 
@@ -72,6 +78,7 @@ class EntitlementUsage:
                 "entitling_org_id": entitling_org_id,
                 "source": source,
                 "plan_name": plan_name,
+                "plan_count": plan_count,
                 "has_plan": has_plan,
                 "allowances": allowances,
                 "features": features,
@@ -111,6 +118,8 @@ class EntitlementUsage:
 
         plan_name = _parse_plan_name(d.pop("plan_name"))
 
+        plan_count = d.pop("plan_count")
+
         has_plan = d.pop("has_plan")
 
         allowances = []
@@ -131,6 +140,7 @@ class EntitlementUsage:
             entitling_org_id=entitling_org_id,
             source=source,
             plan_name=plan_name,
+            plan_count=plan_count,
             has_plan=has_plan,
             allowances=allowances,
             features=features,

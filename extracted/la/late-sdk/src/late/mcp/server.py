@@ -44,6 +44,7 @@ from fastmcp.exceptions import McpError
 from fastmcp.server.dependencies import get_access_token, get_http_request
 from fastmcp.server.transforms.search import BM25SearchTransform
 from fastmcp.server.transforms.search.base import serialize_tools_for_output_markdown
+from fastmcp.server.transforms.search.bm25 import _BM25Index
 from mcp.types import INVALID_PARAMS, ToolAnnotations
 
 from late import Late, PostStatus
@@ -277,15 +278,16 @@ class _AnnotatedBM25SearchTransform(BM25SearchTransform):
             raise McpError(code=INVALID_PARAMS, message=message)
         return [by_name[name] for name in requested]
 
-    # The catalog last passed to FastMCP's _search, whose index is still current.
+    # The catalog the BM25 index was last built from.
     _indexed_tools: Sequence[Tool] = ()
 
     async def _search_by_text(self, tools: Sequence[Tool], query: str) -> Sequence[Tool]:
         if tools is not self._indexed_tools:
-            results = await super()._search(tools, query)
+            index = _BM25Index(self._index.k1, self._index.b)
+            index.build([_searchable_text(t) for t in tools])
+            self._index, self._indexed_names = index, [t.name for t in tools]
             self._indexed_tools = tools
             self._indexed_by_name = {t.name: t for t in tools}
-            return results
         indices = self._index.query(query, self._max_results)
         return [self._indexed_by_name[self._indexed_names[i]] for i in indices]
 
@@ -296,7 +298,15 @@ class _AnnotatedBM25SearchTransform(BM25SearchTransform):
         # spells out leads.
         by_text = await self._search_by_text(tools, query)
         named = _tools_named_by(query, tools)
-        return list({t.name: t for t in [*named, *by_text]}.values())[: self._max_results]
+        spanned = self._by_text_rank(_tools_whose_action_spans(query, tools), query)
+        return list({t.name: t for t in [*named, *spanned, *by_text]}.values())[: self._max_results]
+
+    def _by_text_rank(self, tools: list[Tool], query: str) -> list[Tool]:
+        if not tools:
+            return tools
+        ranked = [self._indexed_names[i] for i in self._index.query(query, len(self._indexed_names))]
+        position = {name: i for i, name in enumerate(ranked)}
+        return sorted(tools, key=lambda t: position.get(t.name, len(ranked)))
 
     async def closest_tools(self, name: str, ctx: Context | None) -> list[str]:
         """Real tool names nearest a mistyped or guessed one, pinned tools included."""
@@ -317,6 +327,22 @@ class _AnnotatedBM25SearchTransform(BM25SearchTransform):
         return list(dict.fromkeys(interleaved))[:_MAX_TOOL_SUGGESTIONS]
 
 
+# The overview ends at the first heading ("### Request shapes") or the Args section.
+_END_OF_OVERVIEW = re.compile(r"^\s*(?:#{1,6}\s|Args:\s*$)", re.MULTILINE)
+
+
+def _searchable_text(tool: Tool) -> str:
+    """The tool's name and the overview of what it does.
+
+    FastMCP indexes the whole description plus every argument's description.
+    The ad create tools carry a full field reference (~100K characters for
+    ad_campaigns_create_standalone_ad, ~90x the average tool), so BM25's length
+    normalisation kept them out of the results even for "standalone ad" and
+    "lead form ad".
+    """
+    return f"{tool.name} {_END_OF_OVERVIEW.split(tool.description or '', maxsplit=1)[0]}"
+
+
 def _tools_named_by(query: str, tools: Sequence[Tool]) -> list[Tool]:
     """Tools whose name, past its area prefix, is three or more words all in the query."""
     query_words = {_singular(w) for w in re.findall(r"[a-z0-9]+", query.lower())}
@@ -326,6 +352,27 @@ def _tools_named_by(query: str, tools: Sequence[Tool]) -> list[Tool]:
         if len(action_words) >= 3 and action_words <= query_words:
             named.append(tool)
     return named
+
+
+def _tools_whose_action_spans(query: str, tools: Sequence[Tool]) -> list[Tool]:
+    """Tools whose name, from the query's first word on, ends with its last word and holds all of its words.
+
+    "create ad" (or "create_ad") then finds ad_campaigns_create_standalone_ad and
+    the messaging ad creates. Two words this common carry almost no BM25 signal,
+    so short "create ... ad" overviews (ad_audiences_create_ad_audience) led.
+    """
+    words = [_singular(w) for w in re.findall(r"[a-z0-9]+", query.lower())]
+    if len(words) < 2:
+        return []
+    spanned = []
+    for tool in tools:
+        name_words = [_singular(w) for w in tool.name.split("_")]
+        if words[0] not in name_words:
+            continue
+        action = name_words[name_words.index(words[0]) :]
+        if action[-1] == words[-1] and set(words) <= set(action):
+            spanned.append(tool)
+    return spanned
 
 
 def _singular(word: str) -> str:

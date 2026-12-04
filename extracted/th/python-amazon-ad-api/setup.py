@@ -2,12 +2,12 @@ from setuptools import setup
 
 setup(
     name='python-amazon-ad-api',
-    version='2.4.2',
+    version='2.4.5',
     install_requires=[
         "requests>=2.27.1,<2.35.0",
         "six>=1.16,<1.18",
         "cachetools>=5.0,<8.1",
-        "pycryptodome>=3.13,<4.7",
+        "pycryptodome>=3.13,<4.8",
         "pytz>=2021.3,<2027.0",
         "confuse>=1.7,<2.4",
     ],
@@ -22,6 +22,8 @@ setup(
         'ad_api.api.sd',
         'ad_api.api.st',
         'ad_api.api.v1',
+        'ad_api.api.amc',
+        'ad_api.api.dsp',
     ],
     url='https://github.com/denisneuf/python-amazon-ad-api',
     license='MIT',

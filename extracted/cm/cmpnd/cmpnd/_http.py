@@ -153,6 +153,25 @@ def _json_object(response: httpx.Response) -> dict[str, Any]:
     return body if isinstance(body, dict) else {}
 
 
+def response_request_id(response: httpx.Response) -> str | None:
+    """The id serve minted for a server fault (a 5xx): the body's ``request_id``,
+    else the ``X-Request-Id`` header. ``None`` for any other status."""
+    if response.status_code < 500:
+        return None
+    request_id = _json_object(response).get("request_id") or response.headers.get("X-Request-Id")
+    return request_id if isinstance(request_id, str) and request_id else None
+
+
+def quote_request_id(request_id: str | None) -> str:
+    """The sentence that gives a request id to quote to support, or "" for none."""
+    return f"Request id: {request_id}. Include it if you contact support." if request_id else ""
+
+
+def request_id_sentence(response: httpx.Response) -> str:
+    """:func:`quote_request_id` for a server fault's response."""
+    return quote_request_id(response_request_id(response))
+
+
 def server_detail(response: httpx.Response) -> str:
     """The server's own message for a failed request, for the error text.
 
@@ -373,6 +392,8 @@ class ApiClient:
                 "\n  The cmpnd platform failed to handle this request. If you run this cmpnd "
                 "instance yourself, its logs hold the cause."
             )
+            if sentence := request_id_sentence(response):
+                msg += f"\n  {sentence}"
             raise error(msg, exit_code=2)
         if response.status_code >= 400:
             # The server's own sentence: a 4xx says what to change, and the

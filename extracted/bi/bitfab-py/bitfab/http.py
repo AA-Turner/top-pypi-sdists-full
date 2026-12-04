@@ -75,6 +75,7 @@ logger = logging.getLogger(__name__)
 
 _OTLP_TRACES_ENDPOINT = "/api/sdk/otel/v1/traces"
 _REPLAY_DB_BRANCH_REQUEST_TIMEOUT_SECONDS = 300
+SCENARIO_INPUT_LANGUAGE = "python"
 _REPLAY_COMPLETE_REQUEST_TIMEOUT_SECONDS = 120
 _REPLAY_INTERRUPT_REQUEST_TIMEOUT_SECONDS = 5
 _REPLAY_HEARTBEAT_REQUEST_TIMEOUT_SECONDS = 5
@@ -1116,6 +1117,7 @@ class HttpClient:
         limit: int | None,
         *,
         trace_ids: list[str] | None = None,
+        scenario_ids: list[str] | None = None,
         name: str | None = None,
         notes: str | None = None,
         metadata: dict[str, str] | None = None,
@@ -1151,6 +1153,9 @@ class HttpClient:
                 ``trace_ids`` (the ID list determines the count and the field
                 is omitted from the request).
             trace_ids: Optional list of trace IDs to filter which traces are replayed
+            scenario_ids: Optional list of scenario IDs to replay (max 100),
+                including scenarios with no trace behind them. The server
+                refuses it alongside ``trace_ids`` or ``dataset_ids``.
             name: What this run changes, in a few words, such as
                 'baseline' or 'shorter system prompt'. Bitfab records the
                 commit, branch, tree state, datasets, and who ran it with every
@@ -1233,13 +1238,18 @@ class HttpClient:
             Dict with experimentId, experimentUrl, and items array
             (each item has traceId and spanId)
         """
-        payload: dict[str, Any] = {"traceFunctionKey": trace_function_key}
+        payload: dict[str, Any] = {
+            "traceFunctionKey": trace_function_key,
+            "scenarioInputLanguage": SCENARIO_INPUT_LANGUAGE,
+        }
         if not skip_experiment_group:
             payload["requireExperimentGroup"] = True
         if limit is not None:
             payload["limit"] = limit
         if trace_ids is not None:
             payload["traceIds"] = trace_ids
+        if scenario_ids is not None:
+            payload["scenarioIds"] = scenario_ids
         if name is not None:
             payload["name"] = name
         if notes is not None:
@@ -1324,6 +1334,7 @@ class HttpClient:
             "experimentId": experiment_id,
             "traceFunctionKey": trace_function_key,
             "lazyDbBranchLease": True,
+            "scenarioInputLanguage": SCENARIO_INPUT_LANGUAGE,
         }
         if code_change_files is not None:
             payload["codeChangeFiles"] = code_change_files
@@ -1470,6 +1481,9 @@ class HttpClient:
             {"runTraceId": run_trace_id},
             timeout=30,
         )
+
+    def seed_scenario(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.request("/api/sdk/scenarios", body, timeout=30)
 
     def get_replay_status(
         self,

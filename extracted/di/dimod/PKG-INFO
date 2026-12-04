@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dimod
-Version: 0.12.23
+Version: 0.12.24
 Summary: A shared API for binary quadratic model samplers.
 Author-Email: D-Wave <tools@dwavesys.com>
 License-Expression: Apache-2.0

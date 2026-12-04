@@ -1,55 +1,33 @@
-use std::process::Command;
+use std::env;
+use std::path::PathBuf;
 
 fn main() {
-    let python = std::env::var("PYO3_PYTHON").unwrap_or_else(|_| "python3".to_string());
-    let output = Command::new(&python)
-        .args(["-c", "import jax.ffi; print(jax.ffi.include_dir())"])
-        .output()
-        .expect("failed to run python to find jax include dir");
-    let jax_include = String::from_utf8(output.stdout).unwrap().trim().to_string();
-    if jax_include.is_empty() {
-        panic!("jax.ffi.include_dir() returned empty; is jax installed?");
-    }
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let cpp_dir = manifest_dir.join("cpp");
 
-    let ffi_header = format!("{}/xla/ffi/api/ffi.h", jax_include);
-    if !std::path::Path::new(&ffi_header).exists() {
-        panic!(
-            "XLA FFI header not found at {}; check jax installation",
-            ffi_header
-        );
-    }
+    let diffsol_c_include = env::var("DEP_DIFFSOL_C_INCLUDE")
+        .expect("diffsol-c did not propagate its include directory (DEP_DIFFSOL_C_INCLUDE)");
 
     cc::Build::new()
         .cpp(true)
-        .std("c++17")
-        .include(&jax_include)
-        .file("src/shim.cc")
-        .compile("diffsol_wrapper");
+        .std("c++20")
+        .pic(true)
+        .warnings(true)
+        .flag_if_supported("-Wextra")
+        .include(&cpp_dir)
+        .include(&manifest_dir.join("third_party"))
+        .include(&diffsol_c_include)
+        .file(cpp_dir.join("backend.cc"))
+        .file(cpp_dir.join("callbacks.cc"))
+        .file(cpp_dir.join("registry.cc"))
+        .file(cpp_dir.join("ffi_ops.cc"))
+        .file(cpp_dir.join("c_api.cc"))
+        .compile("diffsol_jax_cpp");
 
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    let wrapper_path = format!("{}/src/shim.cc", manifest_dir);
-    let compile_commands = format!(
-        r#"[
-  {{
-    "directory": "{manifest_dir}",
-    "file": "{wrapper_path}",
-    "arguments": [
-      "clang++",
-      "-std=c++17",
-      "-I{jax_include}",
-      "-c",
-      "{wrapper_path}"
-    ]
-  }}
-]
-"#
-    );
-    std::fs::write(
-        format!("{}/compile_commands.json", manifest_dir),
-        compile_commands,
-    )
-    .expect("failed to write compile_commands.json");
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if target_os == "linux" || target_os == "macos" {
+        println!("cargo:rustc-link-lib=dl");
+    }
 
-    println!("cargo:rerun-if-changed=src/shim.cc");
-    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=cpp");
 }

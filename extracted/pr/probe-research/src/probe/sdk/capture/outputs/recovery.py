@@ -12,7 +12,7 @@ from ....foundation.os_backend import os_backend as oscompat
 from ...recording_rules import recording_rules as _ignore
 from ...settings.hosted import is_same_service
 from ..logs import stream as _logstream
-from ..logs.logs import _spawn_recovery, read_stats
+from ..logs.logs import _spawn_recovery, read_stats, restore_tail
 #: A recovery claim older than this belongs to a recoverer that died.
 CLAIM_STALE_SECONDS = 600
 
@@ -150,6 +150,8 @@ def recover(entry_path: str) -> dict | None:
                 # Without its baseline every file would look new: never guess.
                 capture._sweep_done = True
         log_path = record.get("log_path")
+        if log_path:
+            restore_tail(log_path)  # the helper died too: the log's ending is in the tail's copy (C-13)
         summary = capture.finalize(log_path=log_path, log_stats=read_stats(log_path) if log_path else None)
         if log_path:
             # The live stream's last lines -- often the crash itself -- from

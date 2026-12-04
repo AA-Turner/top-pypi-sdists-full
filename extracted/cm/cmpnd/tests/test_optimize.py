@@ -1088,6 +1088,41 @@ class TestInitiateAndUploadTolerance:
         assert client.post.call_count == 1
         assert clock.sleeps == []
 
+    def test_initiate_retries_serves_busy_worker_answer(self):
+        # Serve answers a busy worker in the envelope and keeps the worker's wait.
+        busy = httpx.Response(
+            503,
+            json={
+                "error": "Cmpnd is busy right now. Try again after the wait this answer names.",
+                "error_code": "worker_busy",
+                "retryable": True,
+                "retry_after": 3,
+            },
+            headers={"Retry-After": "3"},
+        )
+        client = _spec_client()
+        client.post.side_effect = [busy, httpx.Response(201, json={"optimization_id": "opt-0"})]
+
+        with _fake_clock() as clock:
+            initiated = optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+
+        assert initiated["optimization_id"] == "opt-0"
+        assert client.post.call_count == 2
+        assert clock.sleeps and clock.sleeps[0] >= 3
+
+    def test_initiate_shows_the_workers_message_for_a_refusal_of_the_request(self):
+        # A refusal about the request keeps the worker's message beside serve's code.
+        client = _spec_client()
+        client.post.return_value = httpx.Response(
+            409, json={"error": "no dataset was uploaded", "error_code": "optimize_data_missing"}
+        )
+
+        with _fake_clock(), pytest.raises(cmpnd.OptimizeError, match="no dataset was uploaded") as exc:
+            optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+
+        assert exc.value.error_code == "optimize_data_missing"
+        assert client.post.call_count == 1
+
     def test_initiate_still_fails_fast_on_a_client_error(self):
         client = mock.MagicMock()
         client.post.return_value = _resp({"error": "the deployment has no program"}, is_success=False, status_code=409)

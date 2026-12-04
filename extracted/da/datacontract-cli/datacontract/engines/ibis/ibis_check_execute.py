@@ -97,7 +97,7 @@ def _describe(spec: CheckSpec) -> str:
         return f"fields({spec.model}) in ({', '.join(spec.columns or [])})"
     if spec.threshold is not None:
         target = spec.field or spec.model
-        return f"{spec.metric.value}({target}) {spec.threshold.describe()}"
+        return spec.threshold.describe(f"{spec.metric.value}({target})", "%" if spec.threshold_is_percent else "")
     return spec.metric.value
 
 
@@ -309,10 +309,15 @@ def _run_model(
             if spec.metric == MetricType.ROW_COUNT:
                 named = t.count().name(spec.key)
             elif spec.metric == MetricType.MISSING_COUNT:
-                predicate = _row_predicate(
-                    t, columns, spec.path, lambda c: _missing_expr(c, spec.missing_values), spec.value_type
-                )
-                named = _count_true(predicate).name(spec.key)
+
+                def _missing(c, _spec=spec):
+                    return _missing_expr(c, _spec.missing_values)
+
+                if _flattens_items(t, spec.path):
+                    _run_item_count(run, spec, _matching_items(t, columns, spec.path, _missing), model_row_count())
+                else:
+                    predicate = _row_predicate(t, columns, spec.path, _missing, spec.value_type)
+                    named = _count_true(predicate).name(spec.key)
             elif spec.metric == MetricType.INVALID_COUNT:
                 dtype = _resolve_dtype(schema, spec.path)
                 # ibis reports no type inside a nested Snowflake column, where a value has the type it is cast to
@@ -339,11 +344,17 @@ def _run_model(
                         return ibis.literal(False)
                     return built
 
-                expr = _row_predicate(t, columns, spec.path, _invalid, spec.value_type)
+                flattened = _flattens_items(t, spec.path)
+                if flattened:
+                    expr = _matching_items(t, columns, spec.path, _invalid)
+                else:
+                    expr = _row_predicate(t, columns, spec.path, _invalid, spec.value_type)
                 if unconstrained:
                     # No validity constraints => nothing can be invalid.
                     _set_impl(run, spec.key, "invalid_count = 0 (no validity constraints configured)", None)
                     _evaluate(run, spec, 0, row_count=model_row_count())
+                elif flattened:
+                    _run_item_count(run, spec, expr, model_row_count())
                 else:
                     named = _count_true(expr).name(spec.key)
             elif spec.metric == MetricType.DUPLICATE_COUNT:
@@ -518,37 +529,50 @@ def _select_columns(columns, sensitive, wanted):
 
 
 def _samples_for(t, columns, schema, spec: CheckSpec, identifiers, sensitive):
-    if spec.metric == MetricType.DUPLICATE_COUNT:
-        if not _is_item_duplicate(spec):
-            return _duplicate_samples(t, columns, sensitive, spec)
-        predicate = _item_duplicate_predicate(t, columns, spec.path, spec.value_type)
-    elif spec.metric == MetricType.MISSING_COUNT:
-        predicate = _row_predicate(
-            t, columns, spec.path, lambda c: _missing_expr(c, spec.missing_values), spec.value_type
-        )
-    else:  # INVALID_COUNT
-        dtype = _resolve_dtype(schema, spec.path)
-        cast = _is_nested_path(spec.path) and _backend_name(t) == "snowflake"
-        unconstrained = []
-
-        def _invalid(c, _flag=unconstrained):
-            import ibis
-
-            built = _invalid_expr(t, c, c.type() if cast else dtype, spec)
-            if built is None:
-                _flag.append(True)
-                return ibis.literal(False)
-            return built
-
-        predicate = _row_predicate(t, columns, spec.path, _invalid, spec.value_type)
-        if unconstrained:
-            return None
-
     # A nested path is not a column; show the one it starts from.
     root = _root(spec.path) if spec.path else None
     select_cols = _select_columns(columns, sensitive, [*identifiers, root])
-    rows = t.filter(predicate)
-    rows = rows.select(select_cols) if select_cols else rows
+    flattened = _flattens_items(t, spec.path)
+    if spec.metric == MetricType.DUPLICATE_COUNT:
+        if not _is_item_duplicate(spec):
+            return _duplicate_samples(t, columns, sensitive, spec)
+        if flattened:
+            # the repeats are counted per array, in groups that keep no column of the row
+            return None
+        rows = t.filter(_item_duplicate_predicate(t, columns, spec.path, spec.value_type))
+    else:
+        if spec.metric == MetricType.MISSING_COUNT:
+
+            def build(c):
+                return _missing_expr(c, spec.missing_values)
+
+        else:  # INVALID_COUNT
+            dtype = _resolve_dtype(schema, spec.path)
+            cast = _is_nested_path(spec.path) and _backend_name(t) == "snowflake"
+            unconstrained = []
+
+            def build(c, _flag=unconstrained):
+                import ibis
+
+                built = _invalid_expr(t, c, c.type() if cast else dtype, spec)
+                if built is None:
+                    _flag.append(True)
+                    return ibis.literal(False)
+                return built
+
+        if flattened:
+            import ibis
+
+            items = _matching_items(t, columns, spec.path, build, select_cols or t.columns)
+            # one sample for each row, however many of its items break the rule
+            items = items.mutate(__dc_first__=ibis.row_number().over(group_by=_ROW_NUMBER.format(0)))
+            rows = items.filter(items["__dc_first__"] == 0)
+        else:
+            rows = t.filter(_row_predicate(t, columns, spec.path, build, spec.value_type))
+        if spec.metric == MetricType.INVALID_COUNT and unconstrained:
+            return None
+
+    rows = rows.select(select_cols or t.columns)
     return _df_to_records(rows.limit(_FAILED_SAMPLE_LIMIT).execute())
 
 
@@ -916,9 +940,19 @@ def _run_item_duplicate(run: Run, t, columns, spec: CheckSpec, row_count: int):
 
     Counted in parent rows.
     """
-    bad = t.filter(_item_duplicate_predicate(t, columns, spec.path, spec.value_type))
+    if _flattens_items(t, spec.path):
+        rows, item, steps = _flattened_items(t, columns, spec.path)
+        value = _struct_path(item, steps)
+        # each array on its own: the items of other arrays in the same row are no repeats
+        numbers = dict.fromkeys(_ROW_NUMBER.format(level) for level in (0, spec.path.count(Hop.ITEMS) - 1))
+        arrays = rows.group_by(list(numbers)).aggregate(__dc_values__=value.count(), __dc_distinct__=value.nunique())
+        bad = arrays.filter(arrays["__dc_values__"] > arrays["__dc_distinct__"])
+        repeating = bad[_ROW_NUMBER.format(0)].nunique()
+    else:
+        bad = t.filter(_item_duplicate_predicate(t, columns, spec.path, spec.value_type))
+        repeating = bad.count()
     _record_sql(run, spec, bad)
-    repeats = int(bad.count().execute())
+    repeats = int(repeating.execute())
     _evaluate(run, spec, repeats, row_count=row_count)
     _update_diagnostics(run, spec.key, {"failed_rows": repeats})
 
@@ -1075,6 +1109,11 @@ def _run_physical_type(
         actual_native = structured_prop.physicalType
     else:
         actual_native = native_types.get(spec.field.lower()) if native_types else None
+        # Snowflake's catalog also reports BINARY, DECFLOAT and VECTOR as the bare token; SHOW COLUMNS
+        # has the length, the precision, and the element type and dimension.
+        recovered = structured_prop.physicalType if structured_prop is not None else None
+        if actual_native and recovered and recovered.upper().startswith(f"{actual_native.upper()}("):
+            actual_native = recovered
     _set_diagnostics(
         run,
         spec.key,
@@ -1234,9 +1273,9 @@ def _evaluate(run: Run, spec: CheckSpec, value, row_count: Optional[int] = None)
     threshold = spec.threshold
     odcs_threshold = None
     if threshold is not None:
-        is_range = threshold.op in (Op.BETWEEN, Op.NOT_BETWEEN)
         odcs_threshold = {
-            _ODCS_OPERATORS[threshold.op]: [threshold.value, threshold.value2] if is_range else threshold.value
+            _ODCS_OPERATORS[c.op]: [c.value, c.value2] if c.op in (Op.BETWEEN, Op.NOT_BETWEEN) else c.value
+            for c in threshold.comparisons
         }
 
     diag = _diag(
@@ -1274,7 +1313,7 @@ def _evaluate(run: Run, spec: CheckSpec, value, row_count: Optional[int] = None)
     elif is_percent:
         reason = (
             f"Actual {spec.metric.value}({target}) was {percent}% ({value} of {row_count} rows), "
-            f"expected {spec.threshold.describe()}%"
+            f"expected {spec.threshold.describe(unit='%')}"
         )
     else:
         reason = f"Actual {spec.metric.value}({target}) was {value}, expected {spec.threshold.describe()}"
@@ -1401,6 +1440,54 @@ def _row_predicate(t, columns: dict, path: tuple[str | Hop, ...], build, value_t
     array = path.index(Hop.ITEMS)
     items = _resolve_expr(t, columns, path[:array])
     return items.filter(lambda i: _element_predicate(i, path[array + 1 :], build)).length() > 0
+
+
+def _flattens_items(t, path: tuple[str | Hop, ...]) -> bool:
+    """Whether a rule at ``path`` reads array items flattened into rows of their own, as on Dremio.
+
+    Dremio has no lambda to filter an array with (``FILTER(array, x -> ...)``), and flattens an
+    array only in a select list (``FLATTEN(array)``, not ``UNNEST``), so such a rule runs a query of its own.
+    """
+    return Hop.ITEMS in path and _backend_name(t) == "dremio"
+
+
+# The number of a row of the table, and of a row each array but the last is flattened into
+_ROW_NUMBER = "__dc_row_{}__"
+
+
+def _flattened_items(t, columns, path: tuple[str | Hop, ...], keep=()):
+    """One row per item of the arrays on ``path``, as ``(rows, item, steps)``: the last array's item
+    and the struct fields ``steps`` below it.
+
+    Each array is flattened in a subquery of its own, after its rows are numbered, so the rows keep
+    the number of the row of ``t`` they come from (``__dc_row_0__``) and of each array's row.
+    ``keep`` names columns of ``t`` the rows carry along.
+    """
+    import ibis
+
+    rows, item, steps, numbers = t, _resolve_col(columns, path[0]), path[1:], []
+    while Hop.ITEMS in steps:
+        array = steps.index(Hop.ITEMS)
+        numbers.append(_ROW_NUMBER.format(len(numbers)))
+        rows = rows.mutate(**{numbers[-1]: ibis.row_number()})
+        items = _struct_path(rows[item], steps[:array]).unnest()
+        item = f"__dc_item_{len(numbers)}__"
+        rows = rows.select(*numbers, *keep, **{item: items})
+        steps = steps[array + 1 :]
+    return rows, rows[item], steps
+
+
+def _matching_items(t, columns, path: tuple[str | Hop, ...], build, keep=()):
+    """The flattened items at ``path`` that satisfy ``build``; see ``_flattened_items``."""
+    rows, item, steps = _flattened_items(t, columns, path, keep)
+    return rows.filter(_element_predicate(item, steps, build))
+
+
+def _run_item_count(run: Run, spec: CheckSpec, items, row_count: int):
+    """A missing or invalid count over flattened ``items``: the rows with an item that breaks the rule."""
+    counted = items[_ROW_NUMBER.format(0)].nunique()
+    _record_sql(run, spec, counted)
+    _evaluate(run, spec, int(counted.execute()), row_count=row_count)
 
 
 def _element_predicate(element, steps, build):
@@ -1585,6 +1672,9 @@ def _table_database(con, server: Optional[Server]) -> Optional[str]:
     - **SQL Server** (``mssql`` backend) has no ``schema`` kwarg on
       ``do_connect()`` either, so it has the same limitation as Oracle: an
       unqualified lookup falls back to the login's default schema.
+    - **Postgres** sets the ``search_path`` to the schema without quoting it,
+      so a mixed-case schema such as ``Reporting`` is read as ``reporting``
+      and an unqualified lookup raises ``TableNotFound``.
     - **Redshift** has no dedicated ibis backend and goes through the Postgres
       backend (``con.name == "postgres"``). When no schema is passed, ibis's
       Postgres introspection resolves the active schema with ``SELECT
@@ -1603,9 +1693,8 @@ def _table_database(con, server: Optional[Server]) -> Optional[str]:
     # so a table outside `main` has to be qualified at lookup.
     if get_server_type(server) == "duckdb":
         return server.schema_
-    # Redshift rides the Postgres backend, so detect it by the contract's server
-    # type rather than con.name.
-    if get_server_type(server) == "redshift":
+    # Redshift rides the Postgres backend, so this covers both.
+    if getattr(con, "name", None) == "postgres":
         return server.schema_
     return None
 
@@ -1639,10 +1728,14 @@ def _resolve_table(con, model: str, database: Optional[str] = None):
     # duckdb reads `DESCRIBE "tables"` as `SHOW TABLES` however it is quoted, unless the name is qualified
     if getattr(con, "name", None) == "duckdb" and not database and model.lower() in _DUCKDB_SHOW_NAMES:
         database = "main"
+    from ibis.common.exceptions import TableNotFound
+
     kwargs = {"database": database} if database else {}
     try:
         return con.table(model, **kwargs)
-    except Exception:
+    except Exception as e:
+        if getattr(con, "name", None) == "postgres" and not isinstance(e, TableNotFound):
+            return _postgres_table_unmappable_as_unknown(con, model, database)
         try:
             available = con.list_tables(**kwargs)
         except Exception:
@@ -1651,6 +1744,47 @@ def _resolve_table(con, model: str, database: Optional[str] = None):
         if match is None:
             raise
         return con.table(match, **kwargs)
+
+
+def _postgres_table_unmappable_as_unknown(con, name: str, database: Optional[str]):
+    """Reflect a postgres table, typing any column whose type ibis cannot map
+    (e.g. `regclass`) as `Unknown`, so the other columns can still be checked.
+    """
+    import ibis.expr.datatypes as dt
+    import ibis.expr.operations as ops
+    import ibis.expr.schema as sch
+    from ibis.common.exceptions import TableNotFound
+
+    # The query ibis's get_schema() runs, including its reading of enums
+    query = """
+        SELECT a.attname,
+               CASE WHEN t.typtype = 'e' THEN 'enum' ELSE pg_catalog.format_type(a.atttypid, a.atttypmod) END,
+               NOT a.attnotnull
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON a.attrelid = c.oid
+        JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid
+        JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+        WHERE a.attnum > 0 AND NOT a.attisdropped AND n.nspname = %(schema)s AND c.relname = %(name)s
+        ORDER BY a.attnum
+    """
+    with con.con.cursor() as cursor:
+        rows = cursor.execute(query, {"schema": database or con.current_database, "name": name}).fetchall()
+    if not rows:
+        raise TableNotFound(name)
+    fields, unknown_columns = {}, []
+    for column, type_name, nullable in rows:
+        try:
+            fields[column] = con.compiler.type_mapper.from_string(type_name, nullable=nullable)
+        except Exception:
+            fields[column] = dt.unknown
+            unknown_columns.append(f"{column} ({type_name})")
+    logger.warning(
+        f"Model '{name}': column(s) {', '.join(unknown_columns)} have a type ibis cannot represent. "
+        f"Type checks for these columns will fail."
+    )
+    return ops.DatabaseTable(
+        name, schema=sch.Schema(fields), source=con, namespace=ops.Namespace(database=database)
+    ).to_expr()
 
 
 def _pyspark_table_unconvertible_as_unknown(con, name: str):

@@ -2047,16 +2047,56 @@ Model Parser::model() {
             if (ran_[k] && groups_[k].environment.ground.kind != Ground::none) grounded = true;
         if (ran_.empty() && ground_.kind != Ground::none) grounded = true;
         if (grounded) {
+            bool buried = false;
+            for (const FlatWire &w : st.wires)
+                if (std::min(w.p1[2], w.p2[2]) < -(kSmin * (w.length() / static_cast<double>(w.n_seg))))
+                    buried = true;
             for (const FlatWire &w : st.wires) {
                 double tol = kSmin * (w.length() / static_cast<double>(w.n_seg));
-                for (const double *p : {w.p1, w.p2}) {
-                    if (std::fabs(p[2]) <= tol && !crossing_junction_at(st.wires, p, tol))
-                        deck_error(
+                for (int e = 0; e < 2; e++) {
+                    const double *p = e == 0 ? w.p1 : w.p2;
+                    const double *other = e == 0 ? w.p2 : w.p1;
+                    if (std::fabs(p[2]) > tol || crossing_junction_at(st.wires, p, tol)) continue;
+                    // momwire#2222: the end of a BURIED wire, not a contact
+                    if (other[2] < -tol) continue;
+                    if (buried)
+                        deck_error("wire " + S(w.tag) + "'s end stands in the ground plane (z = " + g(p[2]) +
+                                   ") on a deck with buried wires, and nothing below continues it: a "
+                                   "contact beside buried wires is not served.  Join it to a buried wire "
+                                   "at that point (a crossing junction, served under GE -1), or lift it "
+                                   "clear of the plane");
+                    deck_error(
                             "GE -1 declares the ground plane without the ground-contact current "
                             "expansion, and wire " +
                             S(w.tag) + "'s end stands in the plane (z = " + g(p[2]) +
                             "); this engine serves the interpolated (GE 1) contact only — write GE 1, "
                             "or lift the wire clear of the plane");
+                }
+            }
+        }
+    }
+
+    // momwire#2210: a wire below a Sommerfeld interface under GE 0 or GE 1
+    {
+        const bool ge_minus1 = st.ground_plane_flag && !st.ground_plane_interpolates;
+        if (!ge_minus1) {
+            bool finite = false;
+            for (std::size_t k = 0; k < ran_.size(); k++)
+                if (ran_[k] && groups_[k].environment.ground.kind == Ground::finite) finite = true;
+            if (ran_.empty() && ground_.kind == Ground::finite) finite = true;
+            if (finite) {
+                for (const FlatWire &w : st.wires) {
+                    double tol = kSmin * (w.length() / static_cast<double>(w.n_seg));
+                    double zmin = std::min(w.p1[2], w.p2[2]);
+                    if (zmin < -tol) {
+                        const std::string ge = st.ground_plane_interpolates ? "1" : "0";
+                        deck_error("wire " + S(w.tag) + " runs below the ground plane (min z = " +
+                                   g(zmin) + " m) on a deck whose GE card says GE " + ge +
+                                   "; GE " + ge +
+                                   " declares a structure on or above the ground, and a structure "
+                                   "with buried wires is written with GE -1 - write GE -1, or "
+                                   "raise the wire to the surface");
+                    }
                 }
             }
         }

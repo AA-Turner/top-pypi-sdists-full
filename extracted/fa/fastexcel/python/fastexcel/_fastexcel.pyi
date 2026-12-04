@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import typing
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal
+from datetime import datetime
+from typing import TYPE_CHECKING, Final, Literal
 
 if TYPE_CHECKING:
     import pyarrow as pa
+
+DEFAULT_DUPLICATE_COLUMN_SEPARATOR: Final[str]
+DEFAULT_UNNAMED_COLUMN_PREFIX: Final[str]
 
 DType = Literal["null", "int", "float", "string", "boolean", "datetime", "date", "duration"]
 DTypeMap = dict[str | int, DType]
@@ -66,6 +70,44 @@ class DefinedName:
     def name(self) -> str: ...
     @property
     def formula(self) -> str: ...
+
+class WorkbookProperties:
+    @property
+    def creator(self) -> str | None: ...
+    @property
+    def last_modified_by(self) -> str | None: ...
+    @property
+    def created(self) -> datetime | None: ...
+    @property
+    def modified(self) -> datetime | None: ...
+    @property
+    def title(self) -> str | None: ...
+    @property
+    def subject(self) -> str | None: ...
+    @property
+    def description(self) -> str | None: ...
+    @property
+    def keywords(self) -> str | None: ...
+    @property
+    def category(self) -> str | None: ...
+    @property
+    def content_status(self) -> str | None: ...
+    @property
+    def revision(self) -> str | None: ...
+    @property
+    def version(self) -> str | None: ...
+    @property
+    def application(self) -> str | None: ...
+    @property
+    def app_version(self) -> str | None: ...
+    @property
+    def company(self) -> str | None: ...
+    @property
+    def template(self) -> str | None: ...
+    @property
+    def manager(self) -> str | None: ...
+    @property
+    def custom_properties(self) -> dict[str, str]: ...
 
 class CellError:
     @property
@@ -217,6 +259,8 @@ class _ExcelReader:
         eager: Literal[False] = ...,
         skip_whitespace_tail_rows: bool = False,
         whitespace_as_null: bool = False,
+        duplicate_column_separator: str = ...,
+        unnamed_column_prefix: str = ...,
     ) -> _ExcelSheet: ...
     @typing.overload
     def load_sheet(
@@ -238,6 +282,8 @@ class _ExcelReader:
         eager: Literal[True] = ...,
         skip_whitespace_tail_rows: bool = False,
         whitespace_as_null: bool = False,
+        duplicate_column_separator: str = ...,
+        unnamed_column_prefix: str = ...,
     ) -> pa.RecordBatch: ...
     @typing.overload
     def load_sheet(
@@ -259,6 +305,8 @@ class _ExcelReader:
         eager: bool = False,
         skip_whitespace_tail_rows: bool = False,
         whitespace_as_null: bool = False,
+        duplicate_column_separator: str = ...,
+        unnamed_column_prefix: str = ...,
     ) -> pa.RecordBatch: ...
     @typing.overload
     def load_table(
@@ -280,6 +328,8 @@ class _ExcelReader:
         eager: Literal[False] = ...,
         skip_whitespace_tail_rows: bool = False,
         whitespace_as_null: bool = False,
+        duplicate_column_separator: str = ...,
+        unnamed_column_prefix: str = ...,
     ) -> _ExcelTable: ...
     @typing.overload
     def load_table(
@@ -301,11 +351,14 @@ class _ExcelReader:
         eager: Literal[True] = ...,
         skip_whitespace_tail_rows: bool = False,
         whitespace_as_null: bool = False,
+        duplicate_column_separator: str = ...,
+        unnamed_column_prefix: str = ...,
     ) -> pa.RecordBatch: ...
     @property
     def sheet_names(self) -> list[str]: ...
     def table_names(self, sheet_name: str | None = None) -> list[str]: ...
     def defined_names(self) -> list[DefinedName]: ...
+    def workbook_properties(self) -> WorkbookProperties: ...
 
 def read_excel(source: str | bytes) -> _ExcelReader:
     """Reads an excel file and returns an ExcelReader"""

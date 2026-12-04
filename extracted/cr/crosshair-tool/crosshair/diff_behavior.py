@@ -185,7 +185,6 @@ def diff_behavior_with_signature(
     on_nondeterminism: Optional[Callable[[], None]] = None,
 ) -> Iterable[BehaviorDiff]:
     search_root = RootNode()
-    diffs: List[BehaviorDiff] = []
 
     def run_both(args1: inspect.BoundArguments) -> _ExecutionPair:
         args2 = copy.deepcopy(args1)
@@ -203,9 +202,9 @@ def diff_behavior_with_signature(
         run: Optional[_ExecutionPair],
         exc: Optional[BaseException],
         exc_stack: Optional[traceback.StackSummary],
-    ) -> bool:
+    ) -> Optional[BehaviorDiff]:
         if run is None:
-            return False
+            return None
         with ExceptionFilter() as efilter:
             args2 = run.args2
             if (
@@ -219,7 +218,7 @@ def diff_behavior_with_signature(
                 # and deemed to have the same kind of error.
                 space.detach_path()
                 debug("Functions equivalent")
-                return False
+                return None
             space.detach_path()
             debug("Functions differ")
             realized_args = {
@@ -231,41 +230,39 @@ def diff_behavior_with_signature(
             post_execution_args2 = {
                 k: repr(deep_realize(v)) for k, v in args2.arguments.items()
             }
-            diffs.append(
-                BehaviorDiff(
-                    realized_args,
-                    Result(
-                        repr(deep_realize(run.return1)),
-                        repr(deep_realize(run.exc1)) if run.exc1 is not None else None,
-                        post_execution_args1,
-                    ),
-                    Result(
-                        repr(deep_realize(run.return2)),
-                        repr(deep_realize(run.exc2)) if run.exc2 is not None else None,
-                        post_execution_args2,
-                    ),
-                    run.coverage_manager.get_results(fn1),
-                    run.coverage_manager.get_results(fn2),
-                )
+            return BehaviorDiff(
+                realized_args,
+                Result(
+                    repr(deep_realize(run.return1)),
+                    repr(deep_realize(run.exc1)) if run.exc1 is not None else None,
+                    post_execution_args1,
+                ),
+                Result(
+                    repr(deep_realize(run.return2)),
+                    repr(deep_realize(run.exc2)) if run.exc2 is not None else None,
+                    post_execution_args2,
+                ),
+                run.coverage_manager.get_results(fn1),
+                run.coverage_manager.get_results(fn2),
             )
-            return False
         if efilter.user_exc:
             debug(
                 "User-level exception found",
                 repr(efilter.user_exc[0]),
                 efilter.user_exc[1],
             )
-        return False
+        return None
 
-    explore_paths(
-        run_both,
-        sig,
-        options,
-        search_root,
-        on_path_complete,
-        on_nondeterminism=on_nondeterminism,
+    return list(
+        explore_paths(
+            run_both,
+            sig,
+            options,
+            search_root,
+            on_path_complete,
+            on_nondeterminism=on_nondeterminism,
+        )
     )
-    return diffs
 
 
 def check_exception_equivalence(

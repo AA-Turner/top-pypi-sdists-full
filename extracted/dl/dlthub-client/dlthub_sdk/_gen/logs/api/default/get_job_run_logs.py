@@ -49,6 +49,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = ErrorResponse.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 500:
         response_500 = ErrorResponse.from_dict(response.json())
 
@@ -85,7 +90,8 @@ def sync_detailed(
     lines may be missing or still arriving, so read the log again later for the rest.
 
     Answers 404 before then, for a run that produced no output, and for an unknown run, and 503 while
-    the log store is unavailable. To follow a running job, use `log-stream`.
+    the log store is unavailable. An external run answers 409 with `externally_controlled`: its logs
+    stay with its external runner. To follow a running job, use `log-stream`.
 
     Args:
         workspace_id (UUID):
@@ -124,7 +130,8 @@ def sync(
     lines may be missing or still arriving, so read the log again later for the rest.
 
     Answers 404 before then, for a run that produced no output, and for an unknown run, and 503 while
-    the log store is unavailable. To follow a running job, use `log-stream`.
+    the log store is unavailable. An external run answers 409 with `externally_controlled`: its logs
+    stay with its external runner. To follow a running job, use `log-stream`.
 
     Args:
         workspace_id (UUID):
@@ -158,7 +165,8 @@ async def asyncio_detailed(
     lines may be missing or still arriving, so read the log again later for the rest.
 
     Answers 404 before then, for a run that produced no output, and for an unknown run, and 503 while
-    the log store is unavailable. To follow a running job, use `log-stream`.
+    the log store is unavailable. An external run answers 409 with `externally_controlled`: its logs
+    stay with its external runner. To follow a running job, use `log-stream`.
 
     Args:
         workspace_id (UUID):
@@ -195,7 +203,8 @@ async def asyncio(
     lines may be missing or still arriving, so read the log again later for the rest.
 
     Answers 404 before then, for a run that produced no output, and for an unknown run, and 503 while
-    the log store is unavailable. To follow a running job, use `log-stream`.
+    the log store is unavailable. An external run answers 409 with `externally_controlled`: its logs
+    stay with its external runner. To follow a running job, use `log-stream`.
 
     Args:
         workspace_id (UUID):

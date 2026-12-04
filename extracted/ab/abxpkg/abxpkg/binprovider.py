@@ -39,9 +39,11 @@ from pathlib import Path
 if TYPE_CHECKING:
     from .binary import Binary
 
-from pydantic_core import ValidationError
+from pydantic_core import ValidationError, core_schema
 from pydantic import (
     BaseModel,
+    GetCoreSchemaHandler,
+    GetPydanticSchema,
     Field,
     TypeAdapter,
     validate_call,
@@ -472,7 +474,44 @@ class ShallowBinary(BaseModel):
         )
 
 
+_HANDLER_SCHEMAS: list[tuple[ConfigDict, core_schema.CoreSchema]] | None = None
+
+
 class BinProvider(BaseModel):
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls,
+        source: type[BaseModel],
+        handler: GetCoreSchemaHandler,
+    ) -> core_schema.CoreSchema:
+        field = cls.model_fields.get("overrides")
+        if (
+            _HANDLER_SCHEMAS is None
+            or cls.__dict__.get("__pydantic_complete__", False)
+            or field is None
+            or field.annotation != BinProviderOverrides
+        ):
+            return handler(source)
+        cached = _provider_overrides_schema(cls.model_config)
+        schema = cached["schema"] if cached["type"] == "definitions" else cached
+        # Bind reuse to this model's own field. A global TypedDict hook would
+        # also affect nested models, whose validation configuration can differ.
+        # Keep custom field validators outside the shared type schema, and
+        # restore FieldInfo so introspection and explicit rebuilds see the
+        # original model definition. Values still use Pydantic's full validator.
+        metadata = field.metadata
+        field.metadata = [
+            GetPydanticSchema(lambda _source, _handler: schema),
+            *metadata,
+        ]
+        try:
+            result = handler(source)
+        finally:
+            field.metadata = metadata
+        if cached["type"] == "definitions":
+            return core_schema.definitions_schema(result, cached["definitions"])
+        return result
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1952,8 +1991,6 @@ class BinProvider(BaseModel):
         install: bool = False,
     ) -> ShallowBinary:
         """Resolve installer provenance, bootstrapping only for explicit use."""
-        from . import Binary, DEFAULT_PROVIDER_NAMES, PROVIDER_CLASS_BY_NAME
-
         if not no_cache and self._INSTALLER_BINARY and self._INSTALLER_BINARY.is_valid:
             return self._INSTALLER_BINARY
 
@@ -1979,6 +2016,10 @@ class BinProvider(BaseModel):
                 if loaded and loaded.loaded_abspath:
                     self._INSTALLER_BINARY = loaded
                     return loaded
+
+        # Cache hits already contain validated provenance. Only a miss needs
+        # Binary and the provider registry to discover or bootstrap an installer.
+        from . import Binary, DEFAULT_PROVIDER_NAMES, PROVIDER_CLASS_BY_NAME
 
         raw_provider_names = os.environ.get("ABXPKG_BINPROVIDERS")
         selected_provider_names = (
@@ -2184,12 +2225,13 @@ class BinProvider(BaseModel):
                 cache_must_reset = True
 
             if handler_overrides:
+                merged_handlers = {
+                    **updated_binprovider.overrides.get(binname, {}),
+                    **handler_overrides,
+                }
                 updated_binprovider.overrides[binname] = cast(
                     HandlerDict,
-                    {
-                        **updated_binprovider.overrides.get(binname, {}),
-                        **handler_overrides,
-                    },
+                    merged_handlers,
                 )
                 cache_must_reset = True
 
@@ -2747,13 +2789,13 @@ class BinProvider(BaseModel):
         ambient, gets replaced with install_root/bin_dir paths, or prepends those dirs
         to an ambient seed. This method must not resolve INSTALLER_BINARY()
         from here or perform eager work at construction time.
+
+        Executable directories belong to the provider's subprocess environment,
+        assembled by build_exec_env(). Adding them to Python's sys.path makes
+        every later import search unrelated package-manager bins and lets those
+        bins shadow the caller's modules. Python dependencies travel through the
+        selected provider's ENV/PYTHONPATH, without mutating the host interpreter.
         """
-        for path in reversed(self.PATH.split(":")):
-            if path not in sys.path:
-                sys.path.insert(
-                    0,
-                    path,
-                )  # e.g. /opt/archivebox/bin:/bin:/usr/local/bin:...
 
     # _require_installer_bin removed: inline ``assert self.INSTALLER_BINARY()`` at callsites
 
@@ -4864,14 +4906,22 @@ class EnvProvider(BinProvider):
             return False
 
         resolved_abspath = absolute_abspath.resolve(strict=False)
-        for provider_root in lib_dir.iterdir():
-            if not provider_root.is_dir() or provider_root == self.install_root:
-                continue
-            try:
-                resolved_abspath.relative_to(provider_root.resolve(strict=False))
-            except ValueError:
-                continue
-            return True
+        resolved_lib_dir = lib_dir.resolve(strict=False)
+        # All ordinary siblings share the same resolved parent. Resolving each
+        # full path repeats the same lstat traversal for every provider and
+        # every executable candidate. scandir also reuses directory-entry type
+        # information, while symlinked roots still resolve to their real owner.
+        with os.scandir(lib_dir) as entries:
+            for entry in entries:
+                if not entry.is_dir() or Path(entry.path) == self.install_root:
+                    continue
+                provider_root = (
+                    Path(entry.path).resolve(strict=False)
+                    if entry.is_symlink()
+                    else resolved_lib_dir / entry.name
+                )
+                if resolved_abspath.is_relative_to(provider_root):
+                    return True
 
         return False
 
@@ -5099,23 +5149,44 @@ class EnvProvider(BinProvider):
                         if projected_path == link_path and link_path.is_symlink()
                         else None
                     )
-                    if (
-                        self._get_version_at_abspath(
-                            bin_name_str,
-                            projected_abspath,
-                            quiet=True,
-                        )
-                        is not None
-                    ):
-                        return projected_abspath
+                # Validate and cache the projected launcher through load()'s
+                # normal path. A version-only probe here made load() repeat the
+                # same subprocess immediately afterward. Keep external probes
+                # and custom handlers outside the mutation lock: they may
+                # resolve dependencies through another provider.
+                if (
+                    self._try_load_at_abspath(
+                        bin_name_str,
+                        projected_abspath,
+                        quiet=True,
+                        no_cache=no_cache,
+                    )
+                    is not None
+                ):
+                    return projected_abspath
+                with self.mutation_lock():
                     if (
                         projected_target is not None
                         and link_path.is_symlink()
                         and link_path.readlink() == projected_target
+                        # A concurrent installer may have claimed this link
+                        # while validation ran. Its owner record takes priority.
+                        and self._projection_cache_record(link_path, bin_name_str)
+                        is None
                     ):
                         link_path.unlink()
 
         for provider in self._projection_providers:
+            # The base method always declines projection. Its providers cannot
+            # supply an Env candidate, so initializing their paths and reading
+            # their caches here only repeats later fallback discovery. Inspect
+            # the bound method so inherited overrides and instance callables
+            # keep their normal behavior.
+            if (
+                getattr(provider.env_projection_target, "__func__", None)
+                is BinProvider.env_projection_target
+            ):
+                continue
             try:
                 loaded = (
                     provider.load(bin_name_str, no_cache=True)
@@ -5334,7 +5405,9 @@ AbspathFuncReturnValue = str | HostBinPath | None
 VersionFuncReturnValue = (
     str | list[str] | tuple[int, ...] | tuple[str, ...] | SemVer | None
 )  # list[str] is also accepted as an argv override for version probes
-InstallArgsFuncReturnValue = list[str] | tuple[str, ...] | str | InstallArgs | None
+# The plain list/tuple branches already accept these values. Including the
+# annotated InstallArgs again builds an unused validator in every provider.
+InstallArgsFuncReturnValue = list[str] | tuple[str, ...] | str | None
 PackagesFuncReturnValue = InstallArgsFuncReturnValue
 InstallFuncReturnValue = str | None
 ActionFuncReturnValue = str | bool | None
@@ -5443,42 +5516,25 @@ ActionFuncWithNoArgs = Callable[[], ActionFuncReturnValue]
 DocsUrlFuncWithNoArgs = Callable[[], DocsUrlFuncReturnValue]
 SearchFuncWithNoArgs = Callable[[], SearchFuncReturnValue]
 
-AbspathHandlerValue = (
-    SelfMethodName
-    | AbspathFuncWithNoArgs
-    | AbspathFuncWithArgs
-    | AbspathFuncReturnValue
-)
-VersionHandlerValue = (
-    SelfMethodName
-    | VersionFuncWithNoArgs
-    | VersionFuncWithArgs
-    | VersionFuncReturnValue
-)
+# Callable's runtime validator accepts handlers with or without arguments.
+# A second runtime-checkable __call__ protocol branch repeats schema building
+# for every provider and adds no callable-signature validation. Keep the public
+# Protocol types above for users' static annotations, and validate calls once.
+# These return types already include str, so a separate SelfMethodName branch
+# only repeats schema construction and string validation. Method references
+# are still resolved by _get_handler_for_action; search alone requires the
+# restricted string type because it does not accept literal string results.
+AbspathHandlerValue = Callable[..., AbspathFuncReturnValue] | AbspathFuncReturnValue
+VersionHandlerValue = Callable[..., VersionFuncReturnValue] | VersionFuncReturnValue
 InstallArgsHandlerValue = (
-    SelfMethodName
-    | InstallArgsFuncWithNoArgs
-    | InstallArgsFuncWithArgs
-    | InstallArgsFuncReturnValue
+    Callable[..., InstallArgsFuncReturnValue] | InstallArgsFuncReturnValue
 )
 PackagesHandlerValue = InstallArgsHandlerValue
-InstallHandlerValue = (
-    SelfMethodName
-    | InstallFuncWithNoArgs
-    | InstallFuncWithArgs
-    | InstallFuncReturnValue
-)
-ActionHandlerValue = (
-    SelfMethodName | ActionFuncWithNoArgs | ActionFuncWithArgs | ActionFuncReturnValue
-)
-DocsUrlHandlerValue = (
-    SelfMethodName
-    | DocsUrlFuncWithNoArgs
-    | DocsUrlFuncWithArgs
-    | DocsUrlFuncReturnValue
-)
+InstallHandlerValue = Callable[..., InstallFuncReturnValue] | InstallFuncReturnValue
+ActionHandlerValue = Callable[..., ActionFuncReturnValue] | ActionFuncReturnValue
+DocsUrlHandlerValue = Callable[..., DocsUrlFuncReturnValue] | DocsUrlFuncReturnValue
 SearchHandlerValue = (
-    SelfMethodName | SearchFuncWithNoArgs | SearchFuncWithArgs | SearchFuncReturnValue
+    SelfMethodName | Callable[..., SearchFuncReturnValue] | SearchFuncReturnValue
 )
 
 HandlerType = Literal[
@@ -5548,6 +5604,25 @@ class HandlerDict(TypedDict, total=False):
     search: SearchHandlerValue
 
 
+def _provider_overrides_schema(config: ConfigDict) -> core_schema.CoreSchema:
+    from copy import deepcopy
+
+    assert _HANDLER_SCHEMAS is not None
+    for cached_config, cached_schema in _HANDLER_SCHEMAS:
+        if cached_config == config:
+            return cached_schema
+    # TypedDict validation inherits its surrounding model configuration.
+    # Reuse only an exact match, including strictness, aliases and extra-field
+    # handling. TypeAdapter builds the existing annotation and its recursive
+    # definitions; there is no parallel validation implementation or value cache.
+    schema = TypeAdapter(
+        BinProviderOverrides,
+        config={**config, "defer_build": False},
+    ).core_schema
+    _HANDLER_SCHEMAS.append((deepcopy(config), schema))
+    return schema
+
+
 # Binary.overrides map BinProviderName:ProviderFieldOrHandlerPatch
 # {'brew': {'install_args': [...], 'min_release_age': 0}}
 BinaryOverrides = dict[BinProviderName, HandlerDict]
@@ -5560,3 +5635,7 @@ BinProviderOverrides = dict[BinName | Literal["*"], HandlerDict]
 ShallowBinary.model_rebuild(_types_namespace=globals())
 BinProvider.model_rebuild(_types_namespace=globals())
 EnvProvider.model_rebuild(_types_namespace=globals())
+
+# The base models reference each other. Complete those definitions normally
+# before adapters can safely reuse their schemas in subsequent subclasses.
+_HANDLER_SCHEMAS = []

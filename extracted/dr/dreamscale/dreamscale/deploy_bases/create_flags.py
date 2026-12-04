@@ -11,8 +11,7 @@ from typing import Any
 
 from dreamscale_core.create_fields import CreateField, normalize_fields
 
-from dreamscale import _deployment_families as manifest
-from dreamscale.deploy_bases import DeployBase, cli, cmd
+from dreamscale.deploy_bases import DeployBase, cli, cmd, option_flag
 
 
 def _choices(field: CreateField, item: str) -> tuple:
@@ -92,11 +91,40 @@ PARSERS: dict[str, Callable[[CreateField, Any], Any]] = {
     "store_false": lambda field, value: False,
 }
 
+def validate_keep_warm(keep_warm: str | None) -> None:
+    if keep_warm is not None and keep_warm not in cmd.KEEP_WARM_VALUES:
+        raise cli.typer.BadParameter(
+            f"use one of {', '.join(cmd.KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
+        )
+
+
+def prefix_options(
+    base: DeployBase, given: Mapping[str, Any], *, region: str | None,
+    rtc: str | None, keep_warm: str | None, preset_error: str, **flags: Any,
+) -> tuple[dict, str | None, str | None]:
+    """Prepare the common create options for a deployment with trained prefix RTC."""
+    if given.get("rtc_max_delay") is not None:
+        raise cli.typer.BadParameter(
+            f"--rtc-max-delay doesn't apply to {base.label} deployments, whose RTC flags "
+            "are --rtc and --rtc-prefix.", param_hint="'--rtc-max-delay'",
+        )
+    validate_keep_warm(keep_warm)
+    robot = embodiment(base, given, **flags)
+    try:
+        region = cmd.parse_region(region)
+        if robot.get("preset") not in (None, *base.cli.presets):
+            raise ValueError(preset_error)
+        method = None if rtc is None else rtc.strip().lower()
+        if method is not None and method not in base.descriptor.rtc.methods:
+            raise ValueError(f"--rtc is off or trained for {base.label}, got {rtc!r}")
+    except ValueError as error:
+        raise cli.typer.BadParameter(str(error)) from None
+    return robot, region, method
+
 
 def fields(base: DeployBase) -> tuple[CreateField, ...] | None:
     """The base's create fields, as its family's descriptor declares them (None: none)."""
-    deploy = getattr(manifest.family(base.family), "deploy", None)
-    return None if deploy is None else deploy.create_fields
+    return base.descriptor.create_fields
 
 
 def validate_value(field: CreateField, parsed: Any) -> None:
@@ -122,8 +150,9 @@ def embodiment(base: DeployBase, given: Mapping[str, Any], **named: Any) -> dict
                 for spelling in (field.flag.name, *field.flag.aliases)}
     # A flag the CLI didn't get is None, False (a switch) or [] (a repeatable option), so a
     # value a base names wins over ``given``'s only where it was given.
-    got = {cli._flag(name): value for name, value in (*given.items(), *named.items())
-           if name not in cli._CREATE_OPTIONS and value is not None and value is not False
+    got = {option_flag(name): value for name, value in (*given.items(), *named.items())
+           if name not in cli._CREATE_OPTIONS and value is not None
+           and (value is not False or name == "clip_state")
            and value != []}
     refused = [flag for flag in got if flag not in declared and flag not in base.create.own_flags]
     if refused:

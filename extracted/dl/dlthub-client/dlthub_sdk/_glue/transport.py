@@ -54,6 +54,11 @@ from dlthub_sdk._gen.api.api.deployments import (
     issue_upload_deployment,
     list_deployments,
 )
+from dlthub_sdk._gen.api.api.external_job_runs import (
+    create_external_job_run,
+    finish_external_job_run,
+    get_external_job_run,
+)
 from dlthub_sdk._gen.api.api.job_runs import (
     cancel_job_run,
     cancel_job_runs,
@@ -94,6 +99,7 @@ from dlthub_sdk._gen.api.models import (
     CancelJobRunsRequest,
     CancelJobRunsResponse,
     ConfigurationResponse,
+    CreateExternalJobRunRequest,
     CreateJobRunRequest,
     CreateWorkspaceRequest,
     DataplaneCatalog,
@@ -104,6 +110,10 @@ from dlthub_sdk._gen.api.models import (
     DeployWorkspaceResponse,
     DetailedJobResponse,
     DetailedJobRunResponse,
+    ExternalJobRunResponse,
+    ExternalRunDetails,
+    FinishExternalJobRunRequest,
+    FinishExternalJobRunRequestStatus,
     IssueDataplaneTokenWorkspaceResponse,
     IssueUploadConfigurationResponse,
     IssueUploadDeploymentResponse,
@@ -263,6 +273,8 @@ def _hold_dataplane(
     dataplane_url: str,
     verify_ssl: bool,
     headers: Mapping[str, str],
+    *,
+    asynchronous: bool,
 ) -> _Minted:
     """Wrap a freshly minted token in the client that carries it.
 
@@ -271,6 +283,7 @@ def _hold_dataplane(
         dataplane_url: Data plane that the client reaches.
         verify_ssl: The caller's TLS choice, which applies on both planes.
         headers: Headers sent with every request.
+        asynchronous: Whether the client serves the async transport.
 
     Returns:
         The client to cache for this workspace.
@@ -281,6 +294,7 @@ def _hold_dataplane(
             token=minted.token,
             verify_ssl=verify_ssl,
             headers=dict(headers),
+            httpx_args={"event_hooks": _event_hooks(asynchronous)},
         ),
         expires_at=minted.expires_at,
     )
@@ -388,6 +402,13 @@ _DATAPLANE_TOKEN: _Op[IssueDataplaneTokenWorkspaceResponse] = _Op(
 )
 #: Addressed by job ID, so a refusal to start reports as that job.
 _STARTED_RUN: _Op[DetailedJobRunResponse] = _Op(DetailedJobRunResponse, EntityKind.JOB)
+_EXTERNAL_RUN: _Op[ExternalJobRunResponse] = _Op(
+    ExternalJobRunResponse, EntityKind.JOB_RUN
+)
+#: Addressed by job ref, so a refusal to start reports as that job.
+_STARTED_EXTERNAL_RUN: _Op[ExternalJobRunResponse] = _Op(
+    ExternalJobRunResponse, EntityKind.JOB
+)
 _VARIABLE_CHANGE: _Op[UpdatedVariablesResponse] = _Op(
     UpdatedVariablesResponse, EntityKind.VARIABLE, dataplane=True
 )
@@ -608,6 +629,35 @@ class Transport(Protocol):
         refresh: bool,
         skip_freshness: bool,
     ) -> DetailedJobRunResponse: ...
+
+    def create_external_job_run(
+        self,
+        *,
+        workspace_id: str,
+        job_ref: str,
+        external_id: str,
+        started_at: datetime,
+        trigger: str,
+        dlt_version: str,
+        refresh: bool,
+        previous_job_run_id: str | None,
+        external_details: Mapping[str, Any] | None,
+        runner_bootstrap_version: int | None,
+    ) -> ExternalJobRunResponse: ...
+
+    def get_external_job_run(
+        self, *, workspace_id: str, run_id: str
+    ) -> ExternalJobRunResponse: ...
+
+    def finish_external_job_run(
+        self,
+        *,
+        workspace_id: str,
+        run_id: str,
+        status: str,
+        finished_at: datetime,
+        external_details: Mapping[str, Any] | None,
+    ) -> ExternalJobRunResponse: ...
 
     def change_variables(
         self,
@@ -861,7 +911,10 @@ class HttpTransport:
             base_url=base_url,
             verify_ssl=verify_ssl,
             headers=dict(self._headers),
-            httpx_args={"auth": _CredentialsAuth(self._credentials)},
+            httpx_args={
+                "auth": _CredentialsAuth(self._credentials),
+                "event_hooks": _event_hooks(asynchronous=False),
+            },
         )
         self._base_url = base_url
         self._verify_ssl = verify_ssl
@@ -906,7 +959,13 @@ class HttpTransport:
             _DATAPLANE_TOKEN,
             workspace_id,
         )
-        fresh = _hold_dataplane(minted, dataplane_url, self._verify_ssl, self._headers)
+        fresh = _hold_dataplane(
+            minted,
+            dataplane_url,
+            self._verify_ssl,
+            self._headers,
+            asynchronous=False,
+        )
         if held is not None:
             _shut(held.client)
         self._dataplane_clients[workspace_id] = fresh
@@ -1552,6 +1611,74 @@ class HttpTransport:
             job_id,
         )
 
+    def create_external_job_run(
+        self,
+        *,
+        workspace_id: str,
+        job_ref: str,
+        external_id: str,
+        started_at: datetime,
+        trigger: str,
+        dlt_version: str,
+        refresh: bool,
+        previous_job_run_id: str | None,
+        external_details: Mapping[str, Any] | None,
+        runner_bootstrap_version: int | None,
+    ) -> ExternalJobRunResponse:
+        body = CreateExternalJobRunRequest(
+            job_ref=job_ref,
+            external_id=external_id,
+            started_at=started_at,
+            trigger=trigger,
+            dlt_version=dlt_version,
+            refresh=refresh,
+            previous_job_run_id=(
+                UUID(previous_job_run_id) if previous_job_run_id else None
+            ),
+            external_details=_external_details(external_details),
+            runner_bootstrap_version=runner_bootstrap_version,
+        )
+        return _call(
+            lambda: create_external_job_run.sync_detailed(
+                UUID(workspace_id), client=self._api, body=body
+            ),
+            _STARTED_EXTERNAL_RUN,
+            job_ref,
+        )
+
+    def get_external_job_run(
+        self, *, workspace_id: str, run_id: str
+    ) -> ExternalJobRunResponse:
+        return _call(
+            lambda: get_external_job_run.sync_detailed(
+                UUID(workspace_id), UUID(run_id), client=self._api
+            ),
+            _EXTERNAL_RUN,
+            run_id,
+        )
+
+    def finish_external_job_run(
+        self,
+        *,
+        workspace_id: str,
+        run_id: str,
+        status: str,
+        finished_at: datetime,
+        external_details: Mapping[str, Any] | None,
+    ) -> ExternalJobRunResponse:
+        body = FinishExternalJobRunRequest(
+            status=FinishExternalJobRunRequestStatus(status),
+            finished_at=finished_at,
+            external_details=_external_details(external_details),
+        )
+        return _call(
+            lambda: finish_external_job_run.sync_detailed(
+                UUID(workspace_id), UUID(run_id), client=self._api, body=body
+            ),
+            _EXTERNAL_RUN,
+            run_id,
+        )
+
     def get_workspace(self, *, workspace_id: str) -> WorkspaceResponse:
         return _call(
             lambda: get_workspace.sync_detailed(UUID(workspace_id), client=self._api),
@@ -1921,6 +2048,35 @@ class AsyncTransport(Protocol):
         skip_freshness: bool,
     ) -> DetailedJobRunResponse: ...
 
+    async def create_external_job_run(
+        self,
+        *,
+        workspace_id: str,
+        job_ref: str,
+        external_id: str,
+        started_at: datetime,
+        trigger: str,
+        dlt_version: str,
+        refresh: bool,
+        previous_job_run_id: str | None,
+        external_details: Mapping[str, Any] | None,
+        runner_bootstrap_version: int | None,
+    ) -> ExternalJobRunResponse: ...
+
+    async def get_external_job_run(
+        self, *, workspace_id: str, run_id: str
+    ) -> ExternalJobRunResponse: ...
+
+    async def finish_external_job_run(
+        self,
+        *,
+        workspace_id: str,
+        run_id: str,
+        status: str,
+        finished_at: datetime,
+        external_details: Mapping[str, Any] | None,
+    ) -> ExternalJobRunResponse: ...
+
     async def change_variables(
         self,
         *,
@@ -2179,7 +2335,10 @@ class AsyncHttpTransport:
             base_url=base_url,
             verify_ssl=verify_ssl,
             headers=dict(self._headers),
-            httpx_args={"auth": _AsyncCredentialsAuth(self._credentials)},
+            httpx_args={
+                "auth": _AsyncCredentialsAuth(self._credentials),
+                "event_hooks": _event_hooks(asynchronous=True),
+            },
         )
         self._base_url = base_url
         self._verify_ssl = verify_ssl
@@ -2220,7 +2379,13 @@ class AsyncHttpTransport:
             _DATAPLANE_TOKEN,
             workspace_id,
         )
-        fresh = _hold_dataplane(minted, dataplane_url, self._verify_ssl, self._headers)
+        fresh = _hold_dataplane(
+            minted,
+            dataplane_url,
+            self._verify_ssl,
+            self._headers,
+            asynchronous=True,
+        )
         if held is not None:
             await _ashut(held.client)
         self._dataplane_clients[workspace_id] = fresh
@@ -2875,6 +3040,74 @@ class AsyncHttpTransport:
             job_id,
         )
 
+    async def create_external_job_run(
+        self,
+        *,
+        workspace_id: str,
+        job_ref: str,
+        external_id: str,
+        started_at: datetime,
+        trigger: str,
+        dlt_version: str,
+        refresh: bool,
+        previous_job_run_id: str | None,
+        external_details: Mapping[str, Any] | None,
+        runner_bootstrap_version: int | None,
+    ) -> ExternalJobRunResponse:
+        body = CreateExternalJobRunRequest(
+            job_ref=job_ref,
+            external_id=external_id,
+            started_at=started_at,
+            trigger=trigger,
+            dlt_version=dlt_version,
+            refresh=refresh,
+            previous_job_run_id=(
+                UUID(previous_job_run_id) if previous_job_run_id else None
+            ),
+            external_details=_external_details(external_details),
+            runner_bootstrap_version=runner_bootstrap_version,
+        )
+        return await _acall(
+            lambda: create_external_job_run.asyncio_detailed(
+                UUID(workspace_id), client=self._api, body=body
+            ),
+            _STARTED_EXTERNAL_RUN,
+            job_ref,
+        )
+
+    async def get_external_job_run(
+        self, *, workspace_id: str, run_id: str
+    ) -> ExternalJobRunResponse:
+        return await _acall(
+            lambda: get_external_job_run.asyncio_detailed(
+                UUID(workspace_id), UUID(run_id), client=self._api
+            ),
+            _EXTERNAL_RUN,
+            run_id,
+        )
+
+    async def finish_external_job_run(
+        self,
+        *,
+        workspace_id: str,
+        run_id: str,
+        status: str,
+        finished_at: datetime,
+        external_details: Mapping[str, Any] | None,
+    ) -> ExternalJobRunResponse:
+        body = FinishExternalJobRunRequest(
+            status=FinishExternalJobRunRequestStatus(status),
+            finished_at=finished_at,
+            external_details=_external_details(external_details),
+        )
+        return await _acall(
+            lambda: finish_external_job_run.asyncio_detailed(
+                UUID(workspace_id), UUID(run_id), client=self._api, body=body
+            ),
+            _EXTERNAL_RUN,
+            run_id,
+        )
+
     async def get_workspace(self, *, workspace_id: str) -> WorkspaceResponse:
         return await _acall(
             lambda: get_workspace.asyncio_detailed(
@@ -2971,6 +3204,7 @@ class AsyncHttpTransport:
             EntityKind.DEPLOYMENT,
             self._verify_ssl,
             self._headers,
+            asynchronous=True,
         )
         body = UploadDeploymentRequest(
             file=_as_file(code, "workspace.tar.gz", _TAR_MIME),
@@ -3014,6 +3248,7 @@ class AsyncHttpTransport:
             EntityKind.CONFIGURATION,
             self._verify_ssl,
             self._headers,
+            asynchronous=True,
         )
         body = UploadConfigurationBody(
             file=_as_file(data, "configurations.tar.gz", _TAR_MIME)
@@ -3381,6 +3616,8 @@ def _upload_target(
     kind: EntityKind,
     verify_ssl: bool = True,
     headers: Mapping[str, str] | None = None,
+    *,
+    asynchronous: bool = False,
 ) -> tuple[DataplaneApiClient, UUID]:
     """Build the client for the upload that the runtime just authorized.
 
@@ -3395,6 +3632,7 @@ def _upload_target(
         kind: What the call uploads.
         verify_ssl: The transport's TLS setting, which this client shares.
         headers: The transport's headers, which this client shares.
+        asynchronous: Whether the client serves the async transport.
 
     Returns:
         A client for that data plane, and the ID to address.
@@ -3424,6 +3662,7 @@ def _upload_target(
         timeout=_UPLOAD_TIMEOUT,
         verify_ssl=verify_ssl,
         headers=dict(headers or {}),
+        httpx_args={"event_hooks": _event_hooks(asynchronous)},
     )
     return client, entity_id
 
@@ -3506,6 +3745,10 @@ def _variables_change(
     )
 
 
+def _external_details(details: Mapping[str, Any] | None) -> ExternalRunDetails | None:
+    return ExternalRunDetails.from_dict(details) if details is not None else None
+
+
 def _wire(value: V | Keep, unset: U) -> V | U:
     """Map an argument onto the three states that a service reads from a body.
 
@@ -3568,6 +3811,43 @@ async def _acall(
     return _unwrap(resp, op, ref)
 
 
+class _UnreadableServerError(Exception):
+    """A 5xx whose body is not JSON, such as a proxy's error page."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(status)
+        self.status = status
+
+
+def _check_readable(response: httpx.Response) -> None:
+    try:
+        json.loads(response.content)
+    except ValueError:
+        raise _UnreadableServerError(response.status_code) from None
+
+
+def _refuse_unreadable_5xx(response: httpx.Response) -> None:
+    if response.status_code >= 500:
+        response.read()
+        _check_readable(response)
+
+
+async def _arefuse_unreadable_5xx(response: httpx.Response) -> None:
+    if response.status_code >= 500:
+        await response.aread()
+        _check_readable(response)
+
+
+def _event_hooks(asynchronous: bool) -> dict[str, list[Callable[..., Any]]]:
+    """Hooks that turn an unreadable 5xx into ``ServerError``, not ``InvalidResponse``.
+
+    A generated call parses every declared status as JSON, so without them a bodyless
+    502 from a proxy would surface as a parse failure.
+    """
+    hook = _arefuse_unreadable_5xx if asynchronous else _refuse_unreadable_5xx
+    return {"response": [hook]}
+
+
 @contextmanager
 def _transport_errors(kind: EntityKind, ref: str | None) -> Iterator[None]:
     """Map a failure that produced no usable response onto the public tree.
@@ -3591,6 +3871,11 @@ def _transport_errors(kind: EntityKind, ref: str | None) -> Iterator[None]:
         yield
     except DlthubError:
         raise
+    except _UnreadableServerError as e:
+        raise ServerError(
+            f"the platform failed to handle the request for {_subject(kind, ref)}",
+            status=e.status,
+        ) from e
     except httpx.TimeoutException as e:
         raise TransportTimeout(f"request for {_subject(kind, ref)} timed out") from e
     except httpx.TransportError as e:

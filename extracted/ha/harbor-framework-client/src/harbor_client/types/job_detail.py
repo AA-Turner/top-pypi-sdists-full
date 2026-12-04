@@ -61,6 +61,8 @@ class JobDetail(BaseModel):
     :type config: Dict[str, Any]
     :param session_id: session_id
     :type session_id: str
+    :param connector_url: connector_url, defaults to None
+    :type connector_url: str, optional
     """
 
     created_at: str
@@ -88,3 +90,4 @@ class JobDetail(BaseModel):
     )
     config: Dict[str, Any]
     session_id: Optional[str]
+    connector_url: Optional[str] = Field(default=None)

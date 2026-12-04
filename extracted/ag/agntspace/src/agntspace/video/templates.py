@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 __all__ = ["TemplateParamError", "TemplateSpec", "load_templates", "validate_params", "catalogue"]
 
 # arch:deterministic — the closed vocabulary of parameter types the engine can check and render.
-PARAM_TYPES = ("text", "number", "list", "choice", "region")
+PARAM_TYPES = ("text", "number", "list", "choice", "region", "asset")
 KINDS = ("overlay", "annotation")
 
 
@@ -174,6 +174,11 @@ def _one(name: str, rule: dict[str, Any], value: Any) -> Any:
             raise TemplateParamError(f"'{name}' needs {lo} to {hi} items; got {len(value)}.")
         item_rule = {"type": "text", "max_chars": rule.get("item_max_chars"), "max_words": rule.get("item_max_words")}
         return [_text(f"{name}[{i}]", item_rule, v) for i, v in enumerate(value)]
+    if kind == "asset":
+        # VID1-17: an asset id; the composition gets the picture as a data URI.
+        if not isinstance(value, str) or not value.startswith("va_") or not value[3:].isalnum():
+            raise TemplateParamError(f"'{name}' must name an image asset (an id like va_1a2b3c4d5e).")
+        return value
     if kind == "region":
         if not isinstance(value, dict):
             raise TemplateParamError(f"'{name}' must be a region with x, y, w and h.")

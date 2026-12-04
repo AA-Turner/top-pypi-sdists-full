@@ -55,12 +55,15 @@ from vercel.sandbox._internal.models import (
     DriveMountsInput,
     DurationInput,
     FailoverRegionsInput,
+    JSONValue,
     NetworkIdUpdate,
     NetworkPolicy,
     PrivateSandboxParameters,
     ProcessLog,
     RemotePath,
+    SandboxArchitecture,
     SandboxManagedCredentials,
+    SandboxPersistence,
     SandboxQuery,
     SandboxResources,
     SandboxSource,
@@ -73,6 +76,8 @@ from vercel.sandbox._internal.models import (
     _RemotePathT,
     _WriteFile,
     normalize_failover_regions,
+    normalize_private_parameters,
+    validate_architecture,
 )
 from vercel.sandbox._internal.pagination import (
     QuerySandboxesPage,
@@ -1902,7 +1907,7 @@ class Sandbox(SandboxHandleBase[SandboxRuntimeSession]):
         ports: list[int] | None = None,
         execution_time_limit: DurationInput = None,
         resources: SandboxResources | None = None,
-        persistent: bool | None = None,
+        persistent: SandboxPersistence | None = None,
         network_policy: NetworkPolicy | None = None,
         network_id: NetworkIdUpdate = _OMITTED,
         env: dict[str, str] | None = None,
@@ -1914,6 +1919,7 @@ class Sandbox(SandboxHandleBase[SandboxRuntimeSession]):
         region: RegionInput = None,
         failover_regions: FailoverRegionsInput = None,
         expiry_notification_lead_time: DurationInput = None,
+        **private_parameters: JSONValue,
     ) -> Self:
         """Update mutable sandbox configuration.
 
@@ -1926,6 +1932,10 @@ class Sandbox(SandboxHandleBase[SandboxRuntimeSession]):
         raises without saving. These operations are not atomic.
 
         Args:
+            persistent: Persistence override. Pass ``"processes"`` to preserve
+                running processes across stops (beta; also enables filesystem
+                persistence). Passing explicit ``True`` or ``False`` disables
+                process preservation.
             mounts: Complete Drive mount replacement for the next session.
                 Pass ``None`` to leave mounts unchanged or ``{}`` to remove all
                 mounts.
@@ -1937,6 +1947,7 @@ class Sandbox(SandboxHandleBase[SandboxRuntimeSession]):
         Returns:
             This handle refreshed with the updated sandbox state.
         """
+        normalized_private_parameters = normalize_private_parameters("update", private_parameters)
         session = self.current_session
         await self._apply_update_steps(
             self._service.update_sandbox(
@@ -1958,6 +1969,7 @@ class Sandbox(SandboxHandleBase[SandboxRuntimeSession]):
                 region=resolve_region(region),
                 failover_regions=normalize_failover_regions(failover_regions),
                 expiry_notification_lead_time=parse_duration_seconds(expiry_notification_lead_time),
+                private_parameters=normalized_private_parameters,
             )
         )
         return self
@@ -2054,11 +2066,12 @@ class _CreateSandboxParams(SandboxValueModel):
     project_id: str | None = None
     name: str | None = None
     image: str | None = None
+    architecture: SandboxArchitecture | None = None
     source: SandboxSource | None = None
     ports: list[int] | None = None
     execution_time_limit: timedelta | None = None
     resources: SandboxResources | None = None
-    persistent: bool | None = None
+    persistent: SandboxPersistence | None = None
     credentials: SandboxManagedCredentials | None = None
     network_policy: NetworkPolicy | None = None
     network_id: str | None = None
@@ -2116,6 +2129,7 @@ class CreateSandboxOperation:
             project_id=self._params.project_id,
             name=self._params.name,
             image=self._params.image,
+            architecture=self._params.architecture,
             source=self._params.source,
             ports=self._params.ports,
             execution_time_limit=self._params.execution_time_limit,
@@ -2172,7 +2186,7 @@ class _ForkSandboxParams(SandboxValueModel):
     execution_time_limit: timedelta | None = None
     resources: SandboxResources | None = None
     image: str | None = None
-    persistent: bool | None = None
+    persistent: SandboxPersistence | None = None
     network_policy: NetworkPolicy | None = None
     network_id: str | None = None
     env: Mapping[str, str] | None = None
@@ -2386,11 +2400,12 @@ def create_sandbox_operation(
     project_id: str | None = None,
     name: str | None = None,
     image: str | None = None,
+    architecture: SandboxArchitecture | None = None,
     source: SandboxSource | None = None,
     ports: list[int] | None = None,
     execution_time_limit: DurationInput = None,
     resources: SandboxResources | None = None,
-    persistent: bool | None = None,
+    persistent: SandboxPersistence | None = None,
     credentials: SandboxManagedCredentials | None = None,
     network_policy: NetworkPolicy | None = None,
     network_id: str | None = None,
@@ -2411,6 +2426,7 @@ def create_sandbox_operation(
             project_id=project_id,
             name=name,
             image=image,
+            architecture=validate_architecture(architecture, source),
             source=source,
             ports=ports,
             execution_time_limit=parse_duration_seconds(execution_time_limit),
@@ -2443,7 +2459,7 @@ def fork_sandbox_operation(
     execution_time_limit: DurationInput = None,
     resources: SandboxResources | None = None,
     image: str | None = None,
-    persistent: bool | None = None,
+    persistent: SandboxPersistence | None = None,
     network_policy: NetworkPolicy | None = None,
     network_id: str | None = None,
     env: Mapping[str, str] | None = None,
@@ -2514,11 +2530,12 @@ async def get_or_create_sandbox(
     resume: bool = True,
     include_system_routes: bool | None = None,
     image: str | None = None,
+    architecture: SandboxArchitecture | None = None,
     source: SandboxSource | None = None,
     ports: list[int] | None = None,
     execution_time_limit: DurationInput = None,
     resources: SandboxResources | None = None,
-    persistent: bool | None = None,
+    persistent: SandboxPersistence | None = None,
     credentials: SandboxManagedCredentials | None = None,
     network_policy: NetworkPolicy | None = None,
     network_id: str | None = None,
@@ -2539,6 +2556,7 @@ async def get_or_create_sandbox(
             resume=resume,
             include_system_routes=include_system_routes,
             image=image,
+            architecture=validate_architecture(architecture, source),
             source=source,
             ports=ports,
             execution_time_limit=parse_duration_seconds(execution_time_limit),

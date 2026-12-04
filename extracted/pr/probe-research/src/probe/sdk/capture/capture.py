@@ -81,6 +81,8 @@ class CaptureState(StrEnum):
     collection_failed = "collection_failed"
     upload_failed = "upload_failed"
     intentionally_skipped = "intentionally_skipped"
+    #: The upload gate refused the bytes (over its limit, a credential): final, it answers the same every retry.
+    refused = "refused"
 
 
 _COLLECTED_STATES = {
@@ -88,6 +90,7 @@ _COLLECTED_STATES = {
     CaptureState.upload_pending.value,
     CaptureState.confirmed.value,
     CaptureState.upload_failed.value,
+    CaptureState.refused.value,
 }
 _FAILURE_STATES = {
     CaptureState.missing.value,
@@ -295,7 +298,7 @@ class CaptureLedger:
         capture_missing = [
             self._missing_summary(entry)
             for entry in required
-            if entry.get("state") != CaptureState.confirmed.value
+            if entry.get("state") not in (CaptureState.confirmed.value, CaptureState.refused.value)
         ]
         required_failures = [
             entry for entry in required if entry.get("state") in _FAILURE_STATES
@@ -339,6 +342,9 @@ class CaptureLedger:
             "collection": {"state": collection_state, "missing": collection_missing},
             "capture": {"state": capture_state, "missing": capture_missing},
             "counts": counts,
+            "refused": [
+                self._missing_summary(entry) for entry in entries if entry.get("state") == CaptureState.refused.value
+            ],
             "skipped": [
                 self._missing_summary(entry)
                 for entry in entries

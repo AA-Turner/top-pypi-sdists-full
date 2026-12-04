@@ -71,6 +71,7 @@ class TestDeploy:
             "deploy_program_id": "prog-456",
             "upload_url": "https://s3.amazonaws.com/bucket/uploads/prog-456/data.zip?sig=x",
             "upload_method": "PUT",
+            "source_format": "authored",
         }
         create_response.raise_for_status = mock.MagicMock()
 
@@ -534,6 +535,7 @@ class TestNoKeyLeavesTheLaptop:
             "deploy_program_id": "prog-456",
             "upload_url": "https://s3.amazonaws.com/bucket/uploads/prog-456/data.zip?sig=x",
             "upload_method": "PUT",
+            "source_format": "authored",
             "warnings": ["No provider credential for this deployment. Execute will fail until configured."],
         }
         create_resp.raise_for_status = mock.MagicMock()
@@ -561,6 +563,9 @@ _CREATE_BODY = {
     "deploy_program_id": "prog-456",
     "upload_url": _UPLOAD_URL,
     "upload_method": "PUT",
+    # A deploy from Python uploads an authored bundle too, and uploads only once serve
+    # confirms the format.
+    "source_format": "authored",
 }
 
 
@@ -639,8 +644,7 @@ def _deploy_authored(script: _Script):
 
 class TestAuthoredSourceNegotiation:
     def test_declares_authored_source_and_uploads_only_after_serve_confirms_it(self):
-        accepted = {**_CREATE_BODY, "source_format": "authored"}
-        script = _Script(post=[httpx.Response(201, json=accepted)])
+        script = _Script(post=[httpx.Response(201, json=_CREATE_BODY)])
 
         result = _deploy_authored(script)
 
@@ -649,7 +653,8 @@ class TestAuthoredSourceNegotiation:
         assert script.count("PUT") == 1
 
     def test_refuses_before_upload_when_serve_does_not_confirm_authored_source(self):
-        script = _Script()
+        unconfirmed = {name: value for name, value in _CREATE_BODY.items() if name != "source_format"}
+        script = _Script(post=[httpx.Response(201, json=unconfirmed)])
 
         with pytest.raises(RuntimeError, match=r"dep-123.*created.*source.*not uploaded"):
             _deploy_authored(script)
@@ -723,6 +728,30 @@ class TestCreateResilience:
             _deploy(script)
         assert script.count("POST") == 1
 
+    def test_shows_the_message_of_a_credential_refusal(self):
+        # Serve answers a credential it cannot resolve in the envelope, and the
+        # error shows its message alone.
+        refusal = {
+            "error": "The organization holds no model credential named anthropic.",
+            "error_code": "no_credential",
+        }
+        script = _Script(post=[httpx.Response(422, json=refusal)])
+        with pytest.raises(RuntimeError) as exc_info:
+            _deploy(script)
+        assert "HTTP 422" in str(exc_info.value)
+        assert "no model credential named anthropic" in str(exc_info.value)
+        assert "Body:" not in str(exc_info.value)
+        assert script.count("POST") == 1
+
+    def test_a_credential_service_outage_is_not_re_sent(self):
+        # credential_service_unavailable is a 503 that sends no retryable flag, and
+        # the create mints a row, so the client does not re-send it.
+        refusal = {"error": "The credential service could not be read.", "error_code": "credential_service_unavailable"}
+        script = _Script(post=[httpx.Response(503, json=refusal)])
+        with pytest.raises(RuntimeError, match="server error 503"):
+            _deploy(script)
+        assert script.count("POST") == 1
+
     def test_gets_a_longer_read_budget_than_the_retryable_steps(self):
         # Create cannot be retried out of a slow answer, so waiting is its only
         # tolerance — while connect stays short everywhere, because a connect
@@ -757,9 +786,26 @@ class TestUploadResilience:
             _deploy(script)
         assert script.count("PUT") == 1
 
+    def test_shows_the_message_of_serves_answer_to_a_worker_refusal(self):
+        # Serve answers a worker's refusal of the program in the envelope and keeps
+        # the worker's message, so the error shows that message alone.
+        refusal = {"error": "the multipart body has no file part", "error_code": "upload_unreadable"}
+        script = _Script(put=[httpx.Response(400, json=refusal)])
+        with pytest.raises(RuntimeError) as exc:
+            _deploy(script)
+        assert "the multipart body has no file part" in str(exc.value)
+        assert "Body:" not in str(exc.value)
+        assert script.count("PUT") == 1
+
+    def test_retries_serves_answer_to_a_busy_worker(self):
+        busy = {"error": "Cmpnd is busy right now.", "error_code": "worker_busy", "retryable": True, "retry_after": 1}
+        script = _Script(put=[httpx.Response(503, json=busy, headers={"Retry-After": "1"}), httpx.Response(200)])
+        assert str(_deploy(script)) == "dep-123"
+        assert script.count("PUT") == 2
+
     @pytest.mark.parametrize(
         ("deploy", "created"),
-        [(_deploy, _CREATE_BODY), (_deploy_authored, {**_CREATE_BODY, "source_format": "authored"})],
+        [(_deploy, _CREATE_BODY), (_deploy_authored, _CREATE_BODY)],
         ids=["module", "authored"],
     )
     def test_read_budget_outlasts_serve_waiting_for_a_worker_to_load_the_kernel(self, deploy, created):
@@ -886,7 +932,7 @@ class TestLMOverrides:
         assert body["lm"]["sampling"] == {"temperature": 0.7}
 
     def test_a_bundle_deploy_sends_the_overrides(self):
-        script = _Script(post=[httpx.Response(201, json={**_CREATE_BODY, "source_format": "authored"})])
+        script = _Script(post=[httpx.Response(201, json=_CREATE_BODY)])
         with _platform(script):
             deployment.deploy_bundle(
                 b"authored-zip",
@@ -898,7 +944,7 @@ class TestLMOverrides:
 
     def test_no_overrides_or_empty_ones_send_no_field(self):
         for overrides in (None, cmpnd.LMOverrides()):
-            script = _Script(post=[httpx.Response(201, json={**_CREATE_BODY, "source_format": "authored"})])
+            script = _Script(post=[httpx.Response(201, json=_CREATE_BODY)])
             with _platform(script):
                 deployment.deploy_bundle(
                     b"authored-zip",

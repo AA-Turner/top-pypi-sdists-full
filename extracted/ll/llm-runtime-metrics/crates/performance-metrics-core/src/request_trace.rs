@@ -29,6 +29,7 @@ const B10_REQUEST_ID_HASH_DOMAIN: &[u8] = b"pm-b10-request-id-v1";
 const HASH_SIZE: usize = 32;
 pub const DEFAULT_REQUEST_LOG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_BLOCK_SIZE: usize = 64;
+const MIN_REQUEST_LOG_BLOCK_SIZE: usize = 16;
 pub const DEFAULT_REQUEST_LOG_BATCH_SIZE: usize = 2048;
 pub const DEFAULT_REQUEST_LOG_QUEUE_CAPACITY: usize = 4096;
 pub const DEFAULT_LOCAL_OUTPUT_DIR: &str = "/tmp/records";
@@ -105,6 +106,7 @@ where
 pub struct RequestTraceOptions {
     pub block_size: usize,
     pub request_log_enabled: bool,
+    /// Nonblank secret set at construction to allow request logging.
     pub request_log_hash_salt: Option<String>,
     pub request_log_batch_size: usize,
     pub request_log_queue_capacity: usize,
@@ -730,6 +732,22 @@ pub struct RoutedWorkers {
     pub decode_dp_rank: Option<u32>,
 }
 
+/// Inputs and optional metadata for recording a request.
+#[derive(Default)]
+pub struct RequestOptions<'a> {
+    pub input_token_ids: Option<&'a [u32]>,
+    /// Used when the token IDs are unavailable. A supplied token slice takes precedence.
+    pub input_token_count: usize,
+    pub features: RequestFeatures,
+    pub provided_session_id: Option<&'a str>,
+    pub b10_request_id: Option<&'a str>,
+    pub service_tier: Option<ServiceTier>,
+    pub dp_rank: Option<u8>,
+    pub org_id: Option<&'a str>,
+    /// Additional namespace for this request's token hashes, such as its KV-cache salt.
+    pub user_provided_salt: Option<&'a str>,
+}
+
 pub struct RequestMetricsRequest {
     trace: RequestTrace,
     started_at: Instant,
@@ -1018,21 +1036,23 @@ impl RequestTraceFactory {
         let org_id_hash = hash_unkeyed_string(&options.org_id);
 
         println!(
-            "Initializing RequestTraceFactory, request_log_enabled={}, s3={:?}",
+            "Initializing RequestTraceFactory, request_log_requested={}, s3={:?}",
             options.request_log_enabled,
             options.s3_config.is_some(),
         );
 
-        let recorder = Arc::new(EventRecorder::new(model_name_hash));
-        recorder.configure(&options)?;
+        let hash_key = options
+            .request_log_hash_salt
+            .as_deref()
+            .filter(|salt| !salt.trim().is_empty())
+            .map(|salt| *blake3::hash(salt.as_bytes()).as_bytes());
+        let recorder = Arc::new(EventRecorder::new(model_name_hash, options.block_size));
+        recorder.configure(&options, hash_key.is_some())?;
 
         Ok(Self {
             recorder,
-            hash_key: options
-                .request_log_hash_salt
-                .as_deref()
-                .map(|salt| *blake3::hash(salt.as_bytes()).as_bytes()),
-            block_size: options.block_size.max(1),
+            hash_key,
+            block_size: options.block_size.max(MIN_REQUEST_LOG_BLOCK_SIZE),
             model_name: options.model_name,
             org_id: org_id_hash,
             component_name: options.component_name,
@@ -1043,9 +1063,10 @@ impl RequestTraceFactory {
     /// Turn request logging on or off, or move it to a new sink, from the
     /// request-log fields of `options` (`request_log_enabled`, batch size,
     /// queue capacity, local dir, S3, file format). The other fields are fixed
-    /// at construction and ignored. See [`EventRecorder::configure`].
+    /// at construction and ignored. Without a salt, attempts to enable logging
+    /// leave it disabled. See [`EventRecorder::configure`].
     pub fn configure_request_log(&self, options: &RequestTraceOptions) -> anyhow::Result<()> {
-        self.recorder.configure(options)
+        self.recorder.configure(options, self.hash_key.is_some())
     }
 
     pub fn request_log_enabled(&self) -> bool {
@@ -1308,153 +1329,28 @@ impl RequestMetricsFactory {
         })
     }
 
-    /// Create a new request, hashing the token array for trace logging.
+    /// Start recording metrics and, if enabled, a request trace.
     ///
-    /// This is the backward-compatible constructor: it records only the plain
-    /// (unlabeled) metric series and returns `RequestMetricsRequest` directly
-    /// (no `Result`) because the unlabeled path cannot fail.
+    /// Service tier and DP rank add independent metric series. Ranks above 31
+    /// are treated as absent. Without a per-request salt, token hashes retain
+    /// their existing format.
     pub fn new_request(
         &self,
-        input_token_ids: &[u32],
-        features: RequestFeatures,
-        provided_session_id: Option<&str>,
-    ) -> RequestMetricsRequest {
-        self.new_request_labeled(
-            Some(input_token_ids),
-            input_token_ids.len(),
-            features,
-            provided_session_id,
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("unlabeled new_request cannot fail")
-    }
-
-    /// Create a new request with just the token count (no hashing, no token
-    /// array needed).
-    ///
-    /// This is the backward-compatible constructor: it records only the plain
-    /// (unlabeled) metric series and returns `RequestMetricsRequest` directly
-    /// (no `Result`) because the unlabeled path cannot fail.
-    pub fn new_request_with_count(
-        &self,
-        input_token_count: usize,
-        features: RequestFeatures,
-        provided_session_id: Option<&str>,
-    ) -> RequestMetricsRequest {
-        self.new_request_labeled(
-            None,
-            input_token_count,
-            features,
-            provided_session_id,
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("unlabeled new_request_with_count cannot fail")
-    }
-
-    /// Create a new request with optional extra labels.
-    ///
-    /// `input_token_ids` controls the trace path: `Some(ids)` hashes the token
-    /// array (full path, needed when request logging is enabled); `None` skips
-    /// hashing and uses only `input_token_count` (fast path, when logging is
-    /// disabled — avoids copying the token array).
-    ///
-    /// In addition to the plain series, this records the major metrics into
-    /// labeled series when `service_tier` and/or `dp_rank` are `Some`.
-    /// `service_tier` and `dp_rank` are kept independent: a request carrying
-    /// both produces a tier-only series set and a rank-only series set, never
-    /// a combined cross-product. The label scheme matches each metric's plain
-    /// counterpart:
-    ///
-    /// - Distribution metrics (`ttft_ms`, `time_to_fifth_token_ms`, `itl_ms`)
-    ///   carry `feature="all"` plus `service_tier=<tier>` or `dp_rank=<rank>`.
-    /// - Rate/ratio metrics (`request`, `successful_request`,
-    ///   `kv_cache_hit_rate`) carry only the extra dimension (no `feature`
-    ///   label, matching their plain series).
-    ///
-    /// When both `service_tier` and `dp_rank` are `None` no labeled series are
-    /// produced (plain path only). Ranks above `DP_RANK_MAX` (31) are silently
-    /// normalized to `None`.
-    ///
-    /// `b10_request_id` is hashed with [`hash_b10_request_id`] before it is
-    /// stored; the raw value is never kept. An empty id is stored as null.
-    ///
-    /// Returns `Err` when the registry cardinality cap is exceeded or a metric
-    /// kind mismatch is detected.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_request_labeled(
-        &self,
-        input_token_ids: Option<&[u32]>,
-        input_token_count: usize,
-        features: RequestFeatures,
-        provided_session_id: Option<&str>,
-        b10_request_id: Option<&str>,
-        service_tier: Option<ServiceTier>,
-        dp_rank: Option<u8>,
-        org_id: Option<&str>,
+        options: RequestOptions<'_>,
     ) -> anyhow::Result<RequestMetricsRequest> {
-        // When the token slice is provided, derive the count from it to avoid
-        // a mismatch between the two arguments.
-        let input_token_count = match input_token_ids {
-            Some(ids) => ids.len(),
-            None => input_token_count,
-        };
-        self.new_request_internal(
-            input_token_count,
-            features,
-            provided_session_id,
-            b10_request_id,
-            service_tier,
-            dp_rank,
-            org_id,
-            |count, sid, b10_id, feats, tier, org| {
-                let mut trace = self
-                    .trace_factory
-                    .create_trace_base(count, sid, b10_id, feats, tier, org);
-                // Skip hashing on the count-only path.
-                if let Some(ids) = input_token_ids {
-                    trace.append_tokens(ids);
-                }
-                trace
-            },
-        )
-    }
-
-    /// Common implementation for both request creation methods.
-    #[allow(clippy::too_many_arguments)]
-    fn new_request_internal<F>(
-        &self,
-        input_token_count: usize,
-        features: RequestFeatures,
-        provided_session_id: Option<&str>,
-        b10_request_id: Option<&str>,
-        service_tier: Option<ServiceTier>,
-        dp_rank: Option<u8>,
-        org_id: Option<&str>,
-        create_trace: F,
-    ) -> anyhow::Result<RequestMetricsRequest>
-    where
-        F: FnOnce(
-            usize,
-            Option<&str>,
-            Option<&str>,
-            Vec<String>,
-            Option<ServiceTier>,
-            Option<&str>,
-        ) -> RequestTrace,
-    {
+        let input_token_count = options
+            .input_token_ids
+            .map_or(options.input_token_count, <[u32]>::len);
+        let features = options.features;
         // Resolve labeled handles first so any registry error (cardinality cap,
         // kind mismatch) fails before side effects (counter increments,
         // inflight tracking, etc.). dp_rank out of range is normalized to None
         // inside resolve(), not an error.
-        let tiered = self
-            .tiered_metric_config
-            .resolve(&self.metrics, service_tier, dp_rank)?;
+        let tiered = self.tiered_metric_config.resolve(
+            &self.metrics,
+            options.service_tier,
+            options.dp_rank,
+        )?;
         for handles in tiered.iter().flatten() {
             let _ = handles.request.record_count(1);
         }
@@ -1474,17 +1370,29 @@ impl RequestMetricsFactory {
             first_to_fifth_token_itl_feature_metrics,
             itl_feature_metrics,
         ) = self.feature_metric_handles(features);
-        let features_vec = features.to_vec();
+        let mut trace = self.trace_factory.create_trace_base(
+            input_token_count,
+            options.provided_session_id,
+            options.b10_request_id,
+            features.to_vec(),
+            options.service_tier,
+            options.org_id,
+        );
+        if let Some(salt) = options
+            .user_provided_salt
+            .filter(|_| trace.worker.is_some())
+        {
+            trace.previous_hash = Some(blake3::derive_key(
+                "Baseten llm-runtime-metrics request-log user salt v1",
+                salt.as_bytes(),
+            ));
+        }
+        if let Some(ids) = options.input_token_ids {
+            trace.append_tokens(ids);
+        }
 
         Ok(RequestMetricsRequest {
-            trace: create_trace(
-                input_token_count,
-                provided_session_id,
-                b10_request_id,
-                features_vec,
-                service_tier,
-                org_id,
-            ),
+            trace,
             started_at: Instant::now(),
             input_tokens: input_token_count as u64,
             features,
@@ -2118,11 +2026,12 @@ impl RequestTrace {
         if self.pending.is_empty() {
             return;
         }
-        let digest = hash_token_block(
-            self.pending.as_slice(),
-            self.previous_hash.as_ref(),
-            self.factory.hash_key.as_ref(),
-        );
+        let key = self
+            .factory
+            .hash_key
+            .as_ref()
+            .expect("request logging requires a hash key");
+        let digest = hash_token_block(self.pending.as_slice(), self.previous_hash.as_ref(), key);
         self.previous_hash = Some(*digest.as_bytes());
         self.total_hashes.push(*digest.as_bytes());
         self.pending.clear();
@@ -2247,6 +2156,7 @@ struct EventRecorder {
     // Live as long as the factory, so request-log totals keep counting across workers.
     counters: Arc<RecorderCounters>,
     model_name_hash: String,
+    requested_block_size: usize,
 }
 
 struct RecorderState {
@@ -2321,7 +2231,7 @@ struct EventRecorderInner {
 }
 
 impl EventRecorder {
-    fn new(model_name_hash: String) -> Self {
+    fn new(model_name_hash: String, requested_block_size: usize) -> Self {
         Self {
             state: ArcSwap::from_pointee(RecorderState {
                 config: None,
@@ -2329,6 +2239,7 @@ impl EventRecorder {
             }),
             counters: Arc::new(RecorderCounters::default()),
             model_name_hash,
+            requested_block_size,
         }
     }
 
@@ -2343,7 +2254,13 @@ impl EventRecorder {
     /// Start, stop, or replace the worker from `options`' request-log fields.
     /// The new worker is built first, so on error the current one keeps running.
     /// Requests keep the worker they captured when they started.
-    fn configure(&self, options: &RequestTraceOptions) -> anyhow::Result<()> {
+    fn configure(&self, options: &RequestTraceOptions, has_hash_key: bool) -> anyhow::Result<()> {
+        if options.request_log_enabled && !has_hash_key {
+            eprintln!(
+                "performance-metrics: warning: request logging disabled because no nonblank request_log_hash_salt was set at construction"
+            );
+            return Ok(());
+        }
         let desired = RequestLogConfig::from_options(options);
         loop {
             let current = self.state.load_full();
@@ -2377,6 +2294,15 @@ impl EventRecorder {
             });
             let previous = self.state.compare_and_swap(&current, next);
             if Arc::ptr_eq(&current, &previous) {
+                if desired.request_log_enabled
+                    && current.worker.is_none()
+                    && self.requested_block_size < MIN_REQUEST_LOG_BLOCK_SIZE
+                {
+                    eprintln!(
+                        "performance-metrics: warning: request logging block_size {} is below the minimum; using {MIN_REQUEST_LOG_BLOCK_SIZE} tokens",
+                        self.requested_block_size
+                    );
+                }
                 return Ok(());
             }
         }
@@ -2911,13 +2837,9 @@ fn unix_ms(ts: SystemTime) -> u64 {
 fn hash_token_block(
     token_ids: &[u32],
     previous_hash: Option<&[u8; 32]>,
-    key: Option<&[u8; 32]>,
+    key: &[u8; 32],
 ) -> blake3::Hash {
-    let mut hasher = if let Some(key) = key {
-        Hasher::new_keyed(key)
-    } else {
-        Hasher::new()
-    };
+    let mut hasher = Hasher::new_keyed(key);
     hasher.update(REQUEST_TRACE_HASH_DOMAIN);
     hasher.update(&[u8::from(previous_hash.is_some())]);
     if let Some(previous_hash) = previous_hash {
@@ -2964,13 +2886,16 @@ mod tests {
     use super::*;
 
     /// Hashes are only computed for logged requests; log to a scratch dir.
-    fn logged(options: RequestTraceOptions) -> RequestTraceOptions {
+    fn logged(mut options: RequestTraceOptions) -> RequestTraceOptions {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "pm-core-hash-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        options
+            .request_log_hash_salt
+            .get_or_insert_with(|| "test-salt".to_string());
         RequestTraceOptions {
             request_log_enabled: true,
             local_output_dir: Some(dir),
@@ -2987,7 +2912,12 @@ mod tests {
     #[test]
     fn terminal_usage_preserves_counts_without_inventing_token_times() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
-        let mut request = factory.new_request_with_count(8, RequestFeatures::NONE, None);
+        let mut request = factory
+            .new_request(RequestOptions {
+                input_token_count: 8,
+                ..Default::default()
+            })
+            .unwrap();
         request.reconcile_output_usage(3, Some(4));
         request.reconcile_output_usage(2, Some(4));
         assert_eq!(factory.snapshot().totals.total_output_tokens, 3);
@@ -3043,14 +2973,15 @@ mod tests {
 
     #[test]
     fn request_trace_hash_salt_changes_hash() {
-        let unsalted = RequestTraceFactory::new(logged(RequestTraceOptions::default())).unwrap();
+        let default_salt =
+            RequestTraceFactory::new(logged(RequestTraceOptions::default())).unwrap();
         let salted = RequestTraceFactory::new(logged(RequestTraceOptions {
             request_log_hash_salt: Some("salt".to_string()),
             ..Default::default()
         }))
         .unwrap();
 
-        let mut t1 = unsalted.new_trace(&[], None, vec![], None);
+        let mut t1 = default_salt.new_trace(&[], None, vec![], None);
         let mut t2 = salted.new_trace(&[], None, vec![], None);
         t1.record_output_tokens(&[1, 2, 3, 4, 5], true, None);
         t2.record_output_tokens(&[1, 2, 3, 4, 5], true, None);
@@ -3084,17 +3015,17 @@ mod tests {
     #[test]
     fn request_trace_hashes_depend_on_previous_block_history() {
         let factory = RequestTraceFactory::new(logged(RequestTraceOptions {
-            block_size: 2,
+            block_size: MIN_REQUEST_LOG_BLOCK_SIZE,
             ..Default::default()
         }))
         .unwrap();
 
-        let mut a = factory.new_trace(&[1, 2], None, vec![], None);
-        a.record_output_tokens(&[7, 8], true, None);
+        let mut a = factory.new_trace(&[1; MIN_REQUEST_LOG_BLOCK_SIZE], None, vec![], None);
+        a.record_output_tokens(&[7; MIN_REQUEST_LOG_BLOCK_SIZE], true, None);
         a.success();
 
-        let mut b = factory.new_trace(&[3, 4], None, vec![], None);
-        b.record_output_tokens(&[7, 8], true, None);
+        let mut b = factory.new_trace(&[3; MIN_REQUEST_LOG_BLOCK_SIZE], None, vec![], None);
+        b.record_output_tokens(&[7; MIN_REQUEST_LOG_BLOCK_SIZE], true, None);
         b.success();
 
         assert_eq!(a.total_hashes().len(), 2);
@@ -3107,6 +3038,7 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("pm-core-test-{}", unix_ms(SystemTime::now())));
         let factory = RequestTraceFactory::new(RequestTraceOptions {
             request_log_enabled: true,
+            request_log_hash_salt: Some("test-salt".to_string()),
             local_output_dir: Some(tmp.clone()),
             request_log_batch_size: 2,
             ..Default::default()
@@ -3153,6 +3085,7 @@ mod tests {
         {
             let factory = RequestTraceFactory::new(RequestTraceOptions {
                 request_log_enabled: true,
+                request_log_hash_salt: Some("test-salt".to_string()),
                 local_output_dir: Some(tmp.clone()),
                 request_log_batch_size: 2,
                 ..Default::default()
@@ -3195,12 +3128,51 @@ mod tests {
     }
 
     #[test]
+    fn b10_request_log_enforces_minimum_block_size() {
+        let tokens = [7; MIN_REQUEST_LOG_BLOCK_SIZE * 2];
+        for (configured, expected) in [(0, 16), (1, 16), (15, 16), (16, 16), (32, 32)] {
+            for enable_at_startup in [false, true] {
+                let options = logged(RequestTraceOptions {
+                    block_size: configured,
+                    ..Default::default()
+                });
+                let output_dir = options.local_output_dir.clone().unwrap();
+                let factory = RequestTraceFactory::new(RequestTraceOptions {
+                    request_log_enabled: enable_at_startup,
+                    ..options.clone()
+                })
+                .unwrap();
+                if !enable_at_startup {
+                    factory
+                        .configure_request_log(&RequestTraceOptions {
+                            block_size: DEFAULT_BLOCK_SIZE,
+                            ..options
+                        })
+                        .unwrap();
+                }
+                assert!(factory.request_log_enabled());
+                let mut trace = factory.new_trace(&tokens, None, vec![], None);
+                trace.success();
+                assert_eq!(trace.build_log_entry(false).block_size, expected);
+                assert_eq!(trace.total_hashes().len(), tokens.len() / expected);
+                drop(trace);
+                drop(factory);
+                fs::remove_dir_all(output_dir).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn configure_request_log_toggles_logging_without_resetting_counters() {
         let tmp = std::env::temp_dir().join(format!(
             "pm-core-toggle-test-{}",
             unix_ms(SystemTime::now())
         ));
-        let factory = RequestTraceFactory::new(RequestTraceOptions::default()).unwrap();
+        let factory = RequestTraceFactory::new(RequestTraceOptions {
+            request_log_hash_salt: Some("test-salt".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
         let rows = &factory.recorder.counters.rows_persisted;
         let tokens: Vec<u32> = (0..130).collect();
         let trace = || factory.new_trace(&tokens, None, vec![], None);
@@ -3271,7 +3243,11 @@ mod tests {
         let _server = thread::spawn(move || {
             let _held: Vec<_> = listener.incoming().take(8).collect();
         });
-        let factory = RequestTraceFactory::new(RequestTraceOptions::default()).unwrap();
+        let factory = RequestTraceFactory::new(RequestTraceOptions {
+            request_log_hash_salt: Some("test-salt".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
         factory
             .configure_request_log(&RequestTraceOptions {
                 request_log_enabled: true,
@@ -3311,7 +3287,11 @@ mod tests {
             "pm-core-last-worker-test-{}",
             unix_ms(SystemTime::now())
         ));
-        let factory = RequestTraceFactory::new(RequestTraceOptions::default()).unwrap();
+        let factory = RequestTraceFactory::new(RequestTraceOptions {
+            request_log_hash_salt: Some("test-salt".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
         let rows = &factory.recorder.counters.rows_persisted;
         factory
             .configure_request_log(&RequestTraceOptions {
@@ -3406,6 +3386,7 @@ mod tests {
             {
                 let factory = RequestTraceFactory::new(RequestTraceOptions {
                     request_log_enabled: true,
+                    request_log_hash_salt: Some("test-salt".to_string()),
                     local_output_dir: Some(tmp),
                     request_log_batch_size: 2,
                     ..Default::default()
@@ -3431,6 +3412,7 @@ mod tests {
     fn request_trace_s3_config_builds_without_network_io() {
         let factory = RequestTraceFactory::new(RequestTraceOptions {
             request_log_enabled: true,
+            request_log_hash_salt: Some("test-salt".to_string()),
             local_output_dir: None,
             s3_config: Some(S3SinkConfig {
                 bucket: "example-bucket".to_string(),
@@ -3450,6 +3432,7 @@ mod tests {
     fn request_trace_rejects_invalid_s3_proxy_url() {
         let factory = RequestTraceFactory::new(RequestTraceOptions {
             request_log_enabled: true,
+            request_log_hash_salt: Some("test-salt".to_string()),
             local_output_dir: None,
             s3_config: Some(S3SinkConfig {
                 bucket: "example-bucket".to_string(),
@@ -3530,16 +3513,10 @@ mod tests {
     fn request_metrics_factory_tracks_ttft_and_kv_ratio() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[100, 101, 102, 103, 104], Some(2), true, None);
         req.success();
@@ -3578,16 +3555,11 @@ mod tests {
     fn request_metrics_feature_presence_series_overlap() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::TOOLS | RequestFeatures::IMAGE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                features: RequestFeatures::TOOLS | RequestFeatures::IMAGE,
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[100, 101, 102], Some(2), true, None);
         req.record_tokens(&[103, 104], None, true, None);
@@ -3680,16 +3652,10 @@ mod tests {
     fn request_metrics_none_feature_series_records_for_plain_requests() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[100, 101, 102, 103, 104], Some(2), true, None);
         req.success();
@@ -3722,16 +3688,10 @@ mod tests {
     fn request_metrics_factory_tracks_lifetime_totals() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11], Some(2), true, None);
         req.record_tokens(&[12], None, true, None);
@@ -3765,16 +3725,10 @@ mod tests {
     fn inflight_snapshot_tracks_current_request_and_tokens() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         let snapshot = factory.snapshot();
         assert_eq!(snapshot.totals.current_inflight_requests, 1);
@@ -3798,16 +3752,10 @@ mod tests {
     fn first_to_fifth_inflight_tracks_current_request_and_input_tokens() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
 
         let snapshot = factory.snapshot();
@@ -3874,16 +3822,10 @@ mod tests {
     fn first_to_fifth_inflight_clears_on_cancel() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10], Some(2), true, None);
         req.cancel();
@@ -3908,16 +3850,10 @@ mod tests {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         {
             let mut req = factory
-                .new_request_labeled(
-                    Some(&[1, 2, 3, 4]),
-                    4,
-                    RequestFeatures::NONE,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
+                .new_request(RequestOptions {
+                    input_token_ids: Some(&[1, 2, 3, 4]),
+                    ..Default::default()
+                })
                 .unwrap();
             req.record_tokens(&[10], Some(2), true, None);
         }
@@ -3941,16 +3877,10 @@ mod tests {
     fn first_to_fifth_inflight_single_batch_five_tokens_is_not_current() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12, 13, 14], Some(2), true, None);
 
@@ -3974,16 +3904,10 @@ mod tests {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         {
             let _req = factory
-                .new_request_labeled(
-                    Some(&[1, 2, 3, 4]),
-                    4,
-                    RequestFeatures::NONE,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
+                .new_request(RequestOptions {
+                    input_token_ids: Some(&[1, 2, 3, 4]),
+                    ..Default::default()
+                })
                 .unwrap();
         }
 
@@ -4006,16 +3930,10 @@ mod tests {
     fn cancellation_before_20_tokens_tracks_pre_20_bucket() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         req.cancel();
@@ -4197,20 +4115,12 @@ mod tests {
         .unwrap();
 
         let overridden = factory
-            .new_request_labeled(
-                None,
-                0,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                Some("per-request-org"),
-            )
+            .new_request(RequestOptions {
+                org_id: Some("per-request-org"),
+                ..Default::default()
+            })
             .unwrap();
-        let fallback = factory
-            .new_request_labeled(None, 0, RequestFeatures::NONE, None, None, None, None, None)
-            .unwrap();
+        let fallback = factory.new_request(RequestOptions::default()).unwrap();
 
         let overridden_entry = overridden.trace.build_log_entry(false);
         let fallback_entry = fallback.trace.build_log_entry(false);
@@ -4242,16 +4152,11 @@ mod tests {
         for req_idx in 0..requests {
             let input = (0..256u32).collect::<Vec<_>>();
             let mut req = factory
-                .new_request_labeled(
-                    Some(input.as_slice()),
-                    input.len(),
-                    RequestFeatures::TOOLS,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
+                .new_request(RequestOptions {
+                    input_token_ids: Some(input.as_slice()),
+                    features: RequestFeatures::TOOLS,
+                    ..Default::default()
+                })
                 .unwrap();
 
             let mut next_token = (req_idx as u32) * 10_000;
@@ -4325,16 +4230,13 @@ mod tests {
             for req_idx in 0..requests {
                 let input = (0..256u32).collect::<Vec<_>>();
                 let mut req = factory
-                    .new_request_labeled(
-                        Some(input.as_slice()),
-                        input.len(),
-                        RequestFeatures::TOOLS,
-                        None,
-                        None,
-                        tier,
-                        rank,
-                        None,
-                    )
+                    .new_request(RequestOptions {
+                        input_token_ids: Some(input.as_slice()),
+                        features: RequestFeatures::TOOLS,
+                        service_tier: tier,
+                        dp_rank: rank,
+                        ..Default::default()
+                    })
                     .unwrap();
 
                 let mut next_token = (req_idx as u32) * 10_000;
@@ -4950,16 +4852,11 @@ mod tests {
     fn service_tier_fast_produces_tier_labeled_all_series() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                Some(ServiceTier::Fast),
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                service_tier: Some(ServiceTier::Fast),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         // Sleep so ITL (inter-token latency) is recorded as a non-zero value.
@@ -5067,16 +4964,10 @@ mod tests {
     fn service_tier_none_produces_no_tier_labeled_series() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         req.success();
@@ -5097,16 +4988,11 @@ mod tests {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         // Only the Fast tier is used; Priority/Default/Flex must never appear.
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                Some(ServiceTier::Fast),
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                service_tier: Some(ServiceTier::Fast),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         req.success();
@@ -5134,16 +5020,11 @@ mod tests {
     fn dp_rank_only_produces_rank_labeled_series() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                Some(3),
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                dp_rank: Some(3),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -5231,16 +5112,12 @@ mod tests {
     fn dp_rank_and_service_tier_produce_independent_series() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                Some(ServiceTier::Priority),
-                Some(7),
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                service_tier: Some(ServiceTier::Priority),
+                dp_rank: Some(7),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         req.success();
@@ -5304,16 +5181,11 @@ mod tests {
         // 31 is the last valid rank; 32 and 33 normalize to None.
         for rank in [32u8, 33] {
             let mut req = factory
-                .new_request_labeled(
-                    Some(&[1, 2, 3, 4]),
-                    4,
-                    RequestFeatures::NONE,
-                    None,
-                    None,
-                    None,
-                    Some(rank),
-                    None,
-                )
+                .new_request(RequestOptions {
+                    input_token_ids: Some(&[1, 2, 3, 4]),
+                    dp_rank: Some(rank),
+                    ..Default::default()
+                })
                 .unwrap();
             req.record_tokens(&[10, 11], Some(2), true, None);
             req.success();
@@ -5332,16 +5204,11 @@ mod tests {
     fn dp_rank_max_valid_creates_series() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                Some(31),
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                dp_rank: Some(31),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11], Some(2), true, None);
         req.success();
@@ -5362,16 +5229,12 @@ mod tests {
     fn dp_rank_invalid_with_tier_still_creates_tier_series() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                Some(ServiceTier::Priority),
-                Some(33),
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                service_tier: Some(ServiceTier::Priority),
+                dp_rank: Some(33),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11], Some(2), true, None);
         req.success();
@@ -5401,16 +5264,10 @@ mod tests {
     fn dp_rank_none_produces_no_rank_labeled_series() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         req.success();
@@ -5429,16 +5286,11 @@ mod tests {
     fn dp_rank_unused_ranks_never_appear() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions::default()).unwrap();
         let mut req = factory
-            .new_request_labeled(
-                Some(&[1, 2, 3, 4]),
-                4,
-                RequestFeatures::NONE,
-                None,
-                None,
-                None,
-                Some(0),
-                None,
-            )
+            .new_request(RequestOptions {
+                input_token_ids: Some(&[1, 2, 3, 4]),
+                dp_rank: Some(0),
+                ..Default::default()
+            })
             .unwrap();
         req.record_tokens(&[10, 11, 12], Some(2), true, None);
         req.success();
@@ -5498,16 +5350,12 @@ mod tests {
                         let rank = Some((tid as u8 + i as u8) % 32);
                         let input = (0..16u32).collect::<Vec<_>>();
                         let mut req = factory
-                            .new_request_labeled(
-                                Some(input.as_slice()),
-                                input.len(),
-                                RequestFeatures::NONE,
-                                None,
-                                None,
-                                tier,
-                                rank,
-                                None,
-                            )
+                            .new_request(RequestOptions {
+                                input_token_ids: Some(input.as_slice()),
+                                service_tier: tier,
+                                dp_rank: rank,
+                                ..Default::default()
+                            })
                             .unwrap();
                         req.record_tokens(&[10, 11, 12, 13, 14], Some(4), true, None);
                         req.record_tokens(&[15, 16], None, true, None);
@@ -5588,6 +5436,7 @@ mod tests {
             let factory = RequestMetricsFactory::new(RequestMetricsOptions {
                 trace: RequestTraceOptions {
                     request_log_enabled: true,
+                    request_log_hash_salt: Some("test-salt".to_string()),
                     local_output_dir: Some(tmp.clone()),
                     request_log_batch_size: 1,
                     ..Default::default()
@@ -5597,16 +5446,11 @@ mod tests {
             .unwrap();
             let new_request = |input_tokens: usize, b10_id: Option<&str>| {
                 factory
-                    .new_request_labeled(
-                        None,
-                        input_tokens,
-                        RequestFeatures::NONE,
-                        None,
-                        b10_id,
-                        None,
-                        None,
-                        None,
-                    )
+                    .new_request(RequestOptions {
+                        input_token_count: input_tokens,
+                        b10_request_id: b10_id,
+                        ..Default::default()
+                    })
                     .unwrap()
             };
 
@@ -5756,7 +5600,7 @@ mod tests {
     }
 
     #[test]
-    fn new_request_labeled_trace_matches_new_trace_and_new_trace_with_count() {
+    fn new_request_trace_matches_new_trace_and_new_trace_with_count() {
         let factory = RequestMetricsFactory::new(RequestMetricsOptions {
             trace: logged(RequestTraceOptions {
                 request_log_hash_salt: Some("salt".to_string()),
@@ -5771,16 +5615,14 @@ mod tests {
         let output: Vec<u32> = (1000..1100).collect();
 
         let mut labeled = factory
-            .new_request_labeled(
-                Some(&input),
-                0, // ignored when ids are given
+            .new_request(RequestOptions {
+                input_token_ids: Some(&input),
+                input_token_count: 1, // The supplied slice determines the count.
                 features,
-                Some("session"),
-                None,
-                Some(ServiceTier::Fast),
-                None,
-                None,
-            )
+                provided_session_id: Some("session"),
+                service_tier: Some(ServiceTier::Fast),
+                ..Default::default()
+            })
             .unwrap();
         let mut direct = factory.trace_factory.new_trace(
             &input,
@@ -5796,7 +5638,12 @@ mod tests {
         assert_eq!(comparable_entry(&labeled.trace), comparable_entry(&direct));
 
         let counted = factory
-            .new_request_labeled(None, 150, features, Some("session"), None, None, None, None)
+            .new_request(RequestOptions {
+                input_token_count: 150,
+                features,
+                provided_session_id: Some("session"),
+                ..Default::default()
+            })
             .unwrap();
         let direct_count = factory.trace_factory.new_trace_with_count(
             150,

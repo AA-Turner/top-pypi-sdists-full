@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.t_retry_spec import TRetrySpec
     from ..models.t_timeout_spec import TTimeoutSpec
 
 
@@ -21,11 +22,13 @@ class TExecuteSpec:
     Attributes:
         concurrency (int | None | Unset):
         intercept_signals (bool | Unset):
+        retry (TRetrySpec | Unset):
         timeout (None | TTimeoutSpec | Unset):
     """
 
     concurrency: int | None | Unset = UNSET
     intercept_signals: bool | Unset = UNSET
+    retry: TRetrySpec | Unset = UNSET
     timeout: None | TTimeoutSpec | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -39,6 +42,10 @@ class TExecuteSpec:
             concurrency = self.concurrency
 
         intercept_signals = self.intercept_signals
+
+        retry: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.retry, Unset):
+            retry = self.retry.to_dict()
 
         timeout: dict[str, Any] | None | Unset
         if isinstance(self.timeout, Unset):
@@ -55,6 +62,8 @@ class TExecuteSpec:
             field_dict["concurrency"] = concurrency
         if intercept_signals is not UNSET:
             field_dict["intercept_signals"] = intercept_signals
+        if retry is not UNSET:
+            field_dict["retry"] = retry
         if timeout is not UNSET:
             field_dict["timeout"] = timeout
 
@@ -62,6 +71,7 @@ class TExecuteSpec:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.t_retry_spec import TRetrySpec  # noqa: PLC0415
         from ..models.t_timeout_spec import TTimeoutSpec  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -76,6 +86,13 @@ class TExecuteSpec:
         concurrency = _parse_concurrency(d.pop("concurrency", UNSET))
 
         intercept_signals = d.pop("intercept_signals", UNSET)
+
+        _retry = d.pop("retry", UNSET)
+        retry: TRetrySpec | Unset
+        if isinstance(_retry, Unset):
+            retry = UNSET
+        else:
+            retry = TRetrySpec.from_dict(_retry)
 
         def _parse_timeout(data: object) -> None | TTimeoutSpec | Unset:
             if data is None:
@@ -97,6 +114,7 @@ class TExecuteSpec:
         t_execute_spec = cls(
             concurrency=concurrency,
             intercept_signals=intercept_signals,
+            retry=retry,
             timeout=timeout,
         )
 

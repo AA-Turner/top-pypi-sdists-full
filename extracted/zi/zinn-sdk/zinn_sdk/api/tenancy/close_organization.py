@@ -87,9 +87,11 @@ def sync_detailed(
     renewal off on every one of the org's own subscriptions** and cancels any PayPal agreement, so a
     closed organization is never charged again: each paid period runs out and the subscription expires,
     with no refund or proration. Its still-active trials are **cancelled** (`trials_canceled`), so a
-    closed organization is never counted as trialling. Its DNS zone records are deleted
-    (`dns_zones_deleted`). Requires `org.delete` **on that org** — held by the customer `owner` and by
-    `super_admin`, so this is a customer's own decision as well as a staff one.
+    closed organization is never counted as trialling. Its unpaid orders are **cancelled**
+    (`orders_canceled`) and its open baskets **abandoned** (`carts_abandoned`), so nothing is left to
+    pay or to be reminded about. Its DNS zone records are deleted (`dns_zones_deleted`). Requires
+    `org.delete` **on that org** — held by the customer `owner` and by `super_admin`, so this is a
+    customer's own decision as well as a staff one.
 
     ⛔ **An org that owes money is suspended, never torn down** (D-W15-13): the balance check runs first,
     performs the suspension itself, and answers **409**. Closing is not a route out of an unpaid
@@ -134,9 +136,11 @@ def sync(
     renewal off on every one of the org's own subscriptions** and cancels any PayPal agreement, so a
     closed organization is never charged again: each paid period runs out and the subscription expires,
     with no refund or proration. Its still-active trials are **cancelled** (`trials_canceled`), so a
-    closed organization is never counted as trialling. Its DNS zone records are deleted
-    (`dns_zones_deleted`). Requires `org.delete` **on that org** — held by the customer `owner` and by
-    `super_admin`, so this is a customer's own decision as well as a staff one.
+    closed organization is never counted as trialling. Its unpaid orders are **cancelled**
+    (`orders_canceled`) and its open baskets **abandoned** (`carts_abandoned`), so nothing is left to
+    pay or to be reminded about. Its DNS zone records are deleted (`dns_zones_deleted`). Requires
+    `org.delete` **on that org** — held by the customer `owner` and by `super_admin`, so this is a
+    customer's own decision as well as a staff one.
 
     ⛔ **An org that owes money is suspended, never torn down** (D-W15-13): the balance check runs first,
     performs the suspension itself, and answers **409**. Closing is not a route out of an unpaid
@@ -176,9 +180,11 @@ async def asyncio_detailed(
     renewal off on every one of the org's own subscriptions** and cancels any PayPal agreement, so a
     closed organization is never charged again: each paid period runs out and the subscription expires,
     with no refund or proration. Its still-active trials are **cancelled** (`trials_canceled`), so a
-    closed organization is never counted as trialling. Its DNS zone records are deleted
-    (`dns_zones_deleted`). Requires `org.delete` **on that org** — held by the customer `owner` and by
-    `super_admin`, so this is a customer's own decision as well as a staff one.
+    closed organization is never counted as trialling. Its unpaid orders are **cancelled**
+    (`orders_canceled`) and its open baskets **abandoned** (`carts_abandoned`), so nothing is left to
+    pay or to be reminded about. Its DNS zone records are deleted (`dns_zones_deleted`). Requires
+    `org.delete` **on that org** — held by the customer `owner` and by `super_admin`, so this is a
+    customer's own decision as well as a staff one.
 
     ⛔ **An org that owes money is suspended, never torn down** (D-W15-13): the balance check runs first,
     performs the suspension itself, and answers **409**. Closing is not a route out of an unpaid
@@ -221,9 +227,11 @@ async def asyncio(
     renewal off on every one of the org's own subscriptions** and cancels any PayPal agreement, so a
     closed organization is never charged again: each paid period runs out and the subscription expires,
     with no refund or proration. Its still-active trials are **cancelled** (`trials_canceled`), so a
-    closed organization is never counted as trialling. Its DNS zone records are deleted
-    (`dns_zones_deleted`). Requires `org.delete` **on that org** — held by the customer `owner` and by
-    `super_admin`, so this is a customer's own decision as well as a staff one.
+    closed organization is never counted as trialling. Its unpaid orders are **cancelled**
+    (`orders_canceled`) and its open baskets **abandoned** (`carts_abandoned`), so nothing is left to
+    pay or to be reminded about. Its DNS zone records are deleted (`dns_zones_deleted`). Requires
+    `org.delete` **on that org** — held by the customer `owner` and by `super_admin`, so this is a
+    customer's own decision as well as a staff one.
 
     ⛔ **An org that owes money is suspended, never torn down** (D-W15-13): the balance check runs first,
     performs the suspension itself, and answers **409**. Closing is not a route out of an unpaid

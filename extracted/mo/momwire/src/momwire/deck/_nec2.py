@@ -200,6 +200,11 @@ def _directive(text: str, keyword: str) -> int | None:
     return None
 
 
+def _is_finite_ground(ground: object) -> bool:
+    """True for a ``GN 2`` Sommerfeld ground, the one with a lower medium."""
+    return isinstance(ground, tuple) and ground[0] == "finite"
+
+
 def _crossing_junction_at(wires, point, tol: float) -> bool:
     """True when the in-plane wire end at ``point`` is a crossing junction.
 
@@ -1472,21 +1477,69 @@ class _Nec2Parser:
                 g is not None and g.environment.ground is not None for g in groups
             ) or (not groups and self._ground is not None)
             if grounded:
+                buried = any(
+                    min(float(w.p1[2]), float(w.p2[2])) < -_SMIN * (w.length / w.n_seg)
+                    for w in structure.wires
+                )
                 for w in structure.wires:
                     tol = _SMIN * (w.length / w.n_seg)
-                    for p in (w.p1, w.p2):
-                        if abs(float(p[2])) <= tol and not _crossing_junction_at(
+                    for p, other in ((w.p1, w.p2), (w.p2, w.p1)):
+                        if abs(float(p[2])) > tol or _crossing_junction_at(
                             structure.wires, p, tol
                         ):
+                            continue
+                        if float(other[2]) < -tol:
+                            # momwire#2222: the end of a BURIED wire, not a
+                            # contact.  Free, the solver reads it as ending
+                            # in the soil (`_medium_spec.soil_free_ends`);
+                            # joined to other buried wires, the solver's own
+                            # refusal names it.
+                            continue
+                        if buried:
+                            # Never "write GE 1" here: GE 1 is refused for a
+                            # deck with buried wires (momwire#2210).
                             raise DeckError(
-                                f"GE -1 declares the ground plane without the "
-                                f"ground-contact current expansion, and wire "
-                                f"{w.tag}'s end stands in the plane "
-                                f"(z = {float(p[2]):g}); this engine serves "
-                                f"the interpolated (GE 1) contact only — "
-                                f"write GE 1, or lift the wire clear of the "
-                                f"plane"
+                                f"wire {w.tag}'s end stands in the ground "
+                                f"plane (z = {float(p[2]):g}) on a deck with "
+                                f"buried wires, and nothing below continues "
+                                f"it: a contact beside buried wires is not "
+                                f"served.  Join it to a buried wire at that "
+                                f"point (a crossing junction, served under "
+                                f"GE -1), or lift it clear of the plane"
                             )
+                        raise DeckError(
+                            f"GE -1 declares the ground plane without the "
+                            f"ground-contact current expansion, and wire "
+                            f"{w.tag}'s end stands in the plane "
+                            f"(z = {float(p[2]):g}); this engine serves "
+                            f"the interpolated (GE 1) contact only — "
+                            f"write GE 1, or lift the wire clear of the "
+                            f"plane"
+                        )
+        # momwire#2210: GE -1 is also the card a structure with buried wires
+        # is written with (above).  Under GE 0 or GE 1 a wire below a
+        # SOMMERFELD interface would be served with GE -1's meaning, so the
+        # deck is refused by name.  The other grounds have their own refusal
+        # for a buried wire.
+        if not structure.ground_plane_flag or structure.ground_plane_interpolates:
+            finite = any(
+                g is not None and _is_finite_ground(g.environment.ground)
+                for g in groups
+            ) or (not groups and _is_finite_ground(self._ground))
+            if finite:
+                for w in structure.wires:
+                    tol = _SMIN * (w.length / w.n_seg)
+                    zmin = min(float(w.p1[2]), float(w.p2[2]))
+                    if zmin < -tol:
+                        ge = "1" if structure.ground_plane_interpolates else "0"
+                        raise DeckError(
+                            f"wire {w.tag} runs below the ground plane (min z = "
+                            f"{zmin:g} m) on a deck whose GE card says GE {ge}; "
+                            f"GE {ge} declares a structure on or above the "
+                            f"ground, and a structure with buried wires is "
+                            f"written with GE -1 - write GE -1, or raise the "
+                            f"wire to the surface"
+                        )
         return DeckModel(
             wires=wires,
             feeds=feeds,

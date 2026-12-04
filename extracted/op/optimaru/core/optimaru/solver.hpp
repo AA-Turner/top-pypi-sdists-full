@@ -209,9 +209,16 @@ public:
         auto stop = std::make_shared<std::atomic<bool>>(false);
         std::mutex failure_mutex;
         std::exception_ptr first_failure;
+#ifdef OPTIMARU_EXT_RUN
+        // The extension's view of this run (settings.hpp, extension point).
+        ext::StartGroup ext_starts(config_.run.extension, starts);
+#endif
         run_worker_threads(
                 starts, *stop,
                 [this, &copies, &scores, &objectives, &stop, &failure_mutex,
+#ifdef OPTIMARU_EXT_RUN
+                 &ext_starts,
+#endif
                  &first_failure](int i) {
                     try {
                         Settings thread_config = config_;
@@ -219,6 +226,9 @@ public:
                         thread_config.run.parallel_starts = 1;
                         if (i != 0)
                             thread_config.run.on_new_best = nullptr;  // only thread 0 reports
+#ifdef OPTIMARU_EXT_RUN
+                        ext_starts.enter(thread_config.run.extension, i);
+#endif
                         Solver thread_solver(std::move(thread_config));
                         if (acceptor_factory_)
                             thread_solver.set_acceptor_factory(acceptor_factory_);
@@ -228,8 +238,14 @@ public:
                         thread_solver.share_stop_flag(stop_requested_);
                         thread_solver.run_stop_ = stop;
                         scores[i] = thread_solver.solve(copies[i], *objectives[i]);
+#ifdef OPTIMARU_EXT_RUN
+                        ext_starts.leave(i);
+#endif
                         if (scores[i] >= config_.stop.target_score) stop->store(true);
                     } catch (...) {
+#ifdef OPTIMARU_EXT_RUN
+                        ext_starts.leave(i);
+#endif
                         {
                             std::lock_guard<std::mutex> lock(failure_mutex);
                             if (!first_failure) first_failure = std::current_exception();
@@ -264,6 +280,11 @@ private:
     // the best solution found in place and returns its score.
     Score run(Editor<Solution>& editor, StopCondition& stop) {
         Solution& solution = editor.solution();
+#ifdef OPTIMARU_EXT_RUN
+        // The extension's look at this search (settings.hpp, extension
+        // point), made before any early return so that it sees every end.
+        ext::StepHook<Snapshot> ext_hook(config_.run.extension);
+#endif
         if constexpr (Traits::shape == Shape::Assignment) {
             if (Traits::entity_count(solution) == 0 || Traits::value_count(solution) == 0) {
                 return editor.score();
@@ -351,6 +372,34 @@ private:
         // How it solves, 3: the stop condition, at the head of every step.
         while (!stop.should_stop(step, best_score, force_time_check)) {
             force_time_check = false;
+#ifdef OPTIMARU_EXT_RUN
+            // At the head of a step the extension may hand the search a
+            // better best (ext::StepHook::exchange, which may pause the search
+            // until `interrupted`): the search then goes on from it as from a
+            // new best of its own, with a fresh acceptor.
+            if (ext_hook.due(step)) {
+                const auto paused = StopClock::now();
+                const bool replaced =
+                        ext_hook.exchange(best, best_score, [&stop] { return stop.interrupted(); });
+                stop.pause(StopClock::now() - paused);
+                if (replaced) {
+                    Snapshot::restore(editor, best);
+                    // restore() writes past the editor's list hooks.
+                    if constexpr (Traits::shape == Shape::Sequence) index.build(solution);
+                    current_score = editor.score();
+                    best_score = current_score;
+                    acceptor = stages.enabled() ? stages.acceptor(current_score)
+                                                : new_acceptor(current_score);
+                    stop.on_improvement(step);
+                    stages.on_new_best(stop.progress());
+                    steps_since_best_or_lns = 0;
+                    lns_trigger = trigger.unimproved_step_trigger;
+                    last_best_step = step;
+                    if (config_.run.on_new_best) config_.run.on_new_best(step, best_score);
+                }
+                force_time_check = true;
+            }
+#endif
             std::int64_t patience = std::max(lns_trigger, 8 * ema_best_gap);
             // A stage has converged only when a whole history has gone by
             // without an improving move.
@@ -487,6 +536,9 @@ private:
             if (current_score > best_score) {
                 best_score = current_score;
                 Snapshot::capture(best, solution);  // reuses the snapshot's storage
+#ifdef OPTIMARU_EXT_RUN
+                ext_hook.on_new_best();
+#endif
                 stop.on_improvement(step);
                 stages.on_new_best(stop.progress());
                 steps_since_best_or_lns = 0;
@@ -507,6 +559,9 @@ private:
         }
 
         Snapshot::restore(editor, best);
+#ifdef OPTIMARU_EXT_RUN
+        ext_hook.finish(best, best_score);
+#endif
         return best_score;
     }
 

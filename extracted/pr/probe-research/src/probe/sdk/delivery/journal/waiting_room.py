@@ -295,10 +295,10 @@ class WaitingRoomMixin:
     def _dead_letter_waiting(
         self, op_id: str, op: dict | None, message: str, *, reason: str, exc: BaseException | None = None
     ) -> None:
-        """Refuse a waiting upload as the sync path refuses one: with the reason, nothing sent.
-        Its copy goes: a retry has nothing scanned to deliver (fails again, never sends unscanned
-        bytes). Recorded as every dead letter is (`make_dead_letter`), and counted by the next
-        drain's report (D1)."""
+        """Refuse a waiting upload as the sync path refuses one: with the reason, nothing sent. Its copy goes only
+        for a credential found in it; any other failure keeps the bytes as the letter's staged blob, the only copy,
+        so `probe outbox retry` sends them (App-WR). Recorded as every dead letter is (`make_dead_letter`), and
+        counted by the next drain's report (D1)."""
         record_path, prepared, data, lock = self._waiting_paths(op_id)
         if op is None:
             # Keep whatever attribution survives: a run-scoped close checks its run's dead
@@ -311,10 +311,20 @@ class WaitingRoomMixin:
                 op = None
         if op is None:
             op = {**self._base_op("upload", None), "op_id": op_id, "upload": {"staged": True}}
-        op["last_error"] = f"{message}; nothing was sent -- log the artifact again"
+        is_kept = not isinstance(exc, CredentialBlocked) and data.exists()
+        if is_kept:
+            # Hashed again by the drain: the record's digest may name the cleaned bytes, not these.
+            op["upload"] = {**(op.get("upload") or {}), "staged": True, "blob": None}
+        retry = "its bytes are kept: `probe outbox retry` sends them" if is_kept else "log the artifact again"
+        op["last_error"] = f"{message}; nothing was sent -- {retry}"
         op["attempts"] = int(op.get("attempts") or 0) + 1
         name = op.get("queue_filename") or self._op_filename(op_id)
         with file_lock(self.append_lock):
+            if is_kept:
+                # Before the letter naming it, as `append_upload` publishes a blob before its op.
+                self.blobs_dir.mkdir(parents=True, exist_ok=True)
+                os.replace(data, self.blobs_dir / f"incoming-{op['op_id']}")
+                fsync_directory(self.blobs_dir)
             write_text_atomic(self.failed_dir / name, json.dumps(op, indent=2) + "\n", mode=0o600)
             record_path.unlink(missing_ok=True)
             prepared.unlink(missing_ok=True)

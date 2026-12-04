@@ -502,11 +502,17 @@ def generate_group_data_module_automodule(groups: Iterable[Group]) -> str:
 def generate_extra_platforms_automodule() -> str:
     """Generate the extra_platforms automodule directive, without its callables.
 
-    Every function and class exported at the root of the package is documented on
-    a dedicated page: detection functions in detection.md, group operations in
-    groups.md, {func}`~extra_platforms.shell_from_path` in shells.md, and the
-    classes in trait.md and groups.md. This automodule renders the data alone:
-    the traits, the groups and their collections.
+    Every function, class and type alias exported at the root of the package is
+    documented on a dedicated page: detection functions in detection.md, group
+    operations and their `NestedReferences` type in groups.md,
+    {func}`~extra_platforms.shell_from_path` in shells.md, and the classes in
+    trait.md and groups.md.
+
+    This automodule renders the package docstring and no member. The directive
+    excludes the callables. Autodoc skips the other members by itself: it renders
+    a module variable only where that module gives it an attribute docstring. The
+    package imports its traits, groups, collections and type alias, so none of
+    them has one there.
 
     Uses ``{eval-rst}`` for the same reason as {func}`generate_sphinx_directives`.
     """

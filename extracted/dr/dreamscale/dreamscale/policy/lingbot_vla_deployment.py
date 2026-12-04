@@ -14,9 +14,9 @@ from dreamscale_core.lingbot_vla_deploy import (
     HORIZON,
     LINGBOT_VLA_BASE_MODEL,
     MAX_HORIZON,
-    MAX_TRAINED_RTC_DELAY,
-    MODEL_WIDTH,
+        MODEL_WIDTH,
     ROLES,
+    RTC,
     TRAINED_RTC_CONTRACT,
     XARM7_CAMERAS,
     XARM7_PRESET,
@@ -95,7 +95,7 @@ class LingbotVlaSessionDeployment:
                 raise wrong_wire("LingBot-VLA", "Bimanual xArm 7")
         trained = data.get("trained_rtc_max_delay")
         check_rtc("LingBot-VLA", result.rtc_method, result.rtc_max_delay, {
-            "trained": min(trained, MAX_TRAINED_RTC_DELAY, result.action_horizon - 1),
+            "trained": min(trained, RTC.delay_max, result.action_horizon - 1),
         } if type(trained) is int else {})
         return result
 

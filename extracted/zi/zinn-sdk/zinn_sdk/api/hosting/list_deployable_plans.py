@@ -14,6 +14,7 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -22,6 +23,8 @@ def _get_kwargs(
     if not isinstance(org_id, Unset):
         json_org_id = str(org_id)
     params["org_id"] = json_org_id
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -73,6 +76,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | ListDeployablePlansResponse200]:
     """The plans this organization can deploy a site into right now.
 
@@ -100,6 +104,7 @@ def sync_detailed(
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -111,6 +116,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         org_id=org_id,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -124,6 +130,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | ListDeployablePlansResponse200 | None:
     """The plans this organization can deploy a site into right now.
 
@@ -151,6 +158,7 @@ def sync(
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,6 +171,7 @@ def sync(
     return sync_detailed(
         client=client,
         org_id=org_id,
+        locale=locale,
     ).parsed
 
 
@@ -170,6 +179,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | ListDeployablePlansResponse200]:
     """The plans this organization can deploy a site into right now.
 
@@ -197,6 +207,7 @@ async def asyncio_detailed(
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -208,6 +219,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         org_id=org_id,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -219,6 +231,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | ListDeployablePlansResponse200 | None:
     """The plans this organization can deploy a site into right now.
 
@@ -246,6 +259,7 @@ async def asyncio(
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -259,5 +273,6 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             org_id=org_id,
+            locale=locale,
         )
     ).parsed

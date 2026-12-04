@@ -134,7 +134,7 @@ class RunRCInstancesRequest(DaraModel):
         self.key_pair_name = key_pair_name
         # The network-related properties.
         self.network_options = network_options
-        # The password of the instance account. The password must be 8 to 30 characters in length and must contain at least three of the following character types: uppercase letters, lowercase letters, digits, and special characters. Special characters include: `()~!@#$%^&*-_+=|{}[]:;\\"<>,.?/`.
+        # The password of the instance account. The password must be 8 to 30 characters in length and must contain at least three of the following character types: uppercase letters, lowercase letters, digits, and special characters. Special characters include: `()~!@#$%^&*-_+=|{}[]:;\"<>,.?/`.
         self.password = password
         # Specifies whether to use the password preset in the image. If you specify this parameter, you must leave the Password parameter empty and ensure that the image has a preset password. Default value: false.
         self.password_inherit = password_inherit
@@ -186,8 +186,8 @@ class RunRCInstancesRequest(DaraModel):
         # Do not pass confidential information such as passwords and private keys in plaintext. If you must pass such information, encrypt the information, encode the characters in Base64, and then pass it. Perform decryption inside the instance before use. The following example shows how to transform a script to a Base64 string:
         # 
         # ```
-        # echo -n \\"#!/bin/sh
-        # echo "Hello World"\\" | base64 -w 0
+        # echo -n \"#!/bin/sh
+        # echo "Hello World"\" | base64 -w 0
         # ```
         self.user_data = user_data
         # Specifies whether the user data is encoded in Base64.

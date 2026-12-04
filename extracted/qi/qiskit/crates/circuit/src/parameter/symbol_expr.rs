@@ -360,6 +360,21 @@ pub enum UnaryOp {
     Conj,
 }
 
+impl UnaryOp {
+    fn is_odd(&self) -> bool {
+        match self {
+            Self::Neg
+            | Self::Sin
+            | Self::Tan
+            | Self::Atan
+            | Self::Asin
+            | Self::Sign
+            | Self::Conj => true,
+            Self::Cos | Self::Acos | Self::Log | Self::Abs | Self::Exp => false,
+        }
+    }
+}
+
 /// definition of binary operations
 #[derive(Debug, Clone, PartialEq)]
 pub enum BinaryOp {
@@ -386,17 +401,11 @@ fn _add(lhs: SymbolExpr, rhs: SymbolExpr) -> SymbolExpr {
                 rhs: Arc::new(_neg(rhs)),
             },
         }
-    } else if matches!(lhs, SymbolExpr::Value(_)) || !matches!(rhs, SymbolExpr::Value(_)) {
+    } else {
         SymbolExpr::Binary {
             op: BinaryOp::Add,
             lhs: Arc::new(lhs),
             rhs: Arc::new(rhs),
-        }
-    } else {
-        SymbolExpr::Binary {
-            op: BinaryOp::Add,
-            lhs: Arc::new(rhs),
-            rhs: Arc::new(lhs),
         }
     }
 }
@@ -1447,6 +1456,7 @@ impl SymbolExpr {
                         expr: rexpr,
                     } = rhs
                         && op == rop
+                        && op.is_odd()
                         && let Some(t) = expr.expand().add_opt(&rexpr.expand(), true)
                         && t.is_zero()
                     {
@@ -1600,46 +1610,6 @@ impl SymbolExpr {
                             return Some(SymbolExpr::Value(Value::Int(0)));
                         } else {
                             return Some(_mul(SymbolExpr::Value(t), l_rhs.as_ref().clone()));
-                        }
-                    } else if let SymbolExpr::Value(rv) = rhs {
-                        if matches!(op, BinaryOp::Add) {
-                            // implements l_lhs + l_rhs + rv
-                            match (l_lhs.as_ref(), l_rhs.as_ref()) {
-                                // case: (lv + rv) + l_rhs
-                                (SymbolExpr::Value(lv), _) => {
-                                    return Some(_add(
-                                        SymbolExpr::Value(lv + rv),
-                                        l_rhs.as_ref().clone(),
-                                    ));
-                                }
-                                // case: l_lhs + (lv + rv)
-                                (_, SymbolExpr::Value(lv)) => {
-                                    return Some(_add(
-                                        SymbolExpr::Value(lv + rv),
-                                        l_lhs.as_ref().clone(),
-                                    ));
-                                }
-                                (_, _) => (),
-                            }
-                        } else if matches!(op, BinaryOp::Sub) {
-                            // implements l_lhs - l_rhs + rv
-                            match (l_lhs.as_ref(), l_rhs.as_ref()) {
-                                // case: (lv + rv) - l_rhs
-                                (SymbolExpr::Value(lv), _) => {
-                                    return Some(_sub(
-                                        SymbolExpr::Value(lv + rv),
-                                        l_rhs.as_ref().clone(),
-                                    ));
-                                }
-                                // case: (rv - lv) + l_lhs
-                                (_, SymbolExpr::Value(lv)) => {
-                                    return Some(_add(
-                                        SymbolExpr::Value(rv - lv),
-                                        l_lhs.as_ref().clone(),
-                                    ));
-                                }
-                                (_, _) => (),
-                            }
                         }
                     }
                     if recursive {
@@ -2000,46 +1970,6 @@ impl SymbolExpr {
                             return Some(SymbolExpr::Value(Value::Int(0)));
                         } else {
                             return Some(_mul(SymbolExpr::Value(t), l_rhs.as_ref().clone()));
-                        }
-                    } else if let SymbolExpr::Value(rv) = rhs {
-                        if matches!(op, BinaryOp::Add) {
-                            // implements l_lhs + l_rhs - rv
-                            match (l_lhs.as_ref(), l_rhs.as_ref()) {
-                                // case: (lv - rv) + l_rhs
-                                (SymbolExpr::Value(lv), _) => {
-                                    return Some(_add(
-                                        SymbolExpr::Value(lv - rv),
-                                        l_rhs.as_ref().clone(),
-                                    ));
-                                }
-                                // case: l_lhs + (lv - rv)
-                                (_, SymbolExpr::Value(lv)) => {
-                                    return Some(_add(
-                                        SymbolExpr::Value(lv - rv),
-                                        l_lhs.as_ref().clone(),
-                                    ));
-                                }
-                                (_, _) => (),
-                            }
-                        } else if matches!(op, BinaryOp::Sub) {
-                            // implements l_lhs - l_rhs - rv
-                            match (l_lhs.as_ref(), l_rhs.as_ref()) {
-                                // case: (lv - rv) - l_rhs
-                                (SymbolExpr::Value(lv), _) => {
-                                    return Some(_sub(
-                                        SymbolExpr::Value(lv - rv),
-                                        l_rhs.as_ref().clone(),
-                                    ));
-                                }
-                                // case: l_lhs - (lv + rv)
-                                (_, SymbolExpr::Value(lv)) => {
-                                    return Some(_sub(
-                                        l_lhs.as_ref().clone(),
-                                        SymbolExpr::Value(rv + lv),
-                                    ));
-                                }
-                                (_, _) => (),
-                            }
                         }
                     }
                     if recursive {

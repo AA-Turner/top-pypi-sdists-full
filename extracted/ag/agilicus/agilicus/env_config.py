@@ -84,6 +84,18 @@ def add(
     return apiclient.application_api.add_config(app["id"], env_name, _config)
 
 
+def _to_plain(value):
+    """Convert generated models to JSON-serialisable primitives."""
+    if isinstance(value, list):
+        return [_to_plain(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _to_plain(item) for key, item in value.items()}
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        return _to_plain(to_dict())
+    return value
+
+
 def update(
     ctx,
     application,
@@ -147,8 +159,15 @@ def update(
         )
     )
 
-    _update = agilicus.EnvironmentConfig(**config)
-    return apiclient.application_api.replace_config(app["id"], env_name, id, _update)
+    config.pop("maintenance_org_id", None)
+    config = _to_plain(config)
+    return apiclient.application_api.patch_config_merge(
+        app["id"],
+        env_name,
+        id,
+        org_id,
+        config,
+    )
 
 
 def delete(ctx, application, env_name, id, org_id=None, **kwargs):

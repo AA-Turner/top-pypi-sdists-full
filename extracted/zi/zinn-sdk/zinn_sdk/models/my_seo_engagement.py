@@ -12,6 +12,7 @@ from ..models.my_seo_engagement_state import MySeoEngagementState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.my_seo_engagement_messages_item import MySeoEngagementMessagesItem
     from ..models.my_seo_engagement_periods_item import MySeoEngagementPeriodsItem
     from ..models.my_seo_engagement_reports_item import MySeoEngagementReportsItem
 
@@ -36,6 +37,8 @@ class MySeoEngagement:
         reports (list[MySeoEngagementReportsItem]):
         onboarding_open (bool | Unset): True while the customer still owes the onboarding answers for an engagement
             their subscription opened (getMySeoOnboarding / saveMySeoOnboarding).
+        messages (list[MySeoEngagementMessagesItem] | Unset): The chat thread with the SEO team, oldest first (never
+            says which staff member wrote).
     """
 
     id: UUID
@@ -50,6 +53,7 @@ class MySeoEngagement:
     periods: list[MySeoEngagementPeriodsItem]
     reports: list[MySeoEngagementReportsItem]
     onboarding_open: bool | Unset = UNSET
+    messages: list[MySeoEngagementMessagesItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -83,6 +87,13 @@ class MySeoEngagement:
 
         onboarding_open = self.onboarding_open
 
+        messages: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.messages, Unset):
+            messages = []
+            for messages_item_data in self.messages:
+                messages_item = messages_item_data.to_dict()
+                messages.append(messages_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -102,11 +113,14 @@ class MySeoEngagement:
         )
         if onboarding_open is not UNSET:
             field_dict["onboarding_open"] = onboarding_open
+        if messages is not UNSET:
+            field_dict["messages"] = messages
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.my_seo_engagement_messages_item import MySeoEngagementMessagesItem  # noqa: PLC0415
         from ..models.my_seo_engagement_periods_item import MySeoEngagementPeriodsItem  # noqa: PLC0415
         from ..models.my_seo_engagement_reports_item import MySeoEngagementReportsItem  # noqa: PLC0415
 
@@ -145,6 +159,15 @@ class MySeoEngagement:
 
         onboarding_open = d.pop("onboarding_open", UNSET)
 
+        _messages = d.pop("messages", UNSET)
+        messages: list[MySeoEngagementMessagesItem] | Unset = UNSET
+        if _messages is not UNSET:
+            messages = []
+            for messages_item_data in _messages:
+                messages_item = MySeoEngagementMessagesItem.from_dict(messages_item_data)
+
+                messages.append(messages_item)
+
         my_seo_engagement = cls(
             id=id,
             client_org_id=client_org_id,
@@ -158,6 +181,7 @@ class MySeoEngagement:
             periods=periods,
             reports=reports,
             onboarding_open=onboarding_open,
+            messages=messages,
         )
 
         my_seo_engagement.additional_properties = d

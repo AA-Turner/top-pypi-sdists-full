@@ -278,8 +278,9 @@ class NotificationsResource(SyncAPIResource):
     ) -> None:
         """Archives a notification template, preventing new sends from referencing it.
 
-        The
-        template stays retrievable for its version history.
+        An
+        archived template can't be retrieved afterwards: `GET /notifications/{id}`
+        returns 404.
 
         Args:
           extra_headers: Send extra headers
@@ -323,12 +324,12 @@ class NotificationsResource(SyncAPIResource):
         there is no bucket-level total.
 
         Choose the window absolutely with `start` and `end`, or relatively with
-        `lookback` (an ISO 8601 duration). `start` and `end` take precedence when both
-        are supplied, and a request carrying neither defaults to `lookback=P30D`. The
-        window is snapped outwards onto the `granularity` grid so every bucket it
-        overlaps is returned whole, and the snapped boundaries come back as `start` and
-        `end` — align a chart on those rather than on what was requested. Every boundary
-        is UTC; there is no timezone support.
+        `lookback` (an ISO 8601 duration), not both: a request carrying a `lookback` and
+        a `start`/`end` pair returns `400`. A request carrying neither uses the last 30
+        days (`lookback=P30D`). The window is snapped outwards onto the `granularity`
+        grid so every bucket it overlaps is returned whole, and the snapped boundaries
+        come back as `start` and `end` — align a chart on those rather than on what was
+        requested. Every boundary is UTC; there is no timezone support.
 
         Every bucket in the window is returned, including the quiet ones, whose `data`
         array is empty, so a series is directly plottable with no gap filling
@@ -350,8 +351,9 @@ class NotificationsResource(SyncAPIResource):
               1000-bucket limit on a single response.
 
           lookback: The length of the window, counted back from now, as an ISO 8601 duration
-              (`P30D`, `P12W`, `PT12H`). Defaults to `P30D`, and is ignored when `start` and
-              `end` are supplied. A malformed or non-positive duration returns `400`.
+              (`P30D`, `P12W`, `PT12H`). Leave it out when you send `start` and `end`:
+              combining them returns `400`. With none of the three, the window is the last 30
+              days. A malformed or non-positive duration returns `400`.
 
           start: The inclusive start of the window, as an ISO 8601 timestamp with an offset
               (`2026-04-01T00:00:00Z`). Must be supplied together with `end` and be earlier
@@ -454,7 +456,10 @@ class NotificationsResource(SyncAPIResource):
         """Publish a notification template.
 
         Publishes the current draft by default. Pass a
-        version in the request body to publish a specific historical version.
+        version in the request body to publish a specific historical version. Publishing
+        a historical version restores that version's content to the draft and publishes
+        it as a new version, so unpublished content changes are lost. The template's
+        name and tags aren't versioned and stay as they are.
 
         Args:
           version: Historical version to publish (e.g. "v001"). Omit to publish the current draft.
@@ -504,10 +509,13 @@ class NotificationsResource(SyncAPIResource):
         """Replaces all Elemental content in a template, overwriting every existing
         element.
 
-        Supported for V2 templates only, not V1 blocks and channels.
+        Supported for V2 templates only, not V1 blocks and channels. To edit,
+        start from the draft's content
+        (`GET /notifications/{id}/content?version=draft`), or unpublished changes are
+        lost.
 
         Args:
-          content: Elemental content payload. The server defaults `version` when omitted.
+          content: Elemental content payload. It replaces the template's draft content.
 
           state: Template state. Defaults to `DRAFT`.
 
@@ -662,7 +670,10 @@ class NotificationsResource(SyncAPIResource):
     ) -> NotificationTemplateResponse:
         """
         Replaces a notification template in full, so send every field rather than only
-        the ones you want changed. Publish separately to make it live.
+        the ones you want changed. The name and tags take effect right away, on the
+        published template too. Content changes stay on the draft until you publish. To
+        edit content, start from the draft (`GET /notifications/{id}?version=draft`),
+        not the published version, or unpublished content changes are lost.
 
         Args:
           notification: Template fields accepted in POST and PUT request bodies, nested under a
@@ -966,8 +977,9 @@ class AsyncNotificationsResource(AsyncAPIResource):
     ) -> None:
         """Archives a notification template, preventing new sends from referencing it.
 
-        The
-        template stays retrievable for its version history.
+        An
+        archived template can't be retrieved afterwards: `GET /notifications/{id}`
+        returns 404.
 
         Args:
           extra_headers: Send extra headers
@@ -1011,12 +1023,12 @@ class AsyncNotificationsResource(AsyncAPIResource):
         there is no bucket-level total.
 
         Choose the window absolutely with `start` and `end`, or relatively with
-        `lookback` (an ISO 8601 duration). `start` and `end` take precedence when both
-        are supplied, and a request carrying neither defaults to `lookback=P30D`. The
-        window is snapped outwards onto the `granularity` grid so every bucket it
-        overlaps is returned whole, and the snapped boundaries come back as `start` and
-        `end` — align a chart on those rather than on what was requested. Every boundary
-        is UTC; there is no timezone support.
+        `lookback` (an ISO 8601 duration), not both: a request carrying a `lookback` and
+        a `start`/`end` pair returns `400`. A request carrying neither uses the last 30
+        days (`lookback=P30D`). The window is snapped outwards onto the `granularity`
+        grid so every bucket it overlaps is returned whole, and the snapped boundaries
+        come back as `start` and `end` — align a chart on those rather than on what was
+        requested. Every boundary is UTC; there is no timezone support.
 
         Every bucket in the window is returned, including the quiet ones, whose `data`
         array is empty, so a series is directly plottable with no gap filling
@@ -1038,8 +1050,9 @@ class AsyncNotificationsResource(AsyncAPIResource):
               1000-bucket limit on a single response.
 
           lookback: The length of the window, counted back from now, as an ISO 8601 duration
-              (`P30D`, `P12W`, `PT12H`). Defaults to `P30D`, and is ignored when `start` and
-              `end` are supplied. A malformed or non-positive duration returns `400`.
+              (`P30D`, `P12W`, `PT12H`). Leave it out when you send `start` and `end`:
+              combining them returns `400`. With none of the three, the window is the last 30
+              days. A malformed or non-positive duration returns `400`.
 
           start: The inclusive start of the window, as an ISO 8601 timestamp with an offset
               (`2026-04-01T00:00:00Z`). Must be supplied together with `end` and be earlier
@@ -1142,7 +1155,10 @@ class AsyncNotificationsResource(AsyncAPIResource):
         """Publish a notification template.
 
         Publishes the current draft by default. Pass a
-        version in the request body to publish a specific historical version.
+        version in the request body to publish a specific historical version. Publishing
+        a historical version restores that version's content to the draft and publishes
+        it as a new version, so unpublished content changes are lost. The template's
+        name and tags aren't versioned and stay as they are.
 
         Args:
           version: Historical version to publish (e.g. "v001"). Omit to publish the current draft.
@@ -1194,10 +1210,13 @@ class AsyncNotificationsResource(AsyncAPIResource):
         """Replaces all Elemental content in a template, overwriting every existing
         element.
 
-        Supported for V2 templates only, not V1 blocks and channels.
+        Supported for V2 templates only, not V1 blocks and channels. To edit,
+        start from the draft's content
+        (`GET /notifications/{id}/content?version=draft`), or unpublished changes are
+        lost.
 
         Args:
-          content: Elemental content payload. The server defaults `version` when omitted.
+          content: Elemental content payload. It replaces the template's draft content.
 
           state: Template state. Defaults to `DRAFT`.
 
@@ -1352,7 +1371,10 @@ class AsyncNotificationsResource(AsyncAPIResource):
     ) -> NotificationTemplateResponse:
         """
         Replaces a notification template in full, so send every field rather than only
-        the ones you want changed. Publish separately to make it live.
+        the ones you want changed. The name and tags take effect right away, on the
+        published template too. Content changes stay on the draft until you publish. To
+        edit content, start from the draft (`GET /notifications/{id}?version=draft`),
+        not the published version, or unpublished content changes are lost.
 
         Args:
           notification: Template fields accepted in POST and PUT request bodies, nested under a

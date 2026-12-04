@@ -6,16 +6,18 @@ use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde::Serialize;
 
-use crate::check::FixMode;
+use crate::catalog::Filters;
 use crate::ledger::{self, AuditSurvey, RecordedDebt, Tree, WorkflowId};
 use crate::output::Format;
 use crate::report::{Issue, Position};
 use crate::severity::Severity;
+use crate::workspace::Workspace;
 
 /// Default static workflows run when `--workflows` is not passed.
 const DEFAULT_WORKFLOWS: &[WorkflowId] = &[
@@ -37,6 +39,8 @@ const MAX_TEXT_REGRESSIONS: usize = 20;
 #[command(after_long_help = "Examples:
   xpd audit
   xpd audit src/ --format json
+  xpd audit src/ --strict-clean
+  xpd audit src/ --since HEAD~1 --fail-on-debt-increase
   xpd audit src/ --since HEAD~1 --fail-on-regression
   xpd audit src/ --workflows untangle,harden,optimize,discover
   xpd audit src/ --workflows all --format json")]
@@ -53,6 +57,13 @@ pub(crate) struct AuditArgs {
     /// Exit 1 when `--since` detects net new issues or findings, or when `check` finds errors.
     #[arg(long)]
     fail_on_regression: bool,
+    /// Exit 1 for newly accepted findings or checklist exceptions. Compare with the previous run
+    /// by default, or with runs finished at or before the commit given by `--since`.
+    #[arg(long)]
+    fail_on_debt_increase: bool,
+    /// Exit 1 for any check issue, static workflow finding, open fix, or newly accepted debt.
+    #[arg(long)]
+    strict_clean: bool,
     /// Output format. Default: text on a terminal, json otherwise.
     #[arg(long, value_enum)]
     format: Option<Format>,
@@ -119,6 +130,8 @@ struct AuditTotals {
     resolved_workflow_findings: Option<usize>,
     accepted_findings: usize,
     accepted_checklist: usize,
+    new_accepted_findings: usize,
+    new_accepted_checklist: usize,
     open_fixes: usize,
 }
 
@@ -135,6 +148,8 @@ struct AuditReport {
     regressions: Vec<AuditRegression>,
     totals: AuditTotals,
     regression: bool,
+    debt_increased: bool,
+    strict_clean: bool,
 }
 
 /// Snapshot of `check` issues and all selected workflow surveys at one tree.
@@ -190,7 +205,7 @@ impl AuditArgs {
             None => None,
         };
         let debt = match top.as_deref() {
-            Some(repo) => ledger::recorded_ledger_debt(repo, &selected)?,
+            Some(repo) => ledger::recorded_ledger_debt(repo, &selected, self.since.as_deref())?,
             None => BTreeMap::new(),
         };
         let report = build_report(&self.paths, current, baseline, debt);
@@ -198,7 +213,10 @@ impl AuditArgs {
             Format::Json => println!("{}", serde_json::to_string(&report)?),
             Format::Text => print!("{}", format_text(&report)),
         }
-        if self.fail_on_regression && report.regression {
+        if (self.fail_on_regression && report.regression)
+            || (self.fail_on_debt_increase && report.debt_increased)
+            || (self.strict_clean && !report.strict_clean)
+        {
             Ok(ExitCode::from(1))
         } else {
             Ok(ExitCode::SUCCESS)
@@ -243,19 +261,13 @@ fn run_tree_audit(
 ) -> Result<TreeAudit> {
     let (check_res, workflows_res) = rayon::join(
         || {
-            let workspace = ledger::rules_workspace(paths, tree)?;
-            let check_report = workspace.check(paths, FixMode::Apply(None))?;
+            let root = ledger::rules_workspace_root(paths, tree);
+            let (workspace, scanned) =
+                Workspace::scan_check_with_fix(root, None, &Filters::default(), paths, None)?;
+            let check_report = workspace.check_report(scanned, 0)?;
             Ok::<_, anyhow::Error>(summarize_issues(&check_report.issues, tree))
         },
-        || {
-            workflows
-                .par_iter()
-                .map(|&workflow| {
-                    let result = run_static_workflow(workflow, paths, tree, top, commit)?;
-                    Ok((workflow, result))
-                })
-                .collect::<Result<Vec<(WorkflowId, AuditSurvey)>>>()
-        },
+        || run_audit_workflows(paths, tree, top, commit, workflows),
     );
     let (issues, severities) = check_res?;
     let surveyed = workflows_res?;
@@ -264,6 +276,134 @@ fn run_tree_audit(
         severities,
         workflows: surveyed,
     })
+}
+
+fn partition_audit_workflows(
+    workflows: &[WorkflowId],
+) -> (Vec<crate::enhance::Track>, Vec<WorkflowId>, Vec<WorkflowId>) {
+    let mut enhance_tracks = Vec::new();
+    let mut domain_workflows = Vec::new();
+    let mut other_workflows = Vec::new();
+    for &workflow in workflows {
+        match workflow {
+            WorkflowId::Harden => enhance_tracks.push(crate::enhance::Track::Harden),
+            WorkflowId::Discover => enhance_tracks.push(crate::enhance::Track::Discover),
+            WorkflowId::Untangle => enhance_tracks.push(crate::enhance::Track::Untangle),
+            WorkflowId::Optimize => enhance_tracks.push(crate::enhance::Track::Optimize),
+            WorkflowId::DataPrep
+            | WorkflowId::TimeSeries
+            | WorkflowId::FeatureEngineering
+            | WorkflowId::Modeling
+            | WorkflowId::MathOpt
+            | WorkflowId::Dspy => domain_workflows.push(workflow),
+            _ => other_workflows.push(workflow),
+        }
+    }
+    (enhance_tracks, domain_workflows, other_workflows)
+}
+
+fn run_audit_workflows(
+    paths: &[PathBuf],
+    tree: Tree<'_>,
+    top: Option<&Path>,
+    commit: &str,
+    workflows: &[WorkflowId],
+) -> Result<Vec<(WorkflowId, AuditSurvey)>> {
+    let (enhance_tracks, domain_workflows, other_workflows) = partition_audit_workflows(workflows);
+    if enhance_tracks.len() + domain_workflows.len() < 2 {
+        return workflows
+            .par_iter()
+            .map(|&workflow| {
+                let result = run_static_workflow(workflow, paths, tree, top, commit)?;
+                Ok((workflow, result))
+            })
+            .collect();
+    }
+    let need_history = enhance_tracks.contains(&crate::enhance::Track::Untangle);
+    let need_all_langs = !enhance_tracks.is_empty();
+    let (history, snapshot) = rayon::join(
+        || {
+            if need_history {
+                top.map_or_else(crate::untangle::History::default, |repo| {
+                    crate::untangle::History::read(repo, commit)
+                })
+            } else {
+                crate::untangle::History::default()
+            }
+        },
+        || {
+            if need_all_langs {
+                crate::ledger::survey_snapshot::SurveySnapshot::load(paths, tree, top, commit)
+            } else {
+                crate::ledger::survey_snapshot::SurveySnapshot::load_python(
+                    paths, tree, top, commit,
+                )
+            }
+        },
+    );
+    let snapshot = snapshot?;
+    let parsed_roots: Vec<OnceLock<crate::syntax::Root>> =
+        (0..snapshot.files.len()).map(|_| OnceLock::new()).collect();
+    let ((enhance_res, domain_res), other_res) = rayon::join(
+        || {
+            rayon::join(
+                || {
+                    if enhance_tracks.is_empty() {
+                        Ok(Vec::new())
+                    } else {
+                        crate::enhance::survey_tracks_on_snapshot(
+                            paths,
+                            tree,
+                            &snapshot,
+                            &history,
+                            &enhance_tracks,
+                        )
+                    }
+                },
+                || {
+                    domain_workflows
+                        .par_iter()
+                        .map(|&workflow| {
+                            let result = run_domain_workflow_on_snapshot(
+                                workflow,
+                                paths,
+                                tree,
+                                &snapshot,
+                                Some(&parsed_roots),
+                            )?;
+                            Ok((workflow, result))
+                        })
+                        .collect::<Result<Vec<(WorkflowId, AuditSurvey)>>>()
+                },
+            )
+        },
+        || {
+            other_workflows
+                .par_iter()
+                .map(|&workflow| {
+                    let result = run_static_workflow(workflow, paths, tree, top, commit)?;
+                    Ok((workflow, result))
+                })
+                .collect::<Result<Vec<(WorkflowId, AuditSurvey)>>>()
+        },
+    );
+    let mut by_workflow = BTreeMap::new();
+    for (track, survey) in enhance_res? {
+        by_workflow.insert(track.workflow(), survey);
+    }
+    for (workflow, survey) in domain_res? {
+        by_workflow.insert(workflow, survey);
+    }
+    for (workflow, survey) in other_res? {
+        by_workflow.insert(workflow, survey);
+    }
+    let mut ordered = Vec::with_capacity(workflows.len());
+    for &workflow in workflows {
+        if let Some(survey) = by_workflow.remove(&workflow) {
+            ordered.push((workflow, survey));
+        }
+    }
+    Ok(ordered)
 }
 
 fn summarize_issues(issues: &[Issue], tree: Tree<'_>) -> (Vec<IssueRecord>, SeverityCounts) {
@@ -292,6 +432,39 @@ fn summarize_issues(issues: &[Issue], tree: Tree<'_>) -> (Vec<IssueRecord>, Seve
         });
     }
     (records, counts)
+}
+
+fn run_domain_workflow_on_snapshot(
+    workflow: WorkflowId,
+    paths: &[PathBuf],
+    tree: Tree<'_>,
+    snapshot: &crate::ledger::survey_snapshot::SurveySnapshot,
+    parsed_roots: Option<&crate::ledger::survey_engine::SharedParsedRoots>,
+) -> Result<AuditSurvey> {
+    match workflow {
+        WorkflowId::DataPrep => {
+            crate::data_prep::audit_survey_on_snapshot(paths, tree, snapshot, parsed_roots)
+        }
+        WorkflowId::TimeSeries => {
+            crate::time_series::audit_survey_on_snapshot(paths, tree, snapshot, parsed_roots)
+        }
+        WorkflowId::FeatureEngineering => crate::feature_engineering::audit_survey_on_snapshot(
+            paths,
+            tree,
+            snapshot,
+            parsed_roots,
+        ),
+        WorkflowId::Modeling => {
+            crate::modeling::audit_survey_on_snapshot(paths, tree, snapshot, parsed_roots)
+        }
+        WorkflowId::MathOpt => {
+            crate::math_opt::audit_survey_on_snapshot(paths, tree, snapshot, parsed_roots)
+        }
+        WorkflowId::Dspy => {
+            crate::dspy::audit_survey_on_snapshot(paths, tree, snapshot, parsed_roots)
+        }
+        _ => unreachable!("non-domain workflow dispatched to domain snapshot runner"),
+    }
 }
 
 fn run_static_workflow(
@@ -365,6 +538,11 @@ fn build_report(
     } else {
         check.errors > 0
     };
+    let debt_increased = totals.new_accepted_findings > 0 || totals.new_accepted_checklist > 0;
+    let strict_clean = totals.check_issues == 0
+        && totals.workflow_findings == 0
+        && totals.open_fixes == 0
+        && !debt_increased;
     AuditReport {
         schema_version: 1,
         paths: paths
@@ -377,6 +555,8 @@ fn build_report(
         regressions,
         totals,
         regression,
+        debt_increased,
+        strict_clean,
     }
 }
 
@@ -500,21 +680,9 @@ fn aggregate_totals(
 ) -> AuditTotals {
     let workflow_findings = workflows.iter().map(|w| w.findings).sum();
     let checklist_items = workflows.iter().map(|w| w.checklist_items).sum();
-    let accepted_findings = workflows
+    let debt = workflows
         .iter()
-        .filter_map(|w| w.debt.as_ref())
-        .map(|d| d.accepted_findings)
-        .sum();
-    let accepted_checklist = workflows
-        .iter()
-        .filter_map(|w| w.debt.as_ref())
-        .map(|d| d.accepted_checklist)
-        .sum();
-    let open_fixes = workflows
-        .iter()
-        .filter_map(|w| w.debt.as_ref())
-        .map(|d| d.open_fixes)
-        .sum();
+        .filter_map(|workflow| workflow.debt.as_ref());
     let (new_workflow_findings, resolved_workflow_findings) = if since.is_some() {
         (
             Some(workflows.iter().filter_map(|w| w.fresh).sum()),
@@ -531,9 +699,11 @@ fn aggregate_totals(
         resolved_check_issues: check.resolved,
         new_workflow_findings,
         resolved_workflow_findings,
-        accepted_findings,
-        accepted_checklist,
-        open_fixes,
+        accepted_findings: debt.clone().map(|d| d.accepted_findings).sum(),
+        accepted_checklist: debt.clone().map(|d| d.accepted_checklist).sum(),
+        new_accepted_findings: debt.clone().map(|d| d.new_accepted_findings).sum(),
+        new_accepted_checklist: debt.clone().map(|d| d.new_accepted_checklist).sum(),
+        open_fixes: debt.map(|d| d.open_fixes).sum(),
     }
 }
 
@@ -565,8 +735,13 @@ fn format_text(report: &AuditReport) -> String {
         let delta = format_delta(workflow.was, workflow.fresh, workflow.resolved);
         let debt_note = workflow.debt.as_ref().map_or_else(String::new, |debt| {
             format!(
-                " [ledger: {}, {} accepted findings, {} checklist exceptions, {} open fixes]",
-                debt.status, debt.accepted_findings, debt.accepted_checklist, debt.open_fixes
+                " [ledger: {}, {} accepted findings{}, {} checklist exceptions{}, {} open fixes]",
+                debt.status,
+                debt.accepted_findings,
+                new_debt_note(debt.new_accepted_findings),
+                debt.accepted_checklist,
+                new_debt_note(debt.new_accepted_checklist),
+                debt.open_fixes
             )
         });
         let kinds_note = if workflow.by_kind.is_empty() {
@@ -618,13 +793,22 @@ fn format_text(report: &AuditReport) -> String {
     let totals = &report.totals;
     let _ = writeln!(
         out,
-        "Totals: {} check issues, {} workflow findings, {} checklist items, {} accepted debt items",
+        "Totals: {} check issues, {} workflow findings, {} checklist items, {} accepted debt items{}",
         totals.check_issues,
         totals.workflow_findings,
         totals.checklist_items,
-        totals.accepted_findings + totals.accepted_checklist
+        totals.accepted_findings + totals.accepted_checklist,
+        new_debt_note(totals.new_accepted_findings + totals.new_accepted_checklist)
     );
     out
+}
+
+fn new_debt_note(count: usize) -> String {
+    if count > 0 {
+        format!(" (+{count} new)")
+    } else {
+        String::new()
+    }
 }
 
 fn format_delta(was: Option<usize>, fresh: Option<usize>, resolved: Option<usize>) -> String {

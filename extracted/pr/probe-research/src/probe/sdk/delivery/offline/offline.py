@@ -70,6 +70,8 @@ _CREATE_FIELDS = (
     "started_at",
     "run_type",
     "total_steps",
+    "hidden",
+    "email_alerts",
     "stage",
 )
 #: Keywords that choose WHERE the run lives, resolved at sync.
@@ -529,6 +531,8 @@ def _create_from_init(
         started_at=create_kw.pop("started_at", None),
         run_type=create_kw.pop("run_type", None),
         total_steps=create_kw.pop("total_steps", None),
+        hidden=create_kw.pop("hidden", None),
+        email_alerts=create_kw.pop("email_alerts", None),
         stage=_to_offline_stage(create_kw.pop("stage", None)),
     )
     body["creation_key"] = key

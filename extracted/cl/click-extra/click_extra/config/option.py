@@ -316,7 +316,7 @@ class _DeepChainMap(ChainMap):
     goes on key by key at every depth. A value of another type, like a list,
     comes whole from one layer and hides the layers behind it: it is the result
     when it comes first, and ends the chain of sections otherwise. The values
-    match what {func}`~click_extra._utils.deep_merge` builds from the same
+    match what {func}`~click_extra.deep_merge` builds from the same
     layers, merged back to front.
     """
 
@@ -2118,9 +2118,10 @@ class NoConfigOption(ExtraOption):
         **kwargs: Any,
     ) -> None:
         """`flag_value=NO_CONFIG` is the `Sentinel` enum member that
-        signals "skip configuration loading" to {class}`ConfigOption`. Click
-        picks `type=UNPROCESSED` for a `flag_value` of a non-basic type, so the
-        sentinel passes through `Option` unchanged.
+        signals "skip configuration loading" to
+        {class}`~click_extra.ConfigOption`. Click picks `type=UNPROCESSED` for a
+        `flag_value` of a non-basic type, so the sentinel passes through `Option`
+        unchanged.
 
         ```{seealso}
         An alternative implementation of this class would be to create a custom

@@ -691,7 +691,7 @@ def template(s) -> str: return ' '.join(_VARYING.sub('#', str(s or '').lower()).
 def notice_template(subject, body) -> tuple: return template(norm_subject(subject)), template(body)
 
 
-READINGS = ('summary', 'checklist', 'reword', 'offer', 'offer_is_reply', 'difficulty', 'sure', 'goal', 'done_when')
+READINGS = ('summary', 'checklist', 'reword', 'offer', 'offer_is_reply', 'sure', 'goal', 'done_when')
 def reused_verdict(store, msg: dict) -> dict | None:
     who, cls, meta = str(msg.get('from_email') or '').strip().lower(), msg.get('sender_class'), msg.get('mail_meta') or {}
     if not who or cls not in ('automated', 'bulk') or msg.get('idea_context'): return None
@@ -706,7 +706,7 @@ def reused_verdict(store, msg: dict) -> dict | None:
     except ValueError: return None
     if len({v.get('intent') for v in vs}) != 1 or vs[0].get('intent') not in REUSABLE: return None
     if store._one('SELECT 1 x FROM correction WHERE lower(Sender)=? AND CreatedAt>=? LIMIT 1', (who, str(same[-1]['CreatedAt'] or ''))): return None
-    # ...never the readings an older verdict carried (summary, to-dos, offer, difficulty): triage routes and names, the agent reads the rest
+    # ...never the readings an older verdict carried (summary, to-dos, offer): triage routes and names, the agent reads the rest
     v = {k: x for k, x in vs[0].items() if k not in ('notes', 'notes_applied', 'related_message_ids', 'existing_task_id', 'same_as', *READINGS)}
     return {**v, 'title': str(msg.get('subject') or v.get('title') or '')[:200], 'reused': True,
             'why': f"filed as the last {REUSE_AFTER} like it from {who} were - their verdict reused, no AI call ({str(v.get('why') or '')[:120]})"}
@@ -2395,7 +2395,8 @@ WHY = {'not_new': 'not new work', 'live': 'an agent is live on it', 'closed': 't
        'no_session': 'no live session to pass it to', 'not_assistant': 'not an assistant task', 'no_conversation': 'no agent conversation',
        'degraded': 'triage could not read it', 'another': 'another agent is live on it',
        'no_carry': 'no conversation to carry on', 'queued': 'its agent is queued to start and hears it then', 'own_task': 'it is your own task, so no agent works it', 'no_coding_session': 'no saved coding session to reopen',
-       'asked': "its agent's question to you stands - the turn your answer starts hears it"}
+       'asked': "its agent's question to you stands - the turn your answer starts hears it",
+       'card': "its agent's card waits for your press - it hears this once the card is settled"}
 class Why(str): code = ''
 def reason(code: str, said: str = '') -> Why: w = Why(said or WHY[code]); w.code = code; return w      # `said`: words of its own (channel_hold)
 def code_of(why) -> str: return getattr(why, 'code', '')
@@ -2503,14 +2504,24 @@ def start_lifted(store, tid, msg: dict, mid, actor: str) -> bool | None:
 # a line wakes it (walk 31, J1: a reply filed onto the thread as an FYI woke it by thread_moved, and it wrote under its own question)
 def asked(store, tid) -> str:
     "Why a line that came in wakes nobody now: its agent's question to the owner stands - '' when none does."
-    from . import taskstate
-    return reason('asked') if taskstate.standing(store, tid).get('ask') else ''
+    from . import chatlog, taskstate
+    if taskstate.standing(store, tid).get('ask'): return reason('asked')
+    # ...NOR WHILE A CARD OF ITS AGENT'S WAITS FOR HIS PRESS (locked rule 3: "nothing wakes it while a card waits"; the owner, 2026-12-03: what
+    # comes in then is a pending input by the box, as his own line is, and "once the card is settled it enters the transcript in its place
+    # and the agent hears it" - verdicts._row_ended). A CALL HELD AT THE CARD TOO (walk 42: passed into that turn, the mail was drawn under the
+    # card that waited, and Claude CLI was woken by it): the held call's answer carries it once the card is settled (agenttools.wait_for)
+    return reason('card') if chatlog.card_waits(store, tid) else ''
 
 
+def written_past(store, tid, mid) -> None:
+    "The reply draft message `mid`'s sender wrote past on its thread is over, set aside as it arrives (proposals.bears) - before whether it wakes."
+    from . import conversation, proposals
+    if mid and (m := next((x for x in conversation._mail(store, tid) if x['MessageId'] == mid), None)): proposals.set_aside_drafts(store, tid, 0., [(m['T'], m)])
 def _carry_on(store, tid, msg: dict, mid, follow: dict | None, actor: str) -> bool:
     """New work on a task with an agent: a live one hears it as its next turn (_pass_in), a stopped one carries its conversation
     on (carry_on_why). The turn is the owner's Continue without the press - the same session, told what came in since - and like
     every agent turn it sends nothing: a reply it writes waits for the owner's Send. True when the line went to an agent."""
+    written_past(store, tid, mid)
     if asked(store, tid): return True
     if (went := start_lifted(store, tid, msg, mid, actor)) is not None: return went
     if live_agent(store, tid) in task_kinds.AGENT: return _pass_in(store, tid, msg, mid, follow, actor)
@@ -2598,7 +2609,7 @@ def first_agent(store, tid, msg: dict, mid, follow: dict | None, actor: str) -> 
 # answered "not an agent's task" and wrote it nowhere, so a task that needed an agent sat looking as if nobody had got round to it.
 # Silent only where nothing was asked of an agent, the owner switched it off, one is already on it or another road is its own (the line
 # went nowhere an agent was ever going to be): ONE list for carrying on, passing in and waking - three had drifted apart
-QUIET_WHY = ('not_new', 'live', 'queued', 'closed', 'asked', 'off', 'no_session', 'not_assistant', 'no_conversation', 'degraded')
+QUIET_WHY = ('not_new', 'live', 'queued', 'closed', 'asked', 'card', 'off', 'no_session', 'not_assistant', 'no_conversation', 'degraded')
 NOT_STARTED = 'No agent started:'
 
 
@@ -2987,6 +2998,7 @@ def wake_why(store, tid, msg: dict, mid, follow: dict | None, own: bool = False,
     from . import general
     t = store.get_task(tid) or {}
     if t.get('Status') in ('done', 'dropped'): return reason('closed')
+    if not own: written_past(store, tid, mid)
     if not own and (why := asked(store, tid)): return why
     # ...and a coding agent live on it hears it the same way (the audit, 2026-11-10: a sender's second mail woke no turn of a parked coding session)
     # ...AND ONE WHOSE SESSION ENDED, as a typed line reopens it (the owner, 2026-11-13: "if a new message comes in, it's like typing, which
@@ -3509,16 +3521,18 @@ def _spawn(fn, *args, **kw):
     if fn is _auto_general: general.OPENING.add(args[1])
     # ...and so is an input handed to a chat agent (general.HANDED), from the hand-over until its pass is through - the burst it waits for
     # (PASS_GATHER), the idled agent it starts again - as a typed line is from the press (the owner, 2026-11-13: "it's like typing")
-    elif fn in (_pass_general, _replan_pass) and general.handles(args[0].get_task(args[1]) or {}):
+    # ...a coding agent's too (the owner, 2026-12-03: his Trust handed a coding task its mail and nothing said it was starting for five seconds)
+    elif fn in (_pass_general, _pass_coding, _replan_pass):
+        gen = general.handles(args[0].get_task(args[1]) or {})
+        mid = None if gen or fn is _pass_general else (args[2] or {}).get('message_id')
+        if (typed := isinstance(mid, int)):
+            with _TYPING_CV: _TYPING.setdefault(args[1], []).append(mid)
         general.hand(args[1])
         def fn(*a, _f=fn, **k):
             try: _f(*a, **k)
-            finally: general.hand(a[1], -1)
-    elif fn in (_pass_coding, _replan_pass) and isinstance(mid := (args[2] or {}).get('message_id'), int):
-        with _TYPING_CV: _TYPING.setdefault(args[1], []).append(mid)
-        def fn(*a, _f=fn, **k):
-            try: _f(*a, **k)
-            finally: _typed(a[1], mid)
+            finally:
+                general.hand(a[1], -1)
+                if typed: _typed(a[1], mid)
     threading.Thread(target=fn, args=args, kwargs=kw, daemon=True).start()
 
 

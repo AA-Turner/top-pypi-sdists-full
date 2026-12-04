@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dinkster-inference"
-version = "0.1.15"
+version = "0.1.16"
 description = "Dinkster-owned inference library forked from ComfyUI"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -18,6 +18,8 @@ dependencies = [
   "transformers>=4.50.3",
   "tokenizers>=0.13.3",
   "sentencepiece",
+  "protobuf",
+  "gguf>=0.13.0",
   "safetensors>=0.4.2",
   "PyYAML",
   "Pillow>=10.1.0",

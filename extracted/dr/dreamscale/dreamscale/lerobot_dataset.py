@@ -20,7 +20,6 @@ from dreamscale_core.training_data import (
     CheckReport,
     DatasetError,
     DatasetSummary,
-    check_dataset,
     column_values,
     diagnose_layout,
     needs_stats,
@@ -233,6 +232,8 @@ def _matrix(column, name: str, where: str) -> np.ndarray:
 
 def _joined(table, entries: tuple[str, ...], info: Any, where: str) -> np.ndarray:
     """The mapped columns side by side, each cut to the values its entry keeps."""
+    if not entries:
+        return np.empty((table.num_rows, 0), dtype=np.float64)
     parts = []
     for entry in entries:
         column, kept = column_values(info, entry)
@@ -273,9 +274,19 @@ def _read_folder(
             where,
         )
     mapping = dataset.summary.mapping
+    ee_state_entries = getattr(mapping, "ee_state", ()) or ()
+    ee_action_entries = getattr(mapping, "ee_action", ()) or ()
     wanted = list(
         dict.fromkeys(
-            [*_INDEX, *(column_values(info, e)[0] for e in (*mapping.state, *mapping.action))]
+            [
+                *_INDEX,
+                *(
+                    column_values(info, e)[0]
+                    for e in (
+                        *mapping.state, *mapping.action, *ee_state_entries, *ee_action_entries
+                    )
+                ),
+            ]
         )
     )
     parts: dict[int, list[dict[str, np.ndarray]]] = {}
@@ -297,6 +308,10 @@ def _read_folder(
             "state": _joined(table, mapping.state, info, where),
             "action": _joined(table, mapping.action, info, where),
         }
+        if ee_state_entries:
+            columns["ee_state"] = _joined(table, ee_state_entries, info, where)
+        if ee_action_entries:
+            columns["ee_action"] = _joined(table, ee_action_entries, info, where)
         starts = np.flatnonzero(np.diff(columns["episode"])) + 1
         for chunk in np.split(np.arange(table.num_rows), starts):
             episode = int(columns["episode"][chunk[0]])
@@ -311,8 +326,85 @@ def _read_folder(
     return episodes
 
 
-def hardware_check(dataset: LocalDataset, *, trim_idle: bool = True) -> CheckReport:
-    """The hardware check, here, before anything is uploaded (the server runs it again)."""
-    return check_dataset(
-        read_episodes(dataset), fps=dataset.summary.fps, trim_idle=trim_idle
+def _read_episode_prompts(dataset: LocalDataset) -> dict[int, str]:
+    """Read episode prompts from LeRobot v2/v3 metadata when available (for D6 & per-task stats)."""
+    prompts: dict[int, str] = {}
+    offset = 0
+    for folder in dataset.folders:
+        root = dataset.root / folder if folder else dataset.root
+        ep_jsonl = root / "meta" / "episodes.jsonl"
+        ep_dir = root / "meta" / "episodes"
+        local_prompts: dict[int, str] = {}
+        if ep_jsonl.is_file():
+            for line in ep_jsonl.read_text().splitlines():
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                tasks = row.get("tasks") or []
+                local_prompts[int(row["episode_index"])] = str(tasks[0]) if tasks else ""
+        elif ep_dir.is_dir():
+            try:
+                import pyarrow.parquet as pq
+
+                for p in sorted(ep_dir.rglob("*.parquet")):
+                    t = pq.read_table(p)
+                    cols = set(t.column_names)
+                    if "episode_index" not in cols:
+                        continue
+                    for row in t.to_pylist():
+                        tasks = row.get("tasks") or []
+                        txt = tasks[0] if isinstance(tasks, list) and tasks else str(tasks or "")
+                        local_prompts[int(row["episode_index"])] = str(txt)
+            except Exception:  # noqa: BLE001 - informational metadata
+                pass
+        prompts.update({offset + ep: txt for ep, txt in local_prompts.items()})
+        offset += max(local_prompts, default=-1) + 1
+    return prompts
+
+
+def hardware_check(
+    dataset: LocalDataset,
+    *,
+    hardware_check: bool = True,
+    trim_idle: bool = True,
+    allow_high_drop_rate: bool = False,
+) -> CheckReport:
+    """The data check, here, before anything is uploaded (the server runs it again)."""
+    from dreamscale_core import training_clean as C
+
+    eps = read_episodes(dataset)
+    prompts = _read_episode_prompts(dataset)
+    mapping = dataset.summary.mapping
+    bundles = {
+        ep: C.EpisodeBundle(
+            episode=ep,
+            fps=dataset.summary.fps,
+            timestamps=np.asarray(d["timestamp"], dtype=np.float64),
+            frame_index=np.asarray(d["frame_index"], dtype=np.int64),
+            state=np.asarray(d["state"], dtype=np.float64),
+            action=np.asarray(d["action"], dtype=np.float64),
+            ee_state=(
+                np.asarray(d["ee_state"], dtype=np.float64)
+                if d.get("ee_state") is not None
+                else None
+            ),
+            ee_action=(
+                np.asarray(d["ee_action"], dtype=np.float64)
+                if d.get("ee_action") is not None
+                else None
+            ),
+            ee_rotation=getattr(mapping, "ee_rotation", None),
+            prompt=prompts.get(ep),
+            state_names=tuple(dataset.summary.state_names or ()),
+            action_names=tuple(dataset.summary.action_names or ()),
+        )
+        for ep, d in eps.items()
+    }
+    return C.clean_dataset(
+        bundles,
+        fps=dataset.summary.fps,
+        hardware_check=hardware_check,
+        trim_idle=trim_idle,
+        has_video=False,
+        allow_high_drop_rate=allow_high_drop_rate,
     )

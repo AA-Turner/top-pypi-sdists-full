@@ -61,10 +61,13 @@ def _number(value: Any) -> str:
     return str(value)
 
 
-def fill(spec: TemplateSpec, params: dict[str, Any]) -> tuple[str, dict[str, str]]:
+def fill(spec: TemplateSpec, params: dict[str, Any],
+         assets: dict[str, str] | None = None) -> tuple[str, dict[str, str]]:
     """The fragment with its slots filled, and the extra CSS variables a
-    region parameter contributes."""
+    region parameter contributes. ``assets`` maps an asset id to its data URI
+    (VID1-17); an asset param with no entry fills empty."""
     extra: dict[str, str] = {}
+    assets = assets or {}
 
     def value(match: re.Match[str]) -> str:
         name = match.group(1)
@@ -82,6 +85,8 @@ def fill(spec: TemplateSpec, params: dict[str, Any]) -> tuple[str, dict[str, str
             return ""
         if kind == "number":
             return html.escape(_number(v), quote=True)
+        if kind == "asset":
+            return html.escape(assets.get(str(v), ""), quote=True)
         return html.escape(str(v), quote=True)
 
     filled = _SLOT.sub(value, spec.html)
@@ -96,11 +101,11 @@ def fill(spec: TemplateSpec, params: dict[str, Any]) -> tuple[str, dict[str, str
 
 
 def build(spec: TemplateSpec, params: dict[str, Any], kit: dict[str, Any], *, duration_ms: int, fps: int,
-          lang: str = "en", seed: int = 1) -> str:
+          lang: str = "en", seed: int = 1, assets: dict[str, str] | None = None) -> str:
     """The composition document for one overlay window of ``duration_ms``."""
     canvas = kit.get("canvas") or {}
     width, height = int(canvas.get("width") or 1920), int(canvas.get("height") or 1080)
-    fragment, extra = fill(spec, params)
+    fragment, extra = fill(spec, params, assets)
     dur_s = max(0.001, duration_ms / 1000)
     exit_s = max(0.0, dur_s - (kit["motion"]["exit_ms"] / 1000))
     variables = {**css_variables(kit), **extra, "--dur": f"{dur_s:.3f}s", "--exit-at": f"{exit_s:.3f}s"}

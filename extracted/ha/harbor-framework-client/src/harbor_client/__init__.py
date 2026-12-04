@@ -4,9 +4,12 @@ from .client import HarborAPIClient, AsyncHarborAPIClient
 from .net.environment import HarborApiClientEnvironment
 from .version import __version__
 from .errors import (
+    BadGatewayError,
     BadRequestError,
     ConflictError,
     ForbiddenError,
+    GatewayTimeoutError,
+    GoneError,
     InternalServerError,
     NotFoundError,
     ServiceUnavailableError,

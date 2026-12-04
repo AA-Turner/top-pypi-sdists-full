@@ -204,7 +204,7 @@ class TestTheCard:
         async with served(state) as (app, _), _client(app, REMOTE) as client:
             card = (await client.get("/.well-known/agent-card.json")).json()
         accounting = AGENT_CATALOGUE["accounting"]
-        assert card["name"] == "Accounting"
+        assert card["name"] == "Bookkeeper"
         assert card["version"] == accounting.version
         assert card["supportedInterfaces"] == [
             {"protocolBinding": "JSONRPC", "url": f"{URL}/", "protocolVersion": "1.0"}
@@ -231,7 +231,7 @@ class TestTheCard:
             if extension["uri"] == "https://datalayer.ai/extensions/face/v1"
         ]
         assert [face["params"] for face in faces] == [{"emoji": "🧾"}]
-        assert card["name"] == "Accounting"
+        assert card["name"] == "Bookkeeper"
 
     @pytest.mark.asyncio
     async def test_the_extensions_its_appspec_declares_are_on_its_card(
@@ -545,7 +545,7 @@ class TestAgentServesIt:
     def test_agent_apps_run_a2a_asks_the_runtime_to_serve_it_at_its_ingress(
         self, monkeypatch: Any
     ) -> None:
-        """`agent specs run accounting.yaml --cloud --a2a`: the card names the ingress."""
+        """`agent agentspecs run accounting.yaml --cloud --a2a`: the card names the ingress."""
         import httpx as real_httpx
 
         from agent_runtimes.commands.agentspecs import configure_on

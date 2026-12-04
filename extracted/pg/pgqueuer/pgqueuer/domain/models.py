@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import traceback
 from collections.abc import MutableMapping
@@ -10,6 +11,7 @@ import anyio
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, RootModel, field_validator
 from pydantic_core import from_json
 
+from pgqueuer.domain.payload import PayloadModel, decode_payload
 from pgqueuer.domain.types import (
     EVENT_TYPES,
     JOB_STATUS,
@@ -82,11 +84,24 @@ class AnyEvent(
 ): ...
 
 
+def parse_headers(value: object) -> dict[str, object] | None:
+    """Return the job headers, or None for a value that is not a JSON object.
+
+    asyncpg returns jsonb as text, and psycopg returns it as parsed data.
+    So a JSON string from psycopg is text that can fail to parse.
+    """
+    if isinstance(value, (str, bytes)):
+        with contextlib.suppress(ValueError):
+            value = from_json(value)
+    return value if isinstance(value, dict) else None
+
+
 class Job(BaseModel):
     """A queued or in-flight job row.
 
     ``slot`` is the capacity seat held while picked under a ``concurrency_limit``;
     None for unlimited entrypoints and for rows not currently picked.
+    ``cancel_requested`` is the time a cancel found the job picked.
     """
 
     id: JobId
@@ -101,10 +116,15 @@ class Job(BaseModel):
     attempts: int = 0
     queue_manager_id: QueueManagerId | None
     slot: Slot | None = None
-    headers: Annotated[
-        dict[str, object] | None,
-        BeforeValidator(lambda x: x if x is None or isinstance(x, dict) else from_json(x)),
-    ]
+    cancel_requested: AwareDatetime | None = None
+    headers: Annotated[dict[str, object] | None, BeforeValidator(parse_headers)]
+
+    def payload_as(self, model: type[PayloadModel]) -> PayloadModel:
+        """Return the payload validated as JSON for *model*.
+
+        The call raises ValueError when the payload is None or does not validate.
+        """
+        return decode_payload(self.payload, model)
 
     def header_section(self, key: str) -> dict[str, object] | None:
         """Return the nested header dict under *key*, or None when absent or not a dict."""
@@ -132,11 +152,7 @@ class Log(BaseModel):
     status: JOB_STATUS
     priority: int
     entrypoint: QueueEntrypoint
-    traceback: Annotated[
-        TracebackRecord | None,
-        # asyncpg returns jsonb as text, psycopg as an already-parsed dict.
-        BeforeValidator(lambda x: x if x is None or isinstance(x, dict) else from_json(x)),
-    ]
+    traceback: Annotated[TracebackRecord | None, BeforeValidator(parse_headers)]
     aggregated: bool
 
 
@@ -307,6 +323,7 @@ class OverviewSnapshot(BaseModel):
     active_workers: int
     oldest_queued_age_seconds: float | None
     exceptions_recent: int
+    failed_recent: int = 0
 
 
 class TracebackRecord(BaseModel):
@@ -320,12 +337,14 @@ class TracebackRecord(BaseModel):
     @field_validator("exception_message", "traceback", "additional_context", mode="after")
     @classmethod
     def escape_nul(cls, value: object) -> object:
-        """Spell out NUL in strings, including ones nested in dicts, lists, and tuples.
+        """Spell out NUL and lone surrogates in strings, also in nested dicts, lists, and tuples.
 
-        PostgreSQL's jsonb refuses a NUL, so one in a record fails the whole log write.
+        PostgreSQL jsonb does not accept NUL, and UTF-8 cannot encode a lone surrogate.
+        Either one in a record fails the whole log write.
         """
         if isinstance(value, str):
-            return value.replace("\x00", "\\x00")
+            escaped = value.replace("\x00", "\\x00")
+            return escaped.encode("utf-8", "backslashreplace").decode("utf-8")
         if isinstance(value, dict):
             return {cls.escape_nul(key): cls.escape_nul(item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
@@ -335,7 +354,7 @@ class TracebackRecord(BaseModel):
     @classmethod
     def from_exception(
         cls,
-        exc: Exception,
+        exc: BaseException,
         job_id: JobId,
         additional_context: dict[str, object] | None = None,
     ) -> TracebackRecord:

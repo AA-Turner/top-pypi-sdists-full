@@ -21,7 +21,6 @@ from .shared_params.legal_entity_industry_classification import LegalEntityIndus
 
 __all__ = [
     "CounterpartyCreateParams",
-    "Accounting",
     "Accounts",
     "Account",
     "AccountsAccountDetails",
@@ -43,8 +42,6 @@ class CounterpartyCreateParams(TypedDict, total=False):
     name: Required[Optional[str]]
     """A human friendly name for this counterparty."""
 
-    accounting: Accounting
-
     accounts: Iterable[Account]
     """The accounts for this counterparty."""
 
@@ -53,12 +50,6 @@ class CounterpartyCreateParams(TypedDict, total=False):
 
     external_id: Optional[str]
     """An optional user-defined 180 character unique identifier."""
-
-    ledger_type: Literal["customer", "vendor"]
-    """An optional type to auto-sync the counterparty to your ledger.
-
-    Either `customer` or `vendor`.
-    """
 
     legal_entity: LegalEntity
 
@@ -84,14 +75,6 @@ class CounterpartyCreateParams(TypedDict, total=False):
     """The verification status of the counterparty."""
 
 
-class Accounting(TypedDict, total=False):
-    type: Literal["customer", "vendor"]
-    """An optional type to auto-sync the counterparty to your ledger.
-
-    Either `customer` or `vendor`.
-    """
-
-
 class AccountAccountDetail(TypedDict, total=False):
     account_number: Required[str]
 
@@ -108,7 +91,6 @@ class AccountAccountDetail(TypedDict, total=False):
         "id_number",
         "nz_number",
         "other",
-        "pan",
         "polygon_address",
         "sg_number",
         "solana_address",
@@ -252,12 +234,14 @@ Please use Account instead.
 class LegalEntityDocument(TypedDict, total=False):
     document_type: Required[
         Literal[
+            "agent_authorization_letter",
             "articles_of_incorporation",
             "certificate_of_good_standing",
             "ein_letter",
             "generic",
             "identification_back",
             "identification_front",
+            "letter_of_administration",
             "proof_of_address",
         ]
     ]
@@ -409,7 +393,16 @@ class LegalEntity(TypedDict, total=False):
     """The legal entity associations and its child legal entities."""
 
     legal_structure: Optional[
-        Literal["corporation", "llc", "non_profit", "partnership", "sole_proprietorship", "trust"]
+        Literal[
+            "corporation",
+            "estate",
+            "government_entity",
+            "llc",
+            "non_profit",
+            "partnership",
+            "sole_proprietorship",
+            "trust",
+        ]
     ]
     """The business's legal structure."""
 

@@ -297,11 +297,13 @@ class OrgInvitation(pulumi.CustomResource):
         > **IMPORTANT:**
         An organization invitation can **not** be imported once it has been accepted.
 
-        Import a user's invitation to an organization by separating the `org_id` and the `username` with a hyphen:
+        Import a user's invitation to an organization, e.g.
 
         ```sh
-        $ pulumi import mongodbatlas:index/orgInvitation:OrgInvitation my_user 1112222b3bf99403840e8934-my_user@mongodb.com
+        $ pulumi import mongodbatlas:index/orgInvitation:OrgInvitation my_user 1112222b3bf99403840e8934/my_user@mongodb.com
         ```
+
+        The legacy `{org_id}-{username}` format is still accepted but deprecated.
 
 
         :param str resource_name: The name of the resource.
@@ -380,11 +382,13 @@ class OrgInvitation(pulumi.CustomResource):
         > **IMPORTANT:**
         An organization invitation can **not** be imported once it has been accepted.
 
-        Import a user's invitation to an organization by separating the `org_id` and the `username` with a hyphen:
+        Import a user's invitation to an organization, e.g.
 
         ```sh
-        $ pulumi import mongodbatlas:index/orgInvitation:OrgInvitation my_user 1112222b3bf99403840e8934-my_user@mongodb.com
+        $ pulumi import mongodbatlas:index/orgInvitation:OrgInvitation my_user 1112222b3bf99403840e8934/my_user@mongodb.com
         ```
+
+        The legacy `{org_id}-{username}` format is still accepted but deprecated.
 
 
         :param str resource_name: The name of the resource.
@@ -476,6 +480,28 @@ class OrgInvitation(pulumi.CustomResource):
         __props__.__dict__["teams_ids"] = teams_ids
         __props__.__dict__["username"] = username
         return OrgInvitation(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            created_at: pulumi.Input[Optional[_builtins.str]] = None,
+            expires_at: pulumi.Input[Optional[_builtins.str]] = None,
+            invitation_id: pulumi.Input[Optional[_builtins.str]] = None,
+            inviter_username: pulumi.Input[Optional[_builtins.str]] = None,
+            org_id: pulumi.Input[Optional[_builtins.str]] = None,
+            roles: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            teams_ids: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            username: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["createdAt"] = created_at
+        __props__["expiresAt"] = expires_at
+        __props__["invitationId"] = invitation_id
+        __props__["inviterUsername"] = inviter_username
+        __props__["orgId"] = org_id
+        __props__["roles"] = roles
+        __props__["teamsIds"] = teams_ids
+        __props__["username"] = username
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/orgInvitation:OrgInvitation', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="createdAt")

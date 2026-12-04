@@ -1054,7 +1054,7 @@ class RedditNamespace:
         List the comments on a Reddit post by URL (author, body, score, timestamp,
         parent comment). Replies carry the parentId of the comment they answer.
 
-        Price: $0.00059 per request.
+        Price: $0.00057 per request.
 
         Example:
             res = client.reddit.post_comments(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -1138,7 +1138,7 @@ class RedditNamespace:
 
         Search Reddit posts across all subreddits by query.
 
-        Price: $0.00034 per request.
+        Price: $0.00032 per request.
 
         Example:
             res = client.reddit.search(query="mechanical keyboard")
@@ -1202,7 +1202,7 @@ class RedditNamespace:
 
         Fetch posts from a subreddit listing (hot, new, or top).
 
-        Price: $0.00037 per request.
+        Price: $0.00035 per request.
 
         Example:
             res = client.reddit.subreddit_posts(subreddit="programming")
@@ -1245,7 +1245,7 @@ class RedditNamespace:
 
         Search posts within a single subreddit by query, sort, and timeframe.
 
-        Price: $0.00034 per request.
+        Price: $0.00032 per request.
 
         Example:
             res = client.reddit.subreddit_search(query="push ups", subreddit="Fitness")
@@ -1449,7 +1449,7 @@ class AsyncRedditNamespace:
         List the comments on a Reddit post by URL (author, body, score, timestamp,
         parent comment). Replies carry the parentId of the comment they answer.
 
-        Price: $0.00059 per request.
+        Price: $0.00057 per request.
 
         Example:
             res = client.reddit.post_comments(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -1533,7 +1533,7 @@ class AsyncRedditNamespace:
 
         Search Reddit posts across all subreddits by query.
 
-        Price: $0.00034 per request.
+        Price: $0.00032 per request.
 
         Example:
             res = client.reddit.search(query="mechanical keyboard")
@@ -1597,7 +1597,7 @@ class AsyncRedditNamespace:
 
         Fetch posts from a subreddit listing (hot, new, or top).
 
-        Price: $0.00037 per request.
+        Price: $0.00035 per request.
 
         Example:
             res = client.reddit.subreddit_posts(subreddit="programming")
@@ -1640,7 +1640,7 @@ class AsyncRedditNamespace:
 
         Search posts within a single subreddit by query, sort, and timeframe.
 
-        Price: $0.00034 per request.
+        Price: $0.00032 per request.
 
         Example:
             res = client.reddit.subreddit_search(query="push ups", subreddit="Fitness")

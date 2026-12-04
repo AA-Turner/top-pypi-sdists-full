@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import json
+import queue
 import uuid
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 
 import pytest
 import time_machine
+from fastapi.testclient import TestClient
+from pydantic_core import PydanticSerializationError
 
+from examples import fastapi_worker
+from examples.fastapi_usage import create_app, get_pgq_queries
+from pgqueuer import Job, PgQueuer
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.inmemory.jobs import ReadyLane
 from pgqueuer.domain.errors import DuplicateJobError
-from pgqueuer.domain.models import CronExpressionEntrypoint
+from pgqueuer.domain.models import CronExpressionEntrypoint, TracebackRecord
 from pgqueuer.domain.types import (
     JOB_STATUS,
     CronEntrypoint,
@@ -40,6 +48,42 @@ async def test_enqueue_single(queries: InMemoryQueries) -> None:
     assert stats[0].count == 1
     assert stats[0].entrypoint == "my_ep"
     assert stats[0].status == "queued"
+
+
+async def test_enqueue_keeps_bytearray_payload(queries: InMemoryQueries) -> None:
+    """The in-memory queue keeps a bytearray payload unchanged."""
+    [job_id] = await queries.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]
+    assert queries.job_table.rows[job_id].payload == b"x"
+
+
+def test_fastapi_example_enqueues_without_postgres() -> None:
+    """The example route enqueues into in-memory queries that dependency_overrides supplies."""
+    queries = InMemoryQueries(driver=InMemoryDriver())
+    app = create_app()
+    app.dependency_overrides[get_pgq_queries] = lambda: queries
+    response = TestClient(app).post("/reset_password_email", params={"user_name": "alice"})
+    assert response.status_code == HTTPStatus.CREATED
+    [stat] = asyncio.run(queries.queue_size())
+    assert stat.entrypoint == "reset_email_by_user_name"
+
+
+def test_fastapi_worker_example_runs_job_and_stops_with_app(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The lifespan worker runs a job that a route enqueued and stops when the app stops."""
+    pgq = PgQueuer.in_memory()
+    payloads = queue.Queue[bytes | None]()
+
+    @pgq.entrypoint("reset_email_by_user_name")
+    async def reset_email_by_user_name(job: Job) -> None:
+        payloads.put(job.payload)
+
+    app = fastapi_worker.create_app(lambda: nullcontext(pgq))
+    with TestClient(app) as client:
+        response = client.post("/reset_password_email", params={"user_name": "alice"})
+        assert response.status_code == HTTPStatus.CREATED
+        assert payloads.get(timeout=5) == b'{"user_name": "alice"}'
+    assert caplog.records == []
 
 
 async def test_enqueue_batch(queries: InMemoryQueries) -> None:
@@ -594,6 +638,22 @@ async def test_ready_lane_rebuild_keeps_live_and_deferred_jobs(queries: InMemory
     assert lane.dead == dead_entries(lane)
 
 
+async def test_new_higher_priority_job_comes_next_after_the_cursor_moved(
+    queries: InMemoryQueries,
+) -> None:
+    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)}
+    qm_id = QueueManagerId(uuid.uuid4())
+    heartbeat = timedelta(seconds=30)
+    await queries.enqueue(["ep"] * 20, [None] * 20, [0] * 20)
+    await queries.dequeue(2, params, qm_id, None, heartbeat_timeout=heartbeat)
+    # This dequeue moves the cursor past the two picked jobs.
+    await queries.dequeue(2, params, qm_id, None, heartbeat_timeout=heartbeat)
+    (urgent,) = await queries.enqueue("ep", None, priority=5)
+
+    (job,) = await queries.dequeue(1, params, qm_id, None, heartbeat_timeout=heartbeat)
+    assert job.id == urgent
+
+
 async def test_clear_queue_filtered_then_reenqueue_same_entrypoint(
     queries: InMemoryQueries,
 ) -> None:
@@ -719,6 +779,46 @@ async def test_log_jobs_logs_job_still_in_queue(queries: InMemoryQueries) -> Non
     history = await queries.job_log_history(jid)
     assert [e.status for e in history] == ["queued", "picked", "successful"]
     assert await queries.job_status([jid]) == [(jid, "successful")]
+
+
+async def test_log_jobs_with_unserializable_record_keeps_batch_picked(
+    queries: InMemoryQueries,
+) -> None:
+    """A record that does not serialize changes no row in its batch, as in PostgreSQL."""
+    await queries.enqueue(["ep", "ep"], [None, None], [0, 0])
+    (done, failed) = await queries.dequeue(
+        10,
+        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
+        QueueManagerId(uuid.uuid4()),
+        None,
+        heartbeat_timeout=timedelta(seconds=30),
+    )
+    record = TracebackRecord.from_exception(ValueError("boom"), failed.id, {"x": object()})
+
+    with pytest.raises(PydanticSerializationError):
+        await queries.log_jobs([(done, "successful", None), (failed, "exception", record)])
+
+    assert [row.status for row in queries.jobs.values()] == ["picked", "picked"]
+
+
+async def test_retry_job_with_unserializable_record_keeps_job_picked(
+    queries: InMemoryQueries,
+) -> None:
+    """A retry with a record that does not serialize changes no row, as in PostgreSQL."""
+    await queries.enqueue("ep", None)
+    (job,) = await queries.dequeue(
+        10,
+        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
+        QueueManagerId(uuid.uuid4()),
+        None,
+        heartbeat_timeout=timedelta(seconds=30),
+    )
+    record = TracebackRecord.from_exception(ValueError("boom"), job.id, {"x": object()})
+
+    with pytest.raises(PydanticSerializationError):
+        await queries.retry_job(job, timedelta(0), record)
+
+    assert [(row.status, row.attempts) for row in queries.jobs.values()] == [("picked", 0)]
 
 
 # ---------------------------------------------------------------------------
@@ -1162,7 +1262,7 @@ async def test_fetch_schedule_moves_next_run_on(queries: InMemoryQueries) -> Non
         assert await queries.fetch_schedule({key: timedelta(hours=1)}) == []
 
     (schedule,) = await queries.peek_schedule()
-    assert schedule.next_run == datetime(2026, 10, 22, 13, 0, 0, tzinfo=UTC)
+    assert schedule.next_run == datetime(2026, 10, 22, 13, 0, 0, 250_000, tzinfo=UTC)
 
 
 async def test_fetch_schedule_reclaim_moves_next_run_on(queries: InMemoryQueries) -> None:
@@ -1177,7 +1277,7 @@ async def test_fetch_schedule_reclaim_moves_next_run_on(queries: InMemoryQueries
         (reclaimed,) = await queries.fetch_schedule({key: timedelta(hours=1)})
 
     assert reclaimed.id == first.id
-    assert reclaimed.next_run == datetime(2026, 10, 22, 13, 0, 31, tzinfo=UTC)
+    assert reclaimed.next_run == datetime(2026, 10, 22, 13, 0, 31, 250_000, tzinfo=UTC)
 
 
 async def test_fetch_schedule_picks_again_once_next_run_is_due(
@@ -1194,6 +1294,20 @@ async def test_fetch_schedule_picks_again_once_next_run_is_due(
         (again,) = await queries.fetch_schedule({key: timedelta(hours=1)})
 
     assert again.id == picked.id
+
+
+async def test_fetch_schedule_runs_a_tick_once_with_worker_clock_ahead(
+    queries: InMemoryQueries,
+) -> None:
+    key = CronExpressionEntrypoint(CronEntrypoint("every_second"), CronExpression("* * * * * *"))
+    # At 12:00:00.250 a worker clock 5 ms ahead sees the next tick in 745 ms.
+    to_next_tick = {key: timedelta(milliseconds=745)}
+    with time_machine.travel(datetime(2026, 10, 22, 12, 0, 0, 250_000, tzinfo=UTC), tick=False):
+        await queries.insert_schedule({key: timedelta(seconds=0)})
+        (picked,) = await queries.fetch_schedule(to_next_tick)
+        await queries.set_schedule_queued({picked.id})
+
+        assert await queries.fetch_schedule(to_next_tick) == []
 
 
 # ---------------------------------------------------------------------------

@@ -193,8 +193,6 @@ MAXIMUM_BODY_CHARACTERS = 10000
 
 @dataclass(frozen=True, slots=True)
 class PullRequestReviewPolicyConfig:
-    zero_review_below_counted_lines: int
-    two_reviews_above_counted_lines: int
     migration_roots: tuple[str, ...]
     required_checks: tuple[str, ...]
     required_body_sections: tuple[str, ...]
@@ -564,6 +562,12 @@ class TrackedText:
 
 
 @dataclass(frozen=True, slots=True)
+class ScriptReferenceEvidence:
+    candidates: tuple[str, ...]
+    referrers: tuple[TrackedText, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RepositorySnapshot:
     manifest: Manifest
     baseline: Baseline | None
@@ -574,6 +578,7 @@ class RepositorySnapshot:
     migration_comparison: MigrationComparison | None = None
     documentation_comparison: DocumentationComparison | None = None
     tracked_texts: tuple[TrackedText, ...] = ()
+    script_references: ScriptReferenceEvidence | None = None
 
 
 @runtime_checkable

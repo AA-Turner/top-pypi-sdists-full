@@ -1335,7 +1335,7 @@ class GoogleNamespace:
         Search Google News by keyword and get fresh articles (headlines, sources,
         links, and publish times) as clean JSON.
 
-        Price: $0.00076 per request.
+        Price: $0.00074 per request.
 
         Example:
             res = client.google.news(gl="us", hl="en", query="openai")
@@ -1473,9 +1473,9 @@ class GoogleNamespace:
         call, with true absolute positions rather than per-page numbering. One
         charge per call whatever the depth, which normally makes it cheaper than
         paging google.search past roughly 20 results; when the backup source has to
-        answer, the call costs more, up to $0.024. It reads ten pages of Google to
-        build the list, so a call can take up to about five minutes - use
-        google.search when you want the first page back in a second.
+        answer, the call costs more. It reads ten pages of Google to build the list,
+        so a call can take up to about five minutes - use google.search when you
+        want the first page back in a second.
 
         Price: $0.0018 per request.
 
@@ -1791,7 +1791,7 @@ class AsyncGoogleNamespace:
         Search Google News by keyword and get fresh articles (headlines, sources,
         links, and publish times) as clean JSON.
 
-        Price: $0.00076 per request.
+        Price: $0.00074 per request.
 
         Example:
             res = client.google.news(gl="us", hl="en", query="openai")
@@ -1929,9 +1929,9 @@ class AsyncGoogleNamespace:
         call, with true absolute positions rather than per-page numbering. One
         charge per call whatever the depth, which normally makes it cheaper than
         paging google.search past roughly 20 results; when the backup source has to
-        answer, the call costs more, up to $0.024. It reads ten pages of Google to
-        build the list, so a call can take up to about five minutes - use
-        google.search when you want the first page back in a second.
+        answer, the call costs more. It reads ten pages of Google to build the list,
+        so a call can take up to about five minutes - use google.search when you
+        want the first page back in a second.
 
         Price: $0.0018 per request.
 

@@ -18,7 +18,7 @@ from torch.nn import functional as F
 from fla.layers.rwkv6 import LoRA
 from fla.layers.utils import get_layer_cache, update_layer_cache
 from fla.modules import GroupNorm
-from fla.modules.l2norm import l2_norm
+from fla.modules.norm.l2norm import l2_norm
 from fla.modules.token_shift import token_shift
 from fla.ops.rwkv7 import chunk_rwkv7, fused_mul_recurrent_rwkv7
 from fla.ops.rwkv7.fused_addcmul import fused_addcmul_rwkv7
@@ -163,7 +163,7 @@ class RWKV7Attention(nn.Module):
 
         # Initialize only when we're processing the RWKV7Attention module itself
         if isinstance(module, RWKV7Attention) and self.layer_idx is not None:
-            ratio_0_to_1 = self.layer_idx / (self.num_hidden_layers - 1)  # 0 to 1
+            ratio_0_to_1 = self.layer_idx / max(self.num_hidden_layers - 1, 1)  # 0 to 1
             ratio_1_to_almost0 = 1.0 - (self.layer_idx / self.num_hidden_layers)  # 1 to ~0
 
             # Create position-based initialization tensor

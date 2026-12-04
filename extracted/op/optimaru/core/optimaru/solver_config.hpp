@@ -87,6 +87,12 @@ struct SolverConfigBase {
     // start, and a solver on the engine's own multi-start never reads it.
     // Null in any other solve.
     std::shared_ptr<std::atomic<bool>> stop_flag;
+
+#ifdef OPTIMARU_EXT_RUN
+    // The build's own run settings (settings.hpp, extension point), which
+    // settings_from passes on to RunSettings::extension.
+    ext::RunExtension extension;
+#endif
 };
 
 // The second base, for a use case that runs the engine's adaptive ruin &
@@ -146,6 +152,19 @@ struct HasSolverConfigBase : std::false_type {};
 template <typename Config>
 struct HasSolverConfigBase<Config, std::void_t<typename Config::score_type>>
     : std::is_base_of<SolverConfigBase<typename Config::score_type>, Config> {};
+
+#ifdef OPTIMARU_EXT_RUN
+// A Config's run extension (settings.hpp, extension point); none off SolverConfigBase.
+template <typename Config>
+ext::RunExtension run_extension_of(const Config& config) {
+    if constexpr (HasSolverConfigBase<Config>::value) {
+        return config.extension;
+    } else {
+        (void)config;
+        return {};
+    }
+}
+#endif
 
 // Whether a solved candidate has reached its Config's target. A Config that
 // keeps its target outside SolverConfigBase has none the pool can read.
@@ -229,6 +248,11 @@ Settings settings_from(const Config& config) {
         settings.stop.target_score = config.target_score;
         settings.run.on_new_best = config.on_new_best;
     }
+#ifdef OPTIMARU_EXT_RUN
+    if constexpr (detail::HasSolverConfigBase<Config>::value) {
+        settings.run.extension = config.extension;
+    }
+#endif
     if constexpr (std::is_base_of_v<AcceptanceConfig, Config>) {
         AcceptanceSettings& acceptance = settings.acceptance;
         acceptance.rule = config.rule;
@@ -289,7 +313,12 @@ void solve_parallel_starts(const Config& config, Problem& problem, const SolveOn
     std::vector<Problem> candidates(static_cast<std::size_t>(starts), problem);
     std::vector<std::exception_ptr> failures(candidates.size());
     auto stop = std::make_shared<std::atomic<bool>>(false);
-    run_worker_threads(starts, *stop, [&config, &candidates, &failures, &stop, &solve_one](int i) {
+#ifdef OPTIMARU_EXT_RUN
+    // The extension's view of this run (settings.hpp, extension point).
+    const ext::RunExtension run_extension = detail::run_extension_of(config);
+    ext::StartGroup ext_starts(run_extension, starts);
+#endif
+    run_worker_threads(starts, *stop, [&](int i) {
         const auto index = static_cast<std::size_t>(i);
         try {
             Config start = config;
@@ -297,9 +326,25 @@ void solve_parallel_starts(const Config& config, Problem& problem, const SolveOn
             start.stop_flag = stop;
             start.seed += static_cast<std::uint64_t>(i);
             if (i != 0) start.on_new_best = nullptr;  // only start 0 reports
+#ifdef OPTIMARU_EXT_RUN
+            // Every start enters (a Config off SolverConfigBase carries no
+            // extension: it enters with one of its own that nothing reads).
+            ext::RunExtension unread;
+            ext::RunExtension* start_extension = &unread;
+            if constexpr (detail::HasSolverConfigBase<Config>::value) {
+                start_extension = &start.extension;
+            }
+            ext_starts.enter(*start_extension, i);
+#endif
             solve_one(start, candidates[index], i);
+#ifdef OPTIMARU_EXT_RUN
+            ext_starts.leave(i);
+#endif
             if (detail::reached_target(start, candidates[index])) stop->store(true);
         } catch (...) {
+#ifdef OPTIMARU_EXT_RUN
+            ext_starts.leave(i);
+#endif
             failures[index] = std::current_exception();
             stop->store(true);
         }

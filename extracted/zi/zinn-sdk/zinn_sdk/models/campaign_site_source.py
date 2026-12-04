@@ -24,7 +24,8 @@ class CampaignSiteSource:
     """
     Attributes:
         id (UUID):
-        site_id (UUID):
+        site_id (None | UUID):
+        connection_id (None | UUID):
         kind (CampaignSiteSourceKind):
         table (str):
         mapping (CampaignSiteSourceMapping): Which table and columns of the site hold the people. `id` and either
@@ -41,11 +42,14 @@ class CampaignSiteSource:
         consented (int):
         withdrawn (int):
         created_at (datetime.datetime):
+        known_id (None | str | Unset): The known plugin source this row reads (see
+            CampaignSiteSourceCandidate.known_id); null for a custom table or the hosted forms.
         sync_started (bool | Unset):
     """
 
     id: UUID
-    site_id: UUID
+    site_id: None | UUID
+    connection_id: None | UUID
     kind: CampaignSiteSourceKind
     table: str
     mapping: CampaignSiteSourceMapping
@@ -60,13 +64,24 @@ class CampaignSiteSource:
     consented: int
     withdrawn: int
     created_at: datetime.datetime
+    known_id: None | str | Unset = UNSET
     sync_started: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
 
-        site_id = str(self.site_id)
+        site_id: None | str
+        if isinstance(self.site_id, UUID):
+            site_id = str(self.site_id)
+        else:
+            site_id = self.site_id
+
+        connection_id: None | str
+        if isinstance(self.connection_id, UUID):
+            connection_id = str(self.connection_id)
+        else:
+            connection_id = self.connection_id
 
         kind = self.kind.value
 
@@ -104,6 +119,12 @@ class CampaignSiteSource:
 
         created_at = self.created_at.isoformat()
 
+        known_id: None | str | Unset
+        if isinstance(self.known_id, Unset):
+            known_id = UNSET
+        else:
+            known_id = self.known_id
+
         sync_started = self.sync_started
 
         field_dict: dict[str, Any] = {}
@@ -112,6 +133,7 @@ class CampaignSiteSource:
             {
                 "id": id,
                 "site_id": site_id,
+                "connection_id": connection_id,
                 "kind": kind,
                 "table": table,
                 "mapping": mapping,
@@ -128,6 +150,8 @@ class CampaignSiteSource:
                 "created_at": created_at,
             }
         )
+        if known_id is not UNSET:
+            field_dict["known_id"] = known_id
         if sync_started is not UNSET:
             field_dict["sync_started"] = sync_started
 
@@ -140,7 +164,35 @@ class CampaignSiteSource:
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
-        site_id = UUID(d.pop("site_id"))
+        def _parse_site_id(data: object) -> None | UUID:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                site_id_type_0 = UUID(data)
+
+                return site_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | UUID, data)
+
+        site_id = _parse_site_id(d.pop("site_id"))
+
+        def _parse_connection_id(data: object) -> None | UUID:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                connection_id_type_0 = UUID(data)
+
+                return connection_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | UUID, data)
+
+        connection_id = _parse_connection_id(d.pop("connection_id"))
 
         kind = CampaignSiteSourceKind(d.pop("kind"))
 
@@ -196,11 +248,21 @@ class CampaignSiteSource:
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
+        def _parse_known_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        known_id = _parse_known_id(d.pop("known_id", UNSET))
+
         sync_started = d.pop("sync_started", UNSET)
 
         campaign_site_source = cls(
             id=id,
             site_id=site_id,
+            connection_id=connection_id,
             kind=kind,
             table=table,
             mapping=mapping,
@@ -215,6 +277,7 @@ class CampaignSiteSource:
             consented=consented,
             withdrawn=withdrawn,
             created_at=created_at,
+            known_id=known_id,
             sync_started=sync_started,
         )
 

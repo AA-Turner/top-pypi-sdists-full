@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bioblend
-Version: 1.9.0
+Version: 1.10.0
 Summary: Library for interacting with the Galaxy API
 Author-email: Enis Afgan <afgane@gmail.com>
 Maintainer-email: Nicola Soranzo <nicola.soranzo@earlham.ac.uk>
@@ -13,22 +13,26 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Scientific/Engineering :: Bio-Informatics
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: PyYAML
-Requires-Dist: requests>=2.20.0
+Requires-Dist: requests>=2.34.0
 Requires-Dist: requests-toolbelt!=0.9.0,>=0.5.1
 Requires-Dist: tuspy
+Requires-Dist: typing-extensions>=4.4.0
+Requires-Dist: urllib3>=2.0
 Provides-Extra: testing
 Requires-Dist: pytest; extra == "testing"
+Requires-Dist: pytest-httpserver; extra == "testing"
+Requires-Dist: werkzeug; extra == "testing"
 Dynamic: license-file
 
 .. image:: https://img.shields.io/pypi/v/bioblend.svg
@@ -48,8 +52,8 @@ BioBlend is a Python library for interacting with the `Galaxy`_ API.
 
 BioBlend is supported and tested on:
 
-- Python 3.10 - 3.14
-- Galaxy release 19.05 and later.
+- Python 3.11 - 3.15
+- Galaxy release 20.05 and later.
 
 Full docs are available at https://bioblend.readthedocs.io/ with a quick library
 overview also available in `ABOUT.rst <./ABOUT.rst>`_.

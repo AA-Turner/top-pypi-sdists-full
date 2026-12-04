@@ -55,10 +55,16 @@ WORK_LIKE: frozenset[str] = WORK_LIKE_TYPES
 # `decide()`'s `active_count > 0` guard would wait on a row that already
 # reaped and never actually change state (see `coord.agent.REFUSED_POLICY`/
 # `REFUSED_PREMISE`/`NEEDS_DECOMPOSITION`).
+#
+# #4303: "lost" joins the set for the identical reason — a row
+# `coord.reconcile._reconcile_host_unreachable` reaped off a continuously
+# unreachable host has already been re-dispatched (or parked) elsewhere by
+# the time anything reads this; counting it as still active would make
+# `coord drive` wait on a leg that will never change state again.
 TERMINAL_STATUSES = frozenset(
     {
         "done", "failed", "cancelled", "merged", "advisory",
-        "refused_policy", "refused_premise", "needs_decomposition",
+        "refused_policy", "refused_premise", "needs_decomposition", "lost",
     }
 )
 
@@ -193,6 +199,17 @@ class IssueState:
     review_machine: str = ""
     review_num_turns: int | None = None
     review_cost_usd: float | None = None
+    # #4288: provenance for `review_verdict` — mirrors
+    # `coord.models.Assignment.verdict_source`/`verdict_source_reason`
+    # (already on the `/board` wire via `coord.board_schema.BoardAssignment`)
+    # so `_decide_review` can tell a #4287 mechanically-recorded "native
+    # evidence missing" request-changes verdict apart from an ordinary
+    # reviewer finding, WITHOUT re-deriving the mechanical check itself —
+    # `coord.review.is_native_evidence_missing_mechanical_verdict` is the
+    # one place that question is answered (#2096). `""` (the overwhelming
+    # majority — a real reviewer's own verdict) never matches that predicate.
+    review_verdict_source: str = ""
+    review_verdict_source_reason: str = ""
 
     smoke_aid: str = ""
     smoke_status: str = ""
@@ -611,6 +628,8 @@ def project(payload: dict, repo: str, issue: int, config: Any) -> IssueState:
         review_machine=g(review, "machine_name"),
         review_num_turns=g(review, "num_turns", None),
         review_cost_usd=g(review, "cost_usd", None),
+        review_verdict_source=g(review, "verdict_source"),
+        review_verdict_source_reason=g(review, "verdict_source_reason"),
         smoke_aid=g(smoke, "assignment_id"),
         smoke_status=g(smoke, "status"),
         smoke_failure_reason=g(smoke, "failure_reason"),

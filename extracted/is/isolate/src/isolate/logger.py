@@ -50,12 +50,16 @@ class IsolateLogger:
             "level": level.name,
             "message": message,
             **self.log_labels,
-            **{
+        }
+        # Caller labels never replace a record field or platform label, except
+        # `level`: apps set it on purpose and it is not attribution.
+        record.update(
+            {
                 key: value
                 for key, value in caller_labels.items()
-                if key not in _RESERVED_LABELS
-            },
-        }
+                if key not in _RESERVED_LABELS and (key == "level" or key not in record)
+            }
+        )
         print(json.dumps(record))
 
     @classmethod

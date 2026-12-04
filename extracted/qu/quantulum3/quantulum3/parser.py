@@ -115,7 +115,7 @@ def get_values(item, lang="en_US"):
     value, factors = resolve_exponents(value)
     _LOGGER.debug("After exponent resolution: {}".format(value))
 
-    value = re.sub(fracs, callback, value, re.IGNORECASE)
+    value = re.sub(fracs, callback, value)
 
     range_separator = re.findall(
         r"\d+ ?((?:-\ )?(?:%s)) ?\d" % "|".join(reg.ranges(lang)), value
@@ -227,9 +227,13 @@ def build_unit_name(dimensions, lang="en_US"):
 
 
 ###############################################################################
-def get_unit_from_dimensions(dimensions, text, lang="en_US", classifier_path=None):
+def get_unit_from_dimensions(
+    dimensions, text, lang="en_US", classifier_path=None, context=None
+):
     """
     Reconcile a unit based on its dimensionality.
+    :param context: quantity context for the disambiguation backends, see
+        disambiguation_context
     """
 
     key = load.get_key_from_dimensions(dimensions)
@@ -241,7 +245,9 @@ def get_unit_from_dimensions(dimensions, text, lang="en_US", classifier_path=Non
         unit = cls.Unit(
             name=build_unit_name(dimensions, lang),
             dimensions=dimensions,
-            entity=get_entity_from_dimensions(dimensions, text, lang, classifier_path),
+            entity=get_entity_from_dimensions(
+                dimensions, text, lang, classifier_path, context
+            ),
         )
 
     # Carry on original composition
@@ -268,10 +274,14 @@ def infer_name(unit):
 
 
 ###############################################################################
-def get_entity_from_dimensions(dimensions, text, lang="en_US", classifier_path=None):
+def get_entity_from_dimensions(
+    dimensions, text, lang="en_US", classifier_path=None, context=None
+):
     """
     Infer the underlying entity of a unit (e.g. "volume" for "m^3") based on
     its dimensionality.
+    :param context: quantity context for the disambiguation backends, see
+        disambiguation_context
     """
 
     new_derived = [
@@ -282,7 +292,19 @@ def get_entity_from_dimensions(dimensions, text, lang="en_US", classifier_path=N
     final_derived = sorted(new_derived, key=lambda x: x["base"])
     key = load.get_key_from_dimensions(final_derived)
 
-    ent = dis.disambiguate_entity(key, text, lang, classifier_path)
+    candidates = load.entities(lang).derived.get(key, ())
+    if len(candidates) > 1:
+        # Area is defined as length squared. Fuel consumption only shares
+        # those dimensions after expanding volume per length.
+        declared = [
+            entity
+            for entity in candidates
+            if tuple(sorted(load.get_key_from_dimensions(entity.dimensions))) == key
+        ]
+        if len(declared) == 1:
+            return declared[0]
+
+    ent = dis.disambiguate_entity(key, text, lang, classifier_path, context=context)
     if ent is None:
         _LOGGER.debug("\tCould not find entity for: %s", key)
         ent = cls.Entity(name="unknown", dimensions=new_derived)
@@ -299,9 +321,32 @@ def parse_unit(item, unit, slash, lang="en_US"):
 
 
 ###############################################################################
-def get_unit(item, text, lang="en_US", classifier_path=None):
+def disambiguation_context(item, text, end=None, orig_text=None, shifts=None):
+    """
+    Context of a regex hit for the disambiguation backend: ``(text, span)``
+    from the number to `end` (the end of the unit being disambiguated, so not
+    trailing words of the match). When `orig_text` and `shifts` (from
+    `substitute_values`) are given, the span is mapped back into the raw
+    original text.
+    """
+    span = (item.start(), item.end() if end is None else end)
+    if orig_text is not None and shifts is not None:
+        start, stop = span[0] - shifts[span[0]], span[1] - shifts[span[1] - 1]
+        while start < stop and orig_text[start].isspace():
+            start += 1
+        while stop > start and orig_text[stop - 1].isspace():
+            stop -= 1
+        return orig_text, (start, stop)
+    return text, span
+
+
+def get_unit(
+    item, text, lang="en_US", classifier_path=None, orig_text=None, shifts=None
+):
     """
     Extract unit from regex hit.
+    :param orig_text, shifts: the original text and the offsets of `text` in
+        it (from substitute_values), for the disambiguation backends
     """
 
     group_units = ["prefix", "unit1", "unit2", "unit3", "unit4"]
@@ -313,8 +358,11 @@ def get_unit(item, text, lang="en_US", classifier_path=None):
 
     if len(item_units) == 0:
         unit = load.units(lang).names["dimensionless"]
+        # An operator without a unit is outside the quantity.
+        unit_shortening = item.end() - item.end("value")
     else:
         derived, slash = [], False
+        unit_ends = []  # end of each unit in `derived`, for the context span
         multiplication_operator = False
         for index in range(0, 5):
             unit = item.group(group_units[index])
@@ -343,6 +391,7 @@ def get_unit(item, text, lang="en_US", classifier_path=None):
                             # (before the current) with a space
                             # which should always be the preceding operator
                             derived.pop()
+                            unit_ends.pop()
                             operator_index = group_operators[index - 2]
                         # Remove (original length - new end) characters
                         unit_shortening = item.end() - item.start(operator_index)
@@ -362,10 +411,20 @@ def get_unit(item, text, lang="en_US", classifier_path=None):
             # Determine which unit follows
             if unit:
                 unit_surface, power = parse_unit(item, unit, slash, lang)
-                base = dis.disambiguate_unit(unit_surface, text, lang, classifier_path)
+                end = item.end(group_units[index])
+                context = disambiguation_context(item, text, end, orig_text, shifts)
+                base = dis.disambiguate_unit(
+                    unit_surface, text, lang, classifier_path, context=context
+                )
                 derived += [{"base": base, "power": power, "surface": unit_surface}]
+                unit_ends.append(end)
 
-        unit = get_unit_from_dimensions(derived, text, lang, classifier_path)
+        context = disambiguation_context(
+            item, text, unit_ends[-1] if unit_ends else None, orig_text, shifts
+        )
+        unit = get_unit_from_dimensions(
+            derived, text, lang, classifier_path, context=context
+        )
 
     _LOGGER.debug("\tUnit: %s", unit)
     _LOGGER.debug("\tEntity: %s", unit.entity)
@@ -529,8 +588,9 @@ def parse(
     verbose : bool
         If True, print debug information. Default is False.
     classifier_path : str
-        Path to the classifier model. Default is None, which uses the default
-        model for the given language.
+        Directory of a potion disambiguation model (see
+        quantulum3.model_disambiguation). Default is None, which uses the
+        packaged model chosen by model_disambiguation.set_backend.
 
     Returns
     -------
@@ -561,7 +621,9 @@ def parse(
         try:
             uncert, values = get_values(item, lang)
 
-            unit, unit_shortening = get_unit(item, text, lang, classifier_path)
+            unit, unit_shortening = get_unit(
+                item, text, lang, classifier_path, orig_text=orig_text, shifts=shifts
+            )
             surface, span = get_surface(shifts, orig_text, item, text, unit_shortening)
             objs = build_quantity(
                 orig_text,
@@ -583,7 +645,7 @@ def parse(
     if verbose:  # pragma: no cover
         logging.root.setLevel(prev_level)
 
-    quantities = handle_consecutive_quantities(quantities, text)
+    quantities = handle_consecutive_quantities(quantities, orig_text)
     return quantities
 
 

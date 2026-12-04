@@ -23,6 +23,7 @@ class RecentPipelineRunResponse:
         status (PipelineRunStatus | str):
         destination_name (None | str | Unset):
         duration_ms (int | None | Unset):
+        is_total_rows_loaded_partial (bool | Unset):  Default: False.
         started_at (datetime.datetime | None | Unset):
         total_rows_loaded (int | Unset):  Default: 0.
     """
@@ -32,6 +33,7 @@ class RecentPipelineRunResponse:
     status: PipelineRunStatus | str
     destination_name: None | str | Unset = UNSET
     duration_ms: int | None | Unset = UNSET
+    is_total_rows_loaded_partial: bool | Unset = False
     started_at: datetime.datetime | None | Unset = UNSET
     total_rows_loaded: int | Unset = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -59,6 +61,8 @@ class RecentPipelineRunResponse:
         else:
             duration_ms = self.duration_ms
 
+        is_total_rows_loaded_partial = self.is_total_rows_loaded_partial
+
         started_at: None | str | Unset
         if isinstance(self.started_at, Unset):
             started_at = UNSET
@@ -82,6 +86,8 @@ class RecentPipelineRunResponse:
             field_dict["destination_name"] = destination_name
         if duration_ms is not UNSET:
             field_dict["duration_ms"] = duration_ms
+        if is_total_rows_loaded_partial is not UNSET:
+            field_dict["is_total_rows_loaded_partial"] = is_total_rows_loaded_partial
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
         if total_rows_loaded is not UNSET:
@@ -127,6 +133,8 @@ class RecentPipelineRunResponse:
 
         duration_ms = _parse_duration_ms(d.pop("duration_ms", UNSET))
 
+        is_total_rows_loaded_partial = d.pop("is_total_rows_loaded_partial", UNSET)
+
         def _parse_started_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -152,6 +160,7 @@ class RecentPipelineRunResponse:
             status=status,
             destination_name=destination_name,
             duration_ms=duration_ms,
+            is_total_rows_loaded_partial=is_total_rows_loaded_partial,
             started_at=started_at,
             total_rows_loaded=total_rows_loaded,
         )

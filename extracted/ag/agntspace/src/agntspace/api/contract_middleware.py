@@ -38,6 +38,16 @@ ROUTE_CONTRACT_MAP: list[tuple[str, str, str]] = [
     ("DELETE", "/api/video/projects", "edit_video"),
     # VID1-03: the brand kit every overlay reads (the Look panel and the CLI).
     ("PUT", "/api/video/brand-kit", "edit_video"),
+    # VID1-05: approving or removing a video style rule writes the person's
+    # style file; forgetting a saved example trashes its still.
+    ("POST", "/api/video-style-rules/proposals", "edit_video"),
+    # VID1-09: approving style notes adds a reference to the visuals skill.
+    ("POST", "/api/video-style-studies/proposals", "edit_video"),
+    ("DELETE", "/api/video/style-rules", "edit_video"),
+    ("DELETE", "/api/video/approved-work", "edit_video"),
+    # VID1-10: the golden set and its blind picks.
+    ("POST", "/api/video/golden", "edit_video"),
+    ("DELETE", "/api/video/golden", "edit_video"),
     # === CRITICAL — always enforced ===
     ("PUT", "/api/contract", "modify_contract"),
     ("PUT", "/api/vault/file/system/identity/SOUL", "modify_soul"),
@@ -110,6 +120,9 @@ ROUTE_CONTRACT_MAP: list[tuple[str, str, str]] = [
     # needs a contract authorization in scope.
 
     ("PUT", "/api/agent-runs/ci/settings", "write_vault"),  # config.toml [agent_runs], like PUT /api/settings
+    # Pause / resume / dismiss a GitHub Actions run: cancels or re-runs it on GitHub, an
+    # outward-facing change, so it has its own action (confirm tier in the template).
+    ("POST", "/api/agent-runs/ci/runs", "control_ci"),
     # === Agent runs (coding-agent observability) ===
     # NOTE: /api/agent-runs/* is deliberately UNMAPPED — the routes are
     # bookkeeping: agents report their own run telemetry (events), and the

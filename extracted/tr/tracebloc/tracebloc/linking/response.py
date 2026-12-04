@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from termcolor import colored
 
-from ..api.responses import REUPLOAD_HINT, error_text, is_load_failed
+from ..api.responses import REUPLOAD_HINT, error_text, is_load_failed, with_session_hint
 from ..client import BUSY_MESSAGE
 from ..console.logger import say
 from ..raw_mode.width_note import raw_width_note
@@ -230,6 +230,7 @@ def _raise_for_unmapped_status(response: requests.Response) -> None:
             )
         if body:
             error_message += f"\n{body}"
+        error_message = with_session_hint(error_message, status)
         raise DatasetLinkingError(error_message) from APIError(
             status,
             body or reason or "Unknown error",

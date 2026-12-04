@@ -18,6 +18,7 @@
 #include "_leggauss_table.h"
 #include "_accel_somm_proj_inline.h"
 #include "_somm_proj_core.h"
+#include "_soil_ends_inline.h"
 
 // MSVC builds every TU /fp:fast (setup.py), which may fuse and reassociate.
 // This TU is numpy's elementwise arithmetic spelled one IEEE operation at a
@@ -238,6 +239,8 @@ const char *const BUNDLE_REFUSAL =
     "structures, never two meshes of one";
 
 constexpr double MAX_CELL = 281474976710656.0;  // `_junction_rule._MAX_CELL`, 2**48
+// `_below_interface.MIN_CROSSING_NODE_SEPARATION_M` (momwire#2209)
+constexpr double kMinCrossingNodeSeparationM = 0.25;
 
 [[noreturn]] void value_error(const std::string &m) {
     throw FrontError(FrontErrorKind::value_error, m);
@@ -415,6 +418,18 @@ void Front::construct(const FrontInputs &in) {
         pt_off.push_back(pt_off.back() + in.wire_points[static_cast<size_t>(w)]);
     }
     points = in.points;
+    // momwire#2222: `_medium_spec.soil_free_ends`, as `__init__` applies it
+    if (has_ground) {
+        const auto count = [&](int64_t w) {
+            return static_cast<int64_t>(pt_off[static_cast<size_t>(w) + 1] - pt_off[static_cast<size_t>(w)]);
+        };
+        const auto at = [&](int64_t w, int64_t i) {
+            return points.data() + 3 * (pt_off[static_cast<size_t>(w)] + i);
+        };
+        std::vector<double> tol(static_cast<size_t>(n_wires));
+        for (int64_t w = 0; w < n_wires; w++) tol[static_cast<size_t>(w)] = ground_touch_tol(at(w, 0), count(w));
+        mw::soil::move_free_ends(n_wires, count, at, tol, ground_z);
+    }
 }
 
 // `_ground_ends`: the wire ends in the plane, and the two contact shapes it
@@ -605,10 +620,19 @@ void Front::refuse_buried_geometry(const std::vector<std::pair<int64_t, End>> &t
                 if (te && !exempt.count({w, End::end})) crossing_below = false;
             }
         }
-        if (zmax >= gz - tol && !crossing_below)
+        if (zmax >= gz - tol && !crossing_below) {
+            // momwire#2057: a wire that only ENDS in the plane crosses nothing
+            const bool ends_in_plane = !(zmax > gz + tol) &&
+                (std::fabs(p[2] - gz) <= tol || std::fabs(p[3 * (m - 1) + 2] - gz) <= tol);
+            if (ends_in_plane)
+                value_error("wire " + std::to_string(w) + " ends in the ground plane with no "
+                            "crossing junction there (polyline z runs " + py_g(zmin) + " to " +
+                            py_g(zmax) + " to ground_z = " + py_g(gz) + "): " +
+                            CROSSING_REFUSAL_TEXT);
             value_error("wire " + std::to_string(w) + " crosses the ground interface mid-span "
                         "(polyline z runs " + py_g(zmin) + " to " + py_g(zmax) +
                         " across ground_z = " + py_g(gz) + "): " + CROSSING_REFUSAL_TEXT);
+        }
         if (!lower_medium)
             value_error("wire " + std::to_string(w) + " runs below the ground plane (min z = " +
                         py_g(zmin) + " < ground_z = " + py_g(gz) + ") " + BURIED_PEC_REFUSAL_TEXT);
@@ -673,15 +697,16 @@ void Front::refuse_buried_geometry(const std::vector<std::pair<int64_t, End>> &t
                         }
                     }
                 }
-            if (best < 1.0)
+            if (best < kMinCrossingNodeSeparationM)
                 not_implemented(
                     "crossing junctions " + std::to_string(crossing[bi]) + " and " +
                     std::to_string(crossing[bj]) + ", at (" + py_g(pts[bi][0]) + ", " +
                     py_g(pts[bi][1]) + ") and (" + py_g(pts[bj][0]) + ", " + py_g(pts[bj][1]) +
                     "), stand " + py_g(best) +
                     " m apart: the crossing serve completes several crossing nodes per deck "
-                    "from 1 m apart, the closest separation its two-node collapse was gated at "
-                    "(antennaknobs plan U9), and closer crossing nodes have no measured completion");
+                    "from " + py_g(kMinCrossingNodeSeparationM) + " m apart, the closest separation its two-node collapse "
+                    "was gated at (antennaknobs plan U9, momwire#2209), and closer crossing nodes have "
+                    "no measured completion");
         }
         for (size_t j : crossing) {
             int n_above = 0;
@@ -716,17 +741,34 @@ void Front::refuse_buried_geometry(const std::vector<std::pair<int64_t, End>> &t
         if (rmax - rmin > 0.0) {
             // `crossing_side_radii(media, radii, crossing_above_member(...),
             // crossing_below_member(...))`: the below side's member only when
-            // the node has ONE below member (momwire#2192)
+            // the deck has ONE node with ONE below member (momwire#2192); the
+            // above side's with several nodes when every node's above member
+            // has one radius (momwire#2209), and several that disagree refuse
             int64_t above_member = -1, below_member = -1;
+            for (size_t c = 0; c < crossing.size(); c++) {
+                int64_t mine = -1;
+                for (const auto &m : groups[crossing[c]].ends)
+                    if (!media_below[static_cast<size_t>(m.first)]) {
+                        mine = m.first;
+                        break;
+                    }
+                if (c == 0)
+                    above_member = mine;
+                else if (mine < 0 || above_member < 0 ||
+                         radius_per_wire[static_cast<size_t>(mine)] !=
+                             radius_per_wire[static_cast<size_t>(above_member)])
+                    above_member = -1;
+            }
+            if (above_member < 0 && crossing.size() > 1)
+                not_implemented("a TWO-RADIUS crossing deck with " + std::to_string(crossing.size()) +
+                                " crossing junctions whose above members differ in radius: the node's "
+                                "above radius a_above is one value per deck, measured with several crossing "
+                                "nodes only when every node's above member has one radius (momwire#2209); "
+                                "crossing nodes whose above members disagree have no measured completion");
             if (crossing.size() == 1) {
                 int64_t n_below = 0;
-                for (const auto &m : groups[crossing[0]].ends) {
-                    if (!media_below[static_cast<size_t>(m.first)]) {
-                        if (above_member < 0) above_member = m.first;
-                    } else if (n_below++ == 0) {
-                        below_member = m.first;
-                    }
-                }
+                for (const auto &m : groups[crossing[0]].ends)
+                    if (media_below[static_cast<size_t>(m.first)] && n_below++ == 0) below_member = m.first;
                 if (n_below != 1) below_member = -1;
             }
             for (int side = 0; side < 2; side++) {
@@ -752,11 +794,6 @@ void Front::refuse_buried_geometry(const std::vector<std::pair<int64_t, End>> &t
                                     "radius, antennaknobs plan U5); a spread within one side has "
                                     "no measured node radius");
             }
-            if (crossing.size() > 1)
-                not_implemented("a TWO-RADIUS crossing deck with " + std::to_string(crossing.size()) +
-                                " crossing junctions: the two-radius node (antennaknobs plan U5) and more "
-                                "than one crossing node (plan U9) were each measured alone, and "
-                                "a two-radius deck with several nodes has no measured completion");
         }
         buried = Buried::crossing;
         return;

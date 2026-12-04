@@ -37,6 +37,7 @@ from dreamscale_core.verne_v05_deploy import (
     gripper_indices,
     jaw,
     raw_gripper,
+    rigid_rtc_row,
 )
 from dreamscale_transport.images import STRETCH_256_OPENCV
 
@@ -124,6 +125,17 @@ class VerneV05SessionDeployment:
                                            strict=True):
             values[index] = (values[index] - closed) / (opened - closed)
         return tuple(values)
+
+    def wire_committed(self, row: Sequence[float]) -> tuple[float, ...]:
+        """A committed row as it is sent: in the wire's jaw units (``wire_action``, for a
+        custom robot's gripper_range), each arm's rotation rows orthonormal again. A runner
+        that eases one chunk into the next by blending values commits rotations a little off
+        rigid; servers before the fix refused those, ending the session mid-episode."""
+        values = self.wire_action(row) if self.maps_grippers else tuple(float(v) for v in row)
+        try:
+            return tuple(rigid_rtc_row(values, len(self.arms)))
+        except ValueError:
+            return values  # not repairable: the server says why
 
     @classmethod
     def from_json(cls, data: Any) -> VerneV05SessionDeployment:

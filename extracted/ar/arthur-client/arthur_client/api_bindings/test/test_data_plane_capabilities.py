@@ -37,6 +37,7 @@ class TestDataPlaneCapabilities(unittest.TestCase):
             return DataPlaneCapabilities(
                 gen_ai_enabled = True,
                 discovery_source_test = True,
+                onboarding_analysis = True,
                 agent_task_sync = True
             )
         else:

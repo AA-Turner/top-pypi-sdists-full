@@ -79,7 +79,9 @@ CENTOS = Platform("centos", "CentOS", "💠", "https://centos.org")
 
 CHROMEOS = Platform("chromeos", "ChromeOS", "🧿", "https://chromeos.google")
 
-CLEARLINUX = Platform("clearlinux", "Clear Linux OS", "✳️", "https://clearlinux.org")
+CLEARLINUX = Platform(
+    "clearlinux", "Clear Linux OS", "✳️", "https://github.com/clearlinux"
+)
 
 CLOUDLINUX = Platform("cloudlinux", "CloudLinux OS", "꩜", "https://cloudlinux.com")
 
@@ -168,6 +170,8 @@ Unicode-based, the other that is NerdFont-based.
 
 NUTYX = Platform("nutyx", "NuTyX", "🃏", "https://nutyx.org")
 
+OMARCHY = Platform("omarchy", "Omarchy", "⧈", "https://omarchy.org")
+
 OPENBSD = Platform("openbsd", "OpenBSD", "🐡", "https://openbsd.org")
 
 OPENSUSE = Platform("opensuse", "openSUSE", "🦎", "https://opensuse.org")
@@ -247,6 +251,8 @@ UNKNOWN_PLATFORM = Platform(
 )
 
 VOID = Platform("void", "Void Linux", "∅", "https://voidlinux.org/")
+
+WEBOS = Platform("webos", "webOS", "🌴", "https://webostv.developer.lge.com")
 
 WINDOWS = Platform("windows", "Windows", "🪟", "https://windows.com")
 

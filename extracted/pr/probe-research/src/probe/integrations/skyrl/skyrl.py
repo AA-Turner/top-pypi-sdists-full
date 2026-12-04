@@ -136,12 +136,14 @@ class ProbeExp(BasePPOExp):
             _rl_owner.send_missing_config(run, get_config(cfg))
         else:
             run, self._is_owner = _rl_owner.open_run(
+                guard=self.guard,
                 name=get_run_name(cfg), external_id=get_external_id(cfg),
                 rewind_step=get_rewind_step(resume) if resume > 0 else None,
                 config=get_config(cfg), init_kwargs={},
                 resume_from=get_resume_folder(cfg, resume), should_stamp_checkpoints=True,
             )
         self._probe_run = run
+        self.guard.bind(run)
         samples = run.samples.as_producer(PRODUCER)
         tokenizer = self.tokenizer
         self._environments = RunEnvironments(run, provider=Provider.SKYRL)
@@ -179,6 +181,8 @@ class ProbeExp(BasePPOExp):
         self.final_step = hooks.recorder.close()
         if self._environments is not None:  # the last registrations land before the run closes
             self._environments.close()
+        if hooks.harbor is not None and hooks.harbor.staging is not None:  # counted on run.losses before it closes
+            self.guard.call("the Harbor trials' files", hooks.harbor.staging.close)
         samples = run.samples.as_producer(PRODUCER)
         if self.final_step is not None:
             samples.plan(final_step=self.final_step)

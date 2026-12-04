@@ -2,6 +2,7 @@
 Contains possible interactions with the Galaxy workflow invocations
 """
 
+import json
 import logging
 from typing import (
     Any,
@@ -28,9 +29,22 @@ INVOCATION_SUCCESS_STATES = {"scheduled", "completed"}
 INVOCATION_TERMINAL_STATES = INVOCATION_SUCCESS_STATES | {"cancelled", "failed"}
 # Invocation non-terminal states are: "cancelling", "new", "ready"
 
+# Galaxy error code for requests which the server configuration does not allow
+CONFIG_DOES_NOT_ALLOW_ERR_CODE = 403004
 
-class InvocationClient(Client):
-    gi: "GalaxyInstance"
+
+def _get_err_code(e: ConnectionError) -> int | None:
+    """
+    Return the Galaxy error code of a failed request, if the response body
+    contains one.
+    """
+    try:
+        return json.loads(e.body or "")["err_code"]
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+class InvocationClient(Client["GalaxyInstance"]):
     module = "invocations"
 
     def __init__(self, galaxy_instance: "GalaxyInstance") -> None:
@@ -47,7 +61,7 @@ class InvocationClient(Client):
         offset: int | None = None,
         view: str = "collection",
         step_details: bool = False,
-        job_id: int | None = None,
+        job_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """
         Get all workflow invocations, or select a subset by specifying optional
@@ -97,7 +111,7 @@ class InvocationClient(Client):
               'uuid': 'c8aa2b1c-801a-11e5-a9e5-8ca98228593c',
               'workflow_id': '03501d7626bd192f'}]
         """
-        params = {"include_terminal": include_terminal, "view": view, "step_details": step_details}
+        params: dict[str, Any] = {"include_terminal": include_terminal, "view": view, "step_details": step_details}
         if workflow_id:
             params["workflow_id"] = workflow_id
         if history_id:
@@ -244,15 +258,13 @@ class InvocationClient(Client):
           This method works only on Galaxy 21.01 or later.
         """
         try:
-            payload = self.get_invocation_request(invocation_id)
+            payload: dict[str, Any] = self.get_invocation_request(invocation_id)
         except ConnectionError as e:
             if e.status_code != 404:
                 raise
             # Galaxy release_24.1 or earlier
             invocation = self.show_invocation(invocation_id)
-            workflow_step_id_to_index = {
-                step["workflow_step_id"]: index for index, step in enumerate(invocation["steps"])
-            }
+            workflow_step_id_to_index = {step["workflow_step_id"]: step["order_index"] for step in invocation["steps"]}
             # Merge input_step_parameters (indexed by label) into inputs (indexed by step index)
             inputs = invocation["inputs"]
             for param_input_dict in invocation["input_step_parameters"].values():
@@ -293,7 +305,7 @@ class InvocationClient(Client):
         if resource_params:
             payload["resource_params"] = resource_params
         payload["use_cached_job"] = use_cached_job
-        url = "/".join((self.gi.url, "workflows", workflow_id, "invocations"))
+        url = f"{self.gi.url}/workflows/{workflow_id}/invocations"
         return self.gi.make_post_request(url=url, payload=payload)
 
     def cancel_invocation(self, invocation_id: str) -> dict[str, Any]:
@@ -445,25 +457,54 @@ class InvocationClient(Client):
         url = self._make_url(invocation_id) + "/report"
         return self._get(url=url)
 
-    def get_invocation_report_pdf(self, invocation_id: str, file_path: str, chunk_size: int = CHUNK_SIZE) -> None:
+    def get_invocation_report_pdf(
+        self, invocation_id: str, file_path: str, chunk_size: int = CHUNK_SIZE, maxwait: float = 1200
+    ) -> None:
         """
         Get a PDF report for an invocation.
+
+        The PDF is rendered by a Galaxy task into the server's short term
+        storage and downloaded from there once ready. If the Galaxy server does
+        not offer this (i.e. it predates this API or has tasks disabled), the
+        PDF is requested directly instead.
 
         :type invocation_id: str
         :param invocation_id: Encoded workflow invocation ID
 
         :type file_path: str
         :param file_path: Path to save the report
+
+        :type chunk_size: int
+        :param chunk_size: Chunk size in bytes for reading remote data
+
+        :type maxwait: float
+        :param maxwait: Total time (in seconds) to wait for the PDF report to
+          become ready. After this time, a ``TimeoutException`` will be raised.
+          Ignored if the PDF is requested directly.
+
+        .. note::
+          A ``ConnectionError`` carrying the error message of the Galaxy server
+          is raised if the PDF cannot be generated, e.g. because the necessary
+          dependencies are not installed on the server or because rendering
+          took longer than the server allows.
         """
-        url = self._make_url(invocation_id) + "/report.pdf"
-        r = self.gi.make_get_request(url, stream=True)
-        if r.status_code != 200:
-            raise Exception(
-                "Failed to get the PDF report, the necessary dependencies may not be installed on the Galaxy server."
-            )
+        url = self._make_url(invocation_id)
+        try:
+            psd = self._post(url=f"{url}/report/prepare_pdf_download")
+        except ConnectionError as e:
+            err_code = _get_err_code(e)
+            # A Galaxy server without the above API replies with a 404 status
+            # code and no error code
+            no_prepare_api = e.status_code == 404 and err_code is None
+            tasks_disabled = err_code == CONFIG_DOES_NOT_ALLOW_ERR_CODE
+            if not (no_prepare_api or tasks_disabled):
+                raise
+            r = self._get(url=f"{url}/report.pdf", json=False, stream=True)
+        else:
+            storage_request_id = psd["storage_request_id"]
+            r = self._wait_for_short_term_storage(storage_request_id, maxwait=maxwait, json=False, stream=True)
         with open(file_path, "wb") as outf:
-            for chunk in r.iter_content(chunk_size):
-                outf.write(chunk)
+            outf.writelines(r.iter_content(chunk_size))
 
     # TODO: Move to a new ``bioblend.galaxy.short_term_storage`` module
     def _wait_for_short_term_storage(
@@ -553,7 +594,7 @@ class InvocationClient(Client):
         :rtype: requests.Response
         :return: request.Response
         """
-        payload = {
+        payload: dict[str, Any] = {
             "model_store_format": model_store_format,
             "include_files": include_files,
             "include_deleted": include_deleted,

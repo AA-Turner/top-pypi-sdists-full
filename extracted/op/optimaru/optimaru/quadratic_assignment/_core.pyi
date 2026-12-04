@@ -252,6 +252,16 @@ def constraint_costs(
     knobs, the k-th pick of a name keyed "<name>#<k>" from the second on.
     optimaru.quadratic_assignment.constraints.score() turns it into a score."""
 
+def recommend_placements(
+    problem: QuadraticAssignmentProblem, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The best `top` places for a facility id, best first (optimaru._placements): "value" (a location
+    id), "score", "score_change" and "constraints". Read-only."""
+
+def explain_placements(problem: QuadraticAssignmentProblem, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Per placed one, the score with the entity moved to its best other value ("alternative"), by
+    constraint; per unplaced one, its best place and "blocked_by". Read-only."""
+
 class ConstraintInfo(NamedTuple):
     """One constraint-catalog row, read off the C++ default assembly."""
 
@@ -265,4 +275,7 @@ class ConstraintInfo(NamedTuple):
 def constraint_info() -> list[ConstraintInfo]:
     """The constraint catalog, in list_constraints() order: the three hard side
     constraints, then the two soft objectives, all at weight 1, flippable and
-    scored by default (default_enabled)."""
+    scored by default (default_enabled).
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""

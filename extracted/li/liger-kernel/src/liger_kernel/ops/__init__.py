@@ -24,6 +24,8 @@ The replacement mechanism:
 
 Note: Direct imports from submodules (e.g., from liger_kernel.ops.geglu import ...)
       are NOT affected by the replacement mechanism.
+      Fused linear scaled cross entropy keeps its dispatching frontend in both
+      import paths so request capabilities and explicit pins are resolved per call.
 """
 
 # =============================================================================
@@ -59,6 +61,9 @@ from liger_kernel.ops.fused_linear_scaled_cross_entropy import LigerFusedLinearS
 from liger_kernel.ops.fused_linear_scaled_cross_entropy import (
     LigerFusedLinearScaledCrossEntropyTPFunction,  # noqa: F401
 )
+from liger_kernel.ops.fused_linear_score_centering import ISCorrection  # noqa: F401
+from liger_kernel.ops.fused_linear_score_centering import LigerFusedLinearScoreCenteringFunction  # noqa: F401
+from liger_kernel.ops.fused_linear_score_centering import fused_linear_score_centering  # noqa: F401
 from liger_kernel.ops.fused_moe import LigerFusedMoEFunction  # noqa: F401
 from liger_kernel.ops.fused_neighborhood_attention import LigerFusedNeighborhoodAttentionFunction  # noqa: F401
 from liger_kernel.ops.geglu import LigerGELUMulFunction  # noqa: F401
@@ -187,6 +192,9 @@ def _replace_with_impl_ops():
 
         # Replace or add to this module's globals.
         for name in names_to_export:
+            # FLSCE resolves request capabilities and explicit pins at call time.
+            if name == "LigerFusedLinearScaledCrossEntropyFunction":
+                continue
             globals()[name] = getattr(impl_ops, name)
 
     except ImportError:

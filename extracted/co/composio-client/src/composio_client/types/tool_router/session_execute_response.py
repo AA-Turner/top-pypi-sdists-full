@@ -27,6 +27,7 @@ class CurrentSessionExecuteResponseHookResultVariant1(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     id: str
     status: Literal["unavailable"]
+    detail: str | None = None
 
 
 class SessionExecuteResponse(BaseModel):
@@ -72,6 +73,7 @@ class CurrentSessionExecuteBlockedResponseHookResultVariant1(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     id: str
     status: Literal["unavailable"]
+    detail: str | None = None
 
 
 class SessionExecuteBlockedResponse(BaseModel):

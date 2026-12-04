@@ -19,6 +19,7 @@ class TranslationSurface(StrEnum):
     OFFER = "offer"
     OPEN_GRAPH = "open_graph"
     PAGE = "page"
+    PLAN = "plan"
     PUSH = "push"
     SCHEMA = "schema"
     SITEMAP = "sitemap"

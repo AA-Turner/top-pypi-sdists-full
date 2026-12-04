@@ -7,8 +7,9 @@ import hashlib
 import os
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, as_completed
+from contextlib import contextmanager
 from contextvars import copy_context
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +23,11 @@ MANY_MAX = 100
 #: Largest file these doors carry: bigger ones are bytes-bound, and each file in
 #: flight holds a frozen copy on disk.
 ITEM_MAX_BYTES = 8 * 1024 * 1024
+
+#: File bodies (PUTs) this process sends at once, whoever sends them: under one API worker's 20 (`values.yaml`),
+#: so trials publishing in parallel never crowd out the run's other writes (harbor-turns-durable D10).
+PUTS_AT_ONCE = 8
+_upload_slots = threading.BoundedSemaphore(PUTS_AT_ONCE)
 
 #: How long a server without the doors is not asked again: an older server costs
 #: one extra request per 10 min; a stray 404 (proxy mid-deploy) does not stick.
@@ -45,6 +51,21 @@ class Item:
     size: int
     content_type: str | None
     body: dict
+
+
+@contextmanager
+def hold_upload_slot() -> Iterator[None]:
+    """One of the process's `PUTS_AT_ONCE` slots for one file body, waited for, but never past this thread's request
+    deadline (`Run.finish`'s budget): then `DeadlineExceeded`, as a request that would start after it. Never nest two."""
+    from ...delivery.transport.deadlines import _request_deadline  # at call time: it loads httpx
+
+    deadline = _request_deadline.get()
+    if not _upload_slots.acquire(timeout=None if deadline is None else max(0.0, deadline - time.monotonic())):
+        raise errors.DeadlineExceeded("the deadline passed while waiting for an upload slot")
+    try:
+        yield
+    finally:
+        _upload_slots.release()
 
 
 def _server(client: Any) -> str | None:
@@ -150,7 +171,7 @@ def send(client: Any, run_id: str, items: list[Item], pool: Executor) -> dict[in
 
     def put(i: int) -> bool:
         item, answer = items[i], minted[i]
-        with checked_upload(item.path, digest=item.digest, size=item.size) as frozen:
+        with checked_upload(item.path, digest=item.digest, size=item.size) as frozen, hold_upload_slot():
             try:
                 client.transport.put_file(
                     answer["upload_url"],

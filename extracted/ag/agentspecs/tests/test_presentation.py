@@ -23,14 +23,14 @@ AGENTS = Path(__file__).resolve().parents[1] / "agentspecs" / "agents"
 
 #: The seed agents and their public demos.
 DEMOS = {
-    "marketer-anonymous-shared": "marketer",
-    "shopper-anonymous-shared": "shopper",
-    "accountant-anonymous-shared": "accountant",
-    "traveller-anonymous-shared": "traveller",
-    "terra-anonymous-shared": "terra",
-    "aws-steward-anonymous-shared": "steward-aws",
-    "data-analyst-anonymous-shared": "data-analyst",
-    "functional-analyst-anonymous-shared": "functional-analyst",
+    "marketer-demo": "marketer",
+    "shopper-demo": "shopper",
+    "accountant-demo": "accountant",
+    "traveller-demo": "traveller",
+    "terra-demo": "terra",
+    "clouder-demo": "steward-aws",
+    "data-analyst-demo": "data-analyst",
+    "functional-analyst-demo": "functional-analyst",
 }
 
 #: The agents that say an interface, with rules and tests: the examples this file holds to account.
@@ -45,7 +45,7 @@ def agent(agent_id: str) -> dict:
     return yaml.safe_load((AGENTS / f"{agent_id}.yaml").read_text())
 
 
-def raw(app_id: str = "marketer-anonymous-shared") -> dict:
+def raw(app_id: str = "marketer-demo") -> dict:
     return yaml.safe_load((AGENTS / f"{app_id}.yaml").read_text())
 
 
@@ -147,4 +147,7 @@ def test_a_demo_repeats_its_agent_then_says_what_it_is(app_id: str, agent_id: st
 
 
 def test_no_other_application_presents_itself_yet():
-    assert sorted(agent.id for agent in APPS.values() if agent.presentation) == sorted(DEMOS)
+    # The demos, and the Marketer, a seed agent that is its own example (marketer-campaigns folded).
+    assert sorted(agent.id for agent in APPS.values() if agent.presentation) == sorted(
+        [*DEMOS, "marketer"]
+    )

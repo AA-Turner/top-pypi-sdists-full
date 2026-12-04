@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{t as e}from"./assert-R_sA1tSq.js";function pendingServerFact(e,t){return t}var t;function provideCurrentUser(e){t=e}function useCurrentUserAccess(){return e(t,`useCurrentUser has not provided itself`),t()}export{useCurrentUserAccess as n,pendingServerFact as r,provideCurrentUser as t};

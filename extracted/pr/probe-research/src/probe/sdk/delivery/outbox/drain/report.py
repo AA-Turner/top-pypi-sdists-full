@@ -123,6 +123,8 @@ class DrainReport:
     #: Ops the server refuses for good, moved to ``discarded/`` rather than dead-lettered, by
     #: `DiscardReason`: ``superseded`` (a newer attempt owns their run, T24).
     set_aside: "dict[str, DiscardCounts]" = field(default_factory=dict)
+    #: The runs (``run_ref``) of those ops: the worker posts each run's refused count onto it (B-7).
+    set_aside_refs: set = field(default_factory=set)
     #: The pass stopped for EVERY run because the server could not be reached
     #: at all (a connect failure) or stopped answering (a second response lost
     #: after sending in one pass): trying each run's head op in turn would only

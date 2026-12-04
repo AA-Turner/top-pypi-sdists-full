@@ -135,6 +135,26 @@ def is_item_finder_search_available(session: Session) -> bool:
     return is_user_in_early_access(session)
 
 
+def are_capsule_color_properties_a_list(workstep_version: int) -> bool:
+    """
+    Check if a workstep keeps the capsule properties that color the trend's capsules as a list
+    (trendColorSettings.capsuleProperties) rather than as a single colorByCapsuleProperty.
+
+    The workstep keeps the version it was saved with, and Seeq upgrades a workstep it opens that is older, so a
+    workstep this checks and pushes back with an older version is still read correctly.
+
+    Parameters
+    ----------
+    workstep_version : int
+        The version of the workstep's data.
+
+    Returns
+    -------
+    True if the workstep version is equal to or greater than 97.
+    """
+    return workstep_version >= 97
+
+
 def get_user(client: ApiClient, user_id: str, *, include_groups: bool = True) -> UserOutputV1:
     """
     Get a user

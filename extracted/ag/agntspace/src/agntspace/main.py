@@ -5388,6 +5388,10 @@ async def lifespan(app: FastAPI):
             ci = getattr(app.state, "ci_source", None)
             if ci is not None:
                 payload["github_actions"] = ci.summary()
+            ci_control = getattr(app.state, "ci_control", None)
+            if ci_control is not None:
+                # Runs paused from the page, the CLI or control_ci_run, waiting for Resume.
+                payload["github_actions_paused"] = await ci_control.paused()
             lesson_error = str(inp.get("lesson_for_error") or "").strip()
             if lesson_error or inp.get("live_lessons"):
                 lesson_repo = str(inp.get("repo") or "").strip()
@@ -5491,6 +5495,60 @@ async def lifespan(app: FastAPI):
         async_handler=_machines_status_handler,
         integration="machines",
         contract_action="read_vault",
+    )
+
+    # ─── control_ci_run — pause / resume a GitHub Actions run (2026-12-02) ──
+    # The same CiControl the Agent runs page and `agntspace runs ci-pause` use.
+    # Confirm tier (control_ci): the agent asks before it stops or restarts CI.
+    async def _control_ci_run_handler(inp: dict) -> dict:
+        control = getattr(app.state, "ci_control", None)
+        if control is None:
+            return {"ok": False, "reason": "not_wired", "message": "Pausing runs is available only in the web process"}
+        action = str(inp.get("action") or "").strip()
+        if action not in ("pause", "resume", "dismiss"):
+            return {"ok": False, "reason": "bad_action", "message": "action must be pause, resume or dismiss"}
+        try:
+            run_id = int(inp.get("run_id"))
+        except (TypeError, ValueError):
+            return {"ok": False, "reason": "bad_run_id", "message": "run_id must be a GitHub Actions run id (a number)"}
+        from agntspace.agent_runs.ci_control import CiControlError
+        from agntspace.machines.github import GitHubError
+        try:
+            run = await getattr(control, action)(str(inp.get("repo") or ""), run_id)
+        except (CiControlError, GitHubError) as exc:
+            return {"ok": False, "reason": exc.code, "message": str(exc)}
+        return {"ok": True, "action": action, "run": run}
+
+    def _control_ci_run_sync(inp: dict) -> dict:
+        import asyncio as _asyncio
+        return _asyncio.get_event_loop().run_until_complete(_control_ci_run_handler(inp))
+
+    registry.register_tool(
+        name="control_ci_run",
+        description=(
+            "Pause, resume or dismiss one GitHub Actions run in a followed repository. "
+            "pause cancels a queued or running run on GitHub and keeps it in the paused "
+            "list (use it to free a busy computer or to let another pull request's CI "
+            "finish first). resume runs again the jobs that failed or were cancelled; "
+            "jobs that passed keep their result. dismiss drops a paused run from the "
+            "list and leaves it cancelled. Get run ids from agent_runs_summary "
+            "(github_actions live runs, github_actions_paused). NEVER tell the user a "
+            "run is paused, resumed or dismissed unless this tool returned ok: true; on "
+            "ok: false, report its message."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["pause", "resume", "dismiss"]},
+                "repo": {"type": "string", "description": "owner/name of the repository"},
+                "run_id": {"type": "integer", "description": "The GitHub Actions run id"},
+            },
+            "required": ["action", "repo", "run_id"],
+        },
+        handler=_control_ci_run_sync,
+        async_handler=_control_ci_run_handler,
+        integration="agent_runs",
+        contract_action="control_ci",
     )
 
     # ─── complete_milestone — Ship 4C ─────────────────────────────────
@@ -7362,6 +7420,7 @@ async def lifespan(app: FastAPI):
     app.state.agent_run_worker_task = None
     app.state.ci_source = None
     app.state.ci_store = None
+    app.state.ci_control = None
     if _process_mode.should_serve_http(_proc_mode):
         # GitHub Actions + this PC's WSL runner slots for /agent-runs (read-only
         # polling; token from the encrypted store, else the gh CLI's own login).
@@ -7388,6 +7447,12 @@ async def lifespan(app: FastAPI):
             on_learning=lesson_loop_proposer.consider,
         )
         app.state.ci_source.start()
+        # Pause / resume a run from the page, the CLI or the agent: writes go through the
+        # same GitHub client that registers runners, never through the read-only source.
+        from agntspace.agent_runs.ci_control import CiControl
+        from agntspace.machines.github import GitHubClient as _CiGitHubClient
+
+        app.state.ci_control = CiControl(_CiGitHubClient(credential_store), ci_store, app.state.ci_source)
         from agntspace.agent_runs.recorder import local_worker_loop as _local_worker_loop
         app.state.agent_run_worker_task = asyncio.create_task(
             _local_worker_loop(agent_run_service), name="agent-runs-local-worker",
@@ -9213,6 +9278,14 @@ async def lifespan(app: FastAPI):
         work_queue=work_queue, skills=skills, writer=writer,
     )
     app.state.video_edit = video_edit
+    # VID1-05: a video correction that keeps arriving → a style-rule proposal (Rule 21).
+    from agntspace.video.style_rules import VideoStyleRuleDetector
+
+    video_style_rule_detector = VideoStyleRuleDetector(
+        settings.root_dir, video_edit.store, config=video_edit.edit_list.config().get("style_rules") or {},
+    )
+    video_style_rule_detector._activity = activity_logger
+    app.state.video_style_rule_detector = video_style_rule_detector
 
     async def _wq_video_ingest(p: dict) -> dict:
         from agntspace.activity.decisions import correlation_scope, new_correlation_id
@@ -9251,6 +9324,17 @@ async def lifespan(app: FastAPI):
 
     work_queue.register_handler("video_visuals_draft", _wq_video_visuals_draft, needs_llm=True)
 
+    # VID1-04: the person's comments sent to the editor, Tier A like the
+    # drafts. A run that answered nothing raises, so the queue retries.
+    async def _wq_video_revise(p: dict) -> dict:
+        from agntspace.activity.decisions import correlation_scope, new_correlation_id
+        from agntspace.video.review import ReviewService
+
+        with correlation_scope(new_correlation_id("wq-video_revise")):
+            return await ReviewService(video_edit).run(str(p.get("job_id", "")), agent=getattr(app.state, "agent", None))
+
+    work_queue.register_handler("video_revise", _wq_video_revise, needs_llm=True)
+
     # VID1-16: the privacy review (spec 7) — FFmpeg + local OCR, no LLM. Known
     # people's full names come from the entity registry and the contact cards.
     def _known_person_names() -> list[str]:
@@ -9280,6 +9364,24 @@ async def lifespan(app: FastAPI):
 
     work_queue.register_handler("video_privacy_review", _wq_video_privacy_review, needs_llm=False)
 
+    # VID1-08: the quality gate — Chromium keyframes + FFmpeg frames + code
+    # checks; the vision pass is optional and states when it did not run, so
+    # the job does not wait for an LLM.
+    def _video_quality_service():  # noqa: ANN202
+        from agntspace.video.quality_service import QualityService
+
+        return QualityService(video_edit, llm=getattr(app.state, "llm", None),
+                              model_router=getattr(app.state, "model_router", None),
+                              cost_tracker=getattr(app.state, "cost_tracker", None))
+
+    async def _wq_video_quality_check(p: dict) -> dict:
+        from agntspace.activity.decisions import correlation_scope, new_correlation_id
+
+        with correlation_scope(new_correlation_id("wq-video_quality_check")):
+            return await _video_quality_service().run(str(p.get("job_id", "")))
+
+    work_queue.register_handler("video_quality_check", _wq_video_quality_check, needs_llm=False)
+
     # VID1-02: the render (spec 5) — FFmpeg only, the per-recording ceiling is
     # enforced inside the job; the registered one is the YAML cap.
     async def _wq_video_render(p: dict) -> dict:
@@ -9289,6 +9391,43 @@ async def lifespan(app: FastAPI):
         with correlation_scope(new_correlation_id("wq-video_render")):
             return await RenderService(video_edit).run(str(p.get("job_id", "")))
 
+    async def _wq_video_narrate(p: dict) -> dict:
+        from agntspace.activity.decisions import correlation_scope, new_correlation_id
+        from agntspace.video.narrate import NarrateService
+
+        with correlation_scope(new_correlation_id("wq-video_narrate")):
+            return await NarrateService(video_edit).run(str(p.get("job_id", "")))
+
+    # VID1-13: a video without a camera, narrated from the script.
+    work_queue.register_handler("video_narrate", _wq_video_narrate, needs_llm=False,
+                                wall_clock_seconds=video_edit.wall_clock_seconds())
+
+    async def _wq_video_script_draft(p: dict) -> dict:
+        from agntspace.activity.decisions import correlation_scope, new_correlation_id
+        from agntspace.video.script import ScriptService
+
+        with correlation_scope(new_correlation_id("wq-video_script_draft")):
+            return await ScriptService(video_edit).run(
+                str(p.get("job_id", "")), agent=app.state.agent, sources=list(p.get("sources") or []),
+                brief=str(p.get("brief") or ""), target_seconds=int(p.get("target_seconds") or 120))
+
+    # VID1-12: a script drafted from the person's notes (Tier A, video-script).
+    work_queue.register_handler("video_script_draft", _wq_video_script_draft, needs_llm=True)
+
+    async def _wq_video_style_study(p: dict) -> dict:
+        from agntspace.activity.decisions import correlation_scope, new_correlation_id
+        from agntspace.video.style_study import StyleStudyService
+
+        with correlation_scope(new_correlation_id("wq-video_style_study")):
+            return await StyleStudyService(video_edit).run(
+                str(p.get("job_id", "")), llm=getattr(app.state, "llm", None),
+                model_router=getattr(app.state, "model_router", None),
+                cost_tracker=getattr(app.state, "cost_tracker", None), vault_dir=settings.root_dir)
+
+    # VID1-09: style notes from a video the person likes (a vision call).
+    work_queue.register_handler(
+        "video_style_study", _wq_video_style_study, needs_llm=True, wall_clock_seconds=video_edit.wall_clock_seconds(),
+    )
     work_queue.register_handler(
         "video_render", _wq_video_render, needs_llm=False, wall_clock_seconds=video_edit.wall_clock_seconds(),
     )
@@ -9601,6 +9740,89 @@ async def lifespan(app: FastAPI):
         contract_action="search",
     )
 
+    # VID1-10: the four numbers, one helper for the Quality tab, the CLI and this tool.
+    async def _get_video_progress_handler(inp: dict) -> dict:
+        from agntspace.video.quality_metrics import project_numbers, trend
+
+        pid = str(inp.get("project", "") or "").strip()
+        if not pid:
+            return {"ok": True, **(await trend(video_edit, limit=int(inp.get("limit") or 50)))}
+        if await video_edit.store.get_project(pid) is None:
+            return {"ok": False, "error": f"unknown_project: no video project {pid!r}; call list_video_projects for the ids."}
+        return {"ok": True, **(await project_numbers(video_edit, pid))}
+
+    registry.register_tool(
+        name="get_video_progress",
+        description=(
+            "Read how well the video editor is doing, measured from what the person did: first-draft "
+            "acceptance (share of proposed cuts, visuals and effects left unchanged), repeated corrections "
+            "(corrections already made in an earlier project; the target is zero), the quality gate's catch "
+            "rate, and unrequested changes in review revisions. With a project id: that project, each number "
+            "with how it was measured or why it is empty. Without one: every project in order, for the trend. "
+            "NEVER say the editor is improving or not from memory; call this."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "A project id (from list_video_projects); omit for the trend."},
+                "limit": {"type": "integer", "description": "Projects in the trend (default 50)."},
+            },
+        },
+        handler=None,
+        async_handler=_get_video_progress_handler,
+        integration="video",
+        contract_action="search",
+    )
+
+    # VID1-12: the drafter answers through this tool; every call is a new version.
+    async def _propose_video_script_handler(inp: dict) -> dict:
+        from agntspace.video.script import ScriptError, ScriptService
+
+        pid = str(inp.get("project", "") or "").strip()
+        if not pid or await video_edit.store.get_project(pid) is None:
+            return {"ok": False, "error": f"unknown_project: no video project {pid!r}."}
+        try:
+            out = await ScriptService(video_edit).save(
+                pid, title=inp.get("title"), description=inp.get("description"), outline=inp.get("outline"),
+                beats=inp.get("beats"), author="agent")
+        except ScriptError as exc:
+            return {"ok": False, "error": f"{exc.reason}: {exc.detail}"}
+        return {"ok": True, "version": out["version"], "beats": len(out["beats"])}
+
+    registry.register_tool(
+        name="propose_video_script",
+        description=(
+            "Propose the script of the user's next video: a title, a short description, an outline of "
+            "section headings, and beats in order (each: section, narration the person will say, and the "
+            "visual on screen meanwhile). Saves it as a new version the person reviews and edits. Every "
+            "fact must come from the person's notes or brief. NEVER tell the user a script was written "
+            "unless this tool returned its version."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "The project id."},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "outline": {"type": "array", "items": {"type": "string"}},
+                "beats": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"section": {"type": "string"}, "narration": {"type": "string"},
+                                       "visual": {"type": "string"}},
+                        "required": ["narration"],
+                    },
+                },
+            },
+            "required": ["project", "title", "outline", "beats"],
+        },
+        handler=None,
+        async_handler=_propose_video_script_handler,
+        integration="video",
+        contract_action="edit_video",
+    )
+
     async def _propose_video_cuts_handler(inp: dict) -> dict:
         from agntspace.video.cut_draft import CutDraftService
         from agntspace.video.edit_list import NoTranscript
@@ -9698,8 +9920,12 @@ async def lifespan(app: FastAPI):
             "hold_ms. Validates every overlay (template, params, words still in the edit, the person's "
             "removals, the per-minute budget, the wild-card share, the safety lint) and applies the "
             "accepted ones as ONE revision; returns `applied` and `refused` (each refusal with its "
-            "reason). An empty list is a valid answer. NEVER tell the user an overlay was added unless "
-            "this tool returned it in `applied`."
+            "reason). An empty list is a valid answer. Every figure, name, date and quote on screen "
+            "MUST carry an origin: `origins` maps the param to the words it came from, "
+            "{\"value\": {\"kind\": \"transcript\", \"start_word\": i, \"end_word\": j}}, and those words must "
+            "contain it as written (digits, not number words); an overlay stating a fact without one is "
+            "refused. NEVER invent a figure the speaker did not say. NEVER tell the user an overlay was "
+            "added unless this tool returned it in `applied`."
         ),
         input_schema={
             "type": "object",
@@ -9719,6 +9945,10 @@ async def lifespan(app: FastAPI):
                             "wild_card": {"type": "boolean"},
                             "lead_ms": {"type": "integer"},
                             "hold_ms": {"type": "integer"},
+                            "origins": {
+                                "type": "object",
+                                "description": "For each fact param: {kind: transcript, start_word, end_word}.",
+                            },
                         },
                         "required": ["template", "params", "start_word", "end_word", "why"],
                     },
@@ -9835,6 +10065,60 @@ async def lifespan(app: FastAPI):
         contract_action="edit_video",
     )
 
+    # VID1-04: the editor's answer to the person's pinned comments.
+    async def _propose_video_revision_handler(inp: dict) -> dict:
+        from agntspace.video.review import ReviewError, ReviewService
+
+        pid = str(inp.get("project", "") or "").strip()
+        if not pid or await video_edit.store.get_project(pid) is None:
+            return {"ok": False, "error": f"unknown_project: no video project {pid!r}."}
+        base = inp.get("base_revision")
+        try:
+            return await ReviewService(video_edit).propose(
+                pid, request_id=str(inp.get("request", "") or ""), base_revision=int(base) if base is not None else None,
+                ops=inp.get("ops") or [], results=inp.get("results") or [])
+        except ReviewError as exc:
+            return {"ok": False, "error": f"{exc.reason}: {exc.detail}"}
+
+    registry.register_tool(
+        name="propose_video_revision",
+        description=(
+            "Answer the person's pinned comments on their video edit: `ops` are the typed edit operations "
+            "(the same ones as the edit, e.g. update_overlay with transform, params or timing; remove_overlay; "
+            "update_effect; adjust_cut; add_overlay) applied as ONE revision, and `results` gives EVERY comment "
+            "of the request a status — applied (with a one-line summary of what changed), clarify (a question "
+            "for the person) or declined (with the reason). An op that changes an existing item must name an "
+            "item one of the comments is about. The call is refused as a whole when a comment has no result. "
+            "NEVER tell the person a comment was applied unless this tool returned ok with that result."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "The project id."},
+                "request": {"type": "string", "description": "The request id from the skill arguments."},
+                "base_revision": {"type": ["integer", "null"], "description": "head_revision from the arguments."},
+                "ops": {"type": "array", "items": {"type": "object"}},
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {"type": "string"},
+                            "status": {"type": "string", "enum": ["applied", "clarify", "declined"]},
+                            "summary": {"type": "string"},
+                        },
+                        "required": ["comment_id", "status", "summary"],
+                    },
+                },
+            },
+            "required": ["project", "request", "base_revision", "ops", "results"],
+        },
+        handler=None,
+        async_handler=_propose_video_revision_handler,
+        integration="video",
+        contract_action="edit_video",
+    )
+
     async def _get_video_privacy_review_handler(inp: dict) -> dict:
         from agntspace.api.routes.video_edit import privacy_view
 
@@ -9865,6 +10149,74 @@ async def lifespan(app: FastAPI):
         async_handler=_get_video_privacy_review_handler,
         integration="video",
         contract_action="search",
+    )
+
+    async def _get_video_quality_handler(inp: dict) -> dict:
+        from agntspace.api.routes.video_edit import quality_view
+
+        pid = str(inp.get("project", "") or "").strip()
+        if not pid or await video_edit.store.get_project(pid) is None:
+            return {"ok": False, "error": f"unknown_project: no video project {pid!r}; call list_video_projects for the ids."}
+        view = await quality_view(video_edit, pid, getattr(app.state, "remediation_catalog", None))
+        keep = ("id", "rule", "severity", "item_id", "at_ms", "detail", "dismissed", "source")
+        run = view["run"] or {}
+        return {"ok": True, "state": view["state"], "counts": view["counts"], "total": view["total"],
+                "revision": run.get("revision"), "head_revision": view["head_revision"],
+                "statement": run.get("statement"), "vision": run.get("vision"),
+                "findings": [{k: f.get(k) for k in keep} for f in view["findings"]],
+                "job": {k: (view["job"] or {}).get(k) for k in ("status", "phase", "error_reason", "cause")}}
+
+    registry.register_tool(
+        name="get_video_quality",
+        description=(
+            "Read the quality gate's verdict on the current draft of one of the user's recordings: its state "
+            "(not_run, running, failed = not checked, stale = an older version was checked, open, clear), "
+            "each finding (rule, severity, the overlay it names, what is wrong), and the statement of what "
+            "was measured, only looked at, and not checked. Call this before saying a draft looks right, is "
+            "readable, or is ready. NEVER claim a draft passed a check this does not report as measured."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"project": {"type": "string", "description": "The project id (from list_video_projects)."}},
+            "required": ["project"],
+        },
+        handler=None,
+        async_handler=_get_video_quality_handler,
+        integration="video",
+        contract_action="search",
+    )
+
+    async def _check_video_quality_handler(inp: dict) -> dict:
+        from agntspace.video.edit_list import NoTranscript
+
+        pid = str(inp.get("project", "") or "").strip()
+        if not pid or await video_edit.store.get_project(pid) is None:
+            return {"ok": False, "error": f"unknown_project: no video project {pid!r}; call list_video_projects for the ids."}
+        try:
+            job = await _video_quality_service().request(pid)
+        except NoTranscript:
+            return {"ok": False, "error": "no_transcript: the recording has no transcript yet; prepare it first."}
+        return {"ok": True, "job": {k: job.get(k) for k in ("id", "status", "phase")},
+                "note": "The check runs in the background; read the result with get_video_quality."}
+
+    registry.register_tool(
+        name="check_video_quality",
+        description=(
+            "Start the quality gate on the current draft of one of the user's recordings: it draws every "
+            "overlay at three moments, measures safe area, text size, clipping, overlap, contrast on the real "
+            "footage, whether the presenter is covered, and whether every figure and quote has an origin in "
+            "the words; then a vision model may look at balance and legibility if one is allowed. Runs in the "
+            "background. NEVER say the draft was checked until get_video_quality reports a finished run."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"project": {"type": "string", "description": "The project id (from list_video_projects)."}},
+            "required": ["project"],
+        },
+        handler=None,
+        async_handler=_check_video_quality_handler,
+        integration="video",
+        contract_action="edit_video",
     )
 
     async def _render_video_edit_handler(inp: dict) -> dict:
@@ -10447,6 +10799,7 @@ async def lifespan(app: FastAPI):
     heartbeat._corporate_action_detector = corporate_action_detector  # noqa: SLF001  # Rule 21: unrecorded splits + dividends → ledger proposals
     heartbeat._categorize_sweep = categorize_sweep  # noqa: SLF001  # Rule 10: drafts whose categorization never landed → re-queued
     heartbeat._email_draft_matcher = getattr(app.state, "email_draft_matcher", None)  # noqa: SLF001  # Rule 27: pair agent drafts with what the user sent (2026-11-21)
+    heartbeat._video_style_rule_detector = getattr(app.state, "video_style_rule_detector", None)  # noqa: SLF001  # Rule 21: repeated video corrections → style-rule proposals (VID1-05)
     heartbeat._email_style_rule_detector = getattr(app.state, "email_style_rule_detector", None)  # noqa: SLF001  # Rule 21: repeated draft edits → style-rule proposals (2026-11-21)
     heartbeat._career_screener_runner = career_screener_runner  # noqa: SLF001  # career coach: unscreened listings → career_screen_listing jobs (2026-08-16)
     heartbeat._shared_slug_detector = shared_slug_detector  # noqa: SLF001  # Rule 21: two subject articles under one slug

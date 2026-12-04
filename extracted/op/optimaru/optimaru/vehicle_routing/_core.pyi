@@ -503,6 +503,19 @@ def constraint_costs(plan: VehicleRoutePlan, constraints: Iterable[Any] | None =
     and vehicle_break_cost list only the vehicles that list capacities or breaks). The medium fold
     belongs to the domain, so EVERY entry carries it."""
 
+def recommend_placements(
+    plan: VehicleRoutePlan, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The best `top` places for a visit id, best first (optimaru._placements): "list" (a vehicle id)
+    and "positions", "score", "score_change" and "constraints". Read-only. A visit in a group of
+    several is refused (ValueError) and skipped by explain_placements: its group moves together."""
+
+def explain_placements(plan: VehicleRoutePlan, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Per placed one, the score with the element taken out (to the unassigned pool where there is
+    one), by constraint; per unplaced one, its best place and "blocked_by". Read-only. A visit in a
+    group of several is refused (ValueError) and skipped by explain_placements: its group moves
+    together."""
+
 class ConstraintInfo(NamedTuple):
     """One constraint-catalog row, read off the C++ default assembly."""
 
@@ -522,4 +535,7 @@ def constraint_info() -> list[ConstraintInfo]:
     min_capacity_utilization_cost and vehicle_fixed_cost soft at 1). All
     flippable, none a reward; default_enabled is False for the opt-in weight-0
     objectives (travel_distance_cost, enclosing_circle_radius_cost, route_duration_cost,
-    latency_cost)."""
+    latency_cost).
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""

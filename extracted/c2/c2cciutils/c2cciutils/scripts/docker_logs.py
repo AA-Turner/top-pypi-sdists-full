@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
+# Copyright (c) 2020-2026, Camptocamp SA
 
 import argparse
-import os
+import datetime as dt
 import subprocess  # nosec
 import sys
-from datetime import datetime
+from pathlib import Path
 
 
 def _print(message: str) -> None:
@@ -15,38 +16,41 @@ def _print(message: str) -> None:
 def main() -> None:
     """Print the list of running docker containers and their logs formatted for GitHub CI."""
     parser = argparse.ArgumentParser(
-        description=("Print the list of running docker containers and their logs formatted for GitHub CI.")
+        description=("Print the list of running docker containers and their logs formatted for GitHub CI."),
     )
     parser.parse_args()
 
-    if os.path.exists("docker-compose.yaml"):
+    if Path("docker-compose.yaml").exists():
         _print("::group::Docker Compose ps")
-        subprocess.run(["docker", "compose", "ps", "--all"], check=False)
+        subprocess.run(["docker", "compose", "ps", "--all"], check=False)  # noqa: S607
         _print("::endgroup::")
 
     _print("::group::Docker ps")
-    subprocess.run(["docker", "ps", "--all"], check=False)
+    subprocess.run(["docker", "ps", "--all"], check=False)  # noqa: S607
     _print("::endgroup::")
 
     # Store in /tmp/docker-logs-timestamp the current timestamp to avoid printing same logs multiple times.
     timestamp_args = []
-    if os.path.exists("/tmp/docker-logs-timestamp"):
-        with open("/tmp/docker-logs-timestamp", encoding="utf-8") as timestamp_file:
+    timestamp_file_path = Path("/tmp/docker-logs-timestamp")  # noqa: S108 # nosec
+    if timestamp_file_path.exists():  # nosec
+        with timestamp_file_path.open(encoding="utf-8") as timestamp_file:  # nosec
             timestamp_args = [f"--since={timestamp_file.read().strip()}Z"]
 
-    with open("/tmp/docker-logs-timestamp", "w", encoding="utf-8") as timestamp_file:
-        timestamp_file.write(datetime.utcnow().isoformat())
+    with timestamp_file_path.open("w", encoding="utf-8") as timestamp_file:  # nosec
+        timestamp_file.write(dt.datetime.now(tz=dt.UTC).isoformat())
 
     for name in (
-        subprocess.run(
-            ["docker", "ps", "--all", "--format", "{{ .Names }}"], check=True, stdout=subprocess.PIPE
+        subprocess.run(  # noqa: S603,S607,RUF100
+            ["docker", "ps", "--all", "--format", "{{ .Names }}"],  # noqa: S607
+            check=True,
+            stdout=subprocess.PIPE,
         )
         .stdout.decode()
         .split("\n")
     ):
         if name:
             _print(f"::group::{name}: New logs")
-            subprocess.run(["docker", "logs"] + timestamp_args + [name], check=False)
+            subprocess.run(["docker", "logs", *timestamp_args, name], check=False)  # noqa: S603,S607
             _print("::endgroup::")
 
 

@@ -49,6 +49,8 @@ class RunCreateMixin:
         started_at: str | datetime | None = None,
         run_type: str | None = None,
         total_steps: int | None = None,
+        hidden: bool | None = None,
+        email_alerts: bool | None = None,
         stage: str | None = None,
     ) -> dict[str, Any]:
         # 0268 (plan 2.5): a fresh key per create, so the SAME body can be sent
@@ -146,6 +148,12 @@ class RunCreateMixin:
         if total_steps is not None:
             # Omitted = unknown: a trainer integration may still fill it with its own count (0515).
             body["total_steps"] = to_total_steps(total_steps)
+        # 0586: the run's flags, omitted = the server's defaults (shown, emails on). Only the creator sends them; a
+        # resume or an attach never re-sends them, so a person's later change is kept.
+        if hidden is not None:
+            body["hidden"] = bool(hidden)
+        if email_alerts is not None:
+            body["email_alerts"] = bool(email_alerts)
         if started_at is not None:
             # A re-logged past run keeps its real start (0269; the server needs the
             # creation_key above and stores a future time as its own now).
@@ -181,6 +189,8 @@ class RunCreateMixin:
         started_at: str | datetime | None = None,
         run_type: str | None = None,
         total_steps: int | None = None,
+        hidden: bool | None = None,
+        email_alerts: bool | None = None,
         stage: str | None = None,
     ) -> Run:
         """Create an experiment-attached run
@@ -212,6 +222,8 @@ class RunCreateMixin:
             started_at=started_at,
             run_type=run_type,
             total_steps=total_steps,
+            hidden=hidden,
+            email_alerts=email_alerts,
             # Sent only to a server with plan stages; never fails the create (`PlansMixin`).
             stage=self._get_stage_to_send(stage),
         )
@@ -359,6 +371,8 @@ class RunCreateMixin:
         started_at: str | datetime | None = None,
         run_type: str | None = None,
         total_steps: int | None = None,
+        hidden: bool | None = None,
+        email_alerts: bool | None = None,
         stage: str | None = None,
     ) -> Run:
         """POST /v1/projects/{id}/runs — open a PROJECT-DIRECT run (W&B shape).
@@ -392,6 +406,8 @@ class RunCreateMixin:
             started_at=started_at,
             run_type=run_type,
             total_steps=total_steps,
+            hidden=hidden,
+            email_alerts=email_alerts,
             # Sent only to a server with plan stages; never fails the create (`PlansMixin`).
             stage=self._get_stage_to_send(stage),
         )

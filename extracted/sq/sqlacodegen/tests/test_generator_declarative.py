@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sys
-
 import pytest
 from _pytest.fixtures import FixtureRequest
 from geoalchemy2 import Geography, Geometry
@@ -480,6 +478,56 @@ foreign_keys=[top_item_id], back_populates='top_item_reverse')
     top_item_reverse: Mapped[list['SimpleItems']] = relationship('SimpleItems', \
 remote_side=[top_item_id], foreign_keys=[top_item_id], back_populates='top_item')
         """,
+    )
+
+
+def test_onetomany_selfref_composite_unique_target(generator: CodeGenerator) -> None:
+    Table(
+        "simple_items",
+        generator.metadata,
+        Column("id", INTEGER, primary_key=True),
+        Column("scheme", VARCHAR, nullable=False),
+        Column("code", VARCHAR, nullable=False),
+        Column("parent_scheme", VARCHAR),
+        Column("parent_code", VARCHAR),
+        UniqueConstraint("scheme", "code"),
+        ForeignKeyConstraint(
+            ["parent_scheme", "parent_code"],
+            ["simple_items.scheme", "simple_items.code"],
+        ),
+    )
+
+    validate_code(
+        generator.generate(),
+        """\
+from typing import Optional
+
+from sqlalchemy import ForeignKeyConstraint, Integer, String, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+class Base(DeclarativeBase):
+    pass
+
+
+class SimpleItems(Base):
+    __tablename__ = 'simple_items'
+    __table_args__ = (
+        ForeignKeyConstraint(['parent_scheme', 'parent_code'], \
+['simple_items.scheme', 'simple_items.code']),
+        UniqueConstraint('scheme', 'code')
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scheme: Mapped[str] = mapped_column(String, nullable=False)
+    code: Mapped[str] = mapped_column(String, nullable=False)
+    parent_scheme: Mapped[Optional[str]] = mapped_column(String)
+    parent_code: Mapped[Optional[str]] = mapped_column(String)
+
+    simple_items: Mapped[Optional['SimpleItems']] = relationship('SimpleItems', \
+remote_side=[scheme, code], back_populates='simple_items_reverse')
+    simple_items_reverse: Mapped[list['SimpleItems']] = relationship('SimpleItems', \
+remote_side=[parent_scheme, parent_code], back_populates='simple_items')
+""",
     )
 
 
@@ -2079,6 +2127,35 @@ class Simple(Base):
     )
 
 
+def test_registry_column(generator: CodeGenerator) -> None:
+    Table(
+        "simple",
+        generator.metadata,
+        Column("id", INTEGER, primary_key=True),
+        Column("registry", VARCHAR),
+    )
+
+    validate_code(
+        generator.generate(),
+        """\
+from typing import Optional
+
+from sqlalchemy import Integer, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Simple(Base):
+    __tablename__ = 'simple'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    registry_: Mapped[Optional[str]] = mapped_column('registry', String)
+""",
+    )
+
+
 def test_metadata_column(generator: CodeGenerator) -> None:
     Table(
         "simple",
@@ -2363,8 +2440,11 @@ class WithItems(Base):
     )
 
 
+@pytest.mark.parametrize(
+    "sqlalchemy_version", [(2, 0)], indirect=True, ids=["sqlalchemy20"]
+)
 @pytest.mark.parametrize("engine", ["postgresql"], indirect=["engine"])
-def test_domain_json(generator: CodeGenerator) -> None:
+def test_domain_json_sa20(sqlalchemy_version: None, generator: CodeGenerator) -> None:
     Table(
         "test_domain_json",
         generator.metadata,
@@ -2403,12 +2483,58 @@ class TestDomainJson(Base):
 
 
 @pytest.mark.parametrize(
+    "sqlalchemy_version", [(2, 1)], indirect=True, ids=["sqlalchemy21"]
+)
+@pytest.mark.parametrize("engine", ["postgresql"], indirect=["engine"])
+def test_domain_json_sa21(sqlalchemy_version: None, generator: CodeGenerator) -> None:
+    Table(
+        "test_domain_json",
+        generator.metadata,
+        Column("id", BIGINT, primary_key=True),
+        Column(
+            "foo",
+            postgresql.DOMAIN(
+                "domain_json",
+                JSON,
+                not_null=False,
+            ),
+            nullable=True,
+        ),
+    )
+
+    validate_code(
+        generator.generate(),
+        """\
+from typing import Optional
+
+from sqlalchemy import BigInteger
+from sqlalchemy.dialects.postgresql import DOMAIN, JSON
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+class Base(DeclarativeBase):
+    pass
+
+
+class TestDomainJson(Base):
+    __tablename__ = 'test_domain_json'
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    foo: Mapped[Optional[object]] = mapped_column(DOMAIN('domain_json', JSON(), not_null=False))
+""",
+    )
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_version", [(2, 0)], indirect=True, ids=["sqlalchemy20"]
+)
+@pytest.mark.parametrize(
     "domain_type",
     [JSONB, JSON],
 )
-def test_domain_non_default_json(
+def test_domain_non_default_json_sa20(
+    sqlalchemy_version: None,
     generator: CodeGenerator,
-    domain_type: type[JSON] | type[JSONB],
+    domain_type: type[JSON | JSONB],
 ) -> None:
     Table(
         "test_domain_json",
@@ -2447,12 +2573,62 @@ class TestDomainJson(Base):
     )
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 10),
-    reason="This test assumes GeoAlchemy2 0.18.x and above, which does not support python 3.9",
+@pytest.mark.parametrize(
+    "sqlalchemy_version", [(2, 1)], indirect=True, ids=["sqlalchemy21"]
+)
+@pytest.mark.parametrize(
+    "domain_type",
+    [JSONB, JSON],
+)
+def test_domain_non_default_json_sa21(
+    sqlalchemy_version: None,
+    generator: CodeGenerator,
+    domain_type: type[JSON | JSONB],
+) -> None:
+    Table(
+        "test_domain_json",
+        generator.metadata,
+        Column("id", BIGINT, primary_key=True),
+        Column(
+            "foo",
+            postgresql.DOMAIN(
+                "domain_json",
+                domain_type(astext_type=Text(128)),
+                not_null=False,
+            ),
+            nullable=True,
+        ),
+    )
+
+    validate_code(
+        generator.generate(),
+        f"""\
+from typing import Optional
+
+from sqlalchemy import BigInteger, Text
+from sqlalchemy.dialects.postgresql import DOMAIN, {domain_type.__name__}
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+class Base(DeclarativeBase):
+    pass
+
+
+class TestDomainJson(Base):
+    __tablename__ = 'test_domain_json'
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    foo: Mapped[Optional[object]] = mapped_column(DOMAIN('domain_json', {domain_type.__name__}(astext_type=Text(length=128)), not_null=False))
+""",
+    )
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_version", [(2, 0)], indirect=True, ids=["sqlalchemy20"]
 )
 @pytest.mark.parametrize("engine", ["postgresql"], indirect=["engine"])
-def test_geoalchemy2_types(generator: CodeGenerator) -> None:
+def test_geoalchemy2_types_sa20(
+    sqlalchemy_version: None, generator: CodeGenerator
+) -> None:
     Table(
         "spatial_table",
         generator.metadata,
@@ -2484,6 +2660,48 @@ class SpatialTable(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     geom: Mapped[Any] = mapped_column(Geometry('POINT', 4326, 2, from_text='ST_GeomFromEWKT', name='geometry', nullable=False), nullable=False)
     geog: Mapped[Optional[Any]] = mapped_column(Geography('POLYGON', dimension=2, from_text='ST_GeogFromText', name='geography'))
+""",
+    )
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_version", [(2, 1)], indirect=True, ids=["sqlalchemy21"]
+)
+@pytest.mark.parametrize("engine", ["postgresql"], indirect=["engine"])
+def test_geoalchemy2_types_sa21(
+    sqlalchemy_version: None, generator: CodeGenerator
+) -> None:
+    Table(
+        "spatial_table",
+        generator.metadata,
+        Column("id", INTEGER, primary_key=True),
+        Column("geom", Geometry("POINT", srid=4326, dimension=2), nullable=False),
+        Column("geog", Geography("POLYGON", dimension=2)),
+    )
+
+    validate_code(
+        generator.generate(),
+        """\
+from typing import Optional
+
+from geoalchemy2.types import Geography, Geometry
+from sqlalchemy import Index, Integer
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+class Base(DeclarativeBase):
+    pass
+
+
+class SpatialTable(Base):
+    __tablename__ = 'spatial_table'
+    __table_args__ = (
+        Index('idx_spatial_table_geog', 'geog', postgresql_using='gist'),
+        Index('idx_spatial_table_geom', 'geom', postgresql_using='gist')
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    geom: Mapped[object] = mapped_column(Geometry('POINT', 4326, 2, from_text='ST_GeomFromEWKT', name='geometry', nullable=False), nullable=False)
+    geog: Mapped[Optional[object]] = mapped_column(Geography('POLYGON', dimension=2, from_text='ST_GeogFromText', name='geography'))
 """,
     )
 
@@ -3257,5 +3475,94 @@ class TOpts3(Base):
     __table_args__ = {'mysql_engine': 'InnoDB'}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        """,
+    )
+
+
+def test_manytomany_multi_schema_same_table_name(generator: CodeGenerator) -> None:
+    Table(
+        "users",
+        generator.metadata,
+        Column("id", INTEGER, primary_key=True),
+        schema="alpha",
+    )
+    Table(
+        "roles",
+        generator.metadata,
+        Column("id", INTEGER, primary_key=True),
+        schema="alpha",
+    )
+    Table(
+        "user_roles",
+        generator.metadata,
+        Column("user_id", INTEGER, primary_key=True),
+        Column("role_id", INTEGER, primary_key=True),
+        ForeignKeyConstraint(["user_id"], ["alpha.users.id"]),
+        ForeignKeyConstraint(["role_id"], ["alpha.roles.id"]),
+        schema="alpha",
+    )
+    Table(
+        "users",
+        generator.metadata,
+        Column("id", INTEGER, primary_key=True),
+        schema="beta",
+    )
+    Table(
+        "roles",
+        generator.metadata,
+        Column("id", INTEGER, primary_key=True),
+        schema="beta",
+    )
+
+    validate_code(
+        generator.generate(),
+        """\
+from sqlalchemy import Column, ForeignKey, Integer, Table
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Roles(Base):
+    __tablename__ = 'roles'
+    __table_args__ = {'schema': 'alpha'}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    user: Mapped[list['Users']] = relationship('Users', secondary='alpha.user_roles', \
+back_populates='role')
+
+
+class Users(Base):
+    __tablename__ = 'users'
+    __table_args__ = {'schema': 'alpha'}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    role: Mapped[list['Roles']] = relationship('Roles', secondary='alpha.user_roles', \
+back_populates='user')
+
+
+class Roles_(Base):
+    __tablename__ = 'roles'
+    __table_args__ = {'schema': 'beta'}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class Users_(Base):
+    __tablename__ = 'users'
+    __table_args__ = {'schema': 'beta'}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+t_user_roles = Table(
+    'user_roles', Base.metadata,
+    Column('user_id', ForeignKey('alpha.users.id'), primary_key=True),
+    Column('role_id', ForeignKey('alpha.roles.id'), primary_key=True),
+    schema='alpha'
+)
         """,
     )

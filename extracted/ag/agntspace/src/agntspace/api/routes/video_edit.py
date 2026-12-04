@@ -352,6 +352,27 @@ async def get_waveform(request: Request, pid: str):  # noqa: ANN201
     return FileResponse(str(path), media_type="application/json")
 
 
+@router.get("/projects/{pid}/voice-preview")
+async def get_voice_preview(request: Request, pid: str, level: str = "light", at_ms: int = 0,
+                            variant: str = "cleaned"):  # noqa: ANN201
+    """A short clip of the speech as recorded or with a cleanup level, to
+    listen before choosing (VID1-18)."""
+    from agntspace.video.edit_service import IngestFailure
+    from agntspace.video.voice import VoiceCleanupError, preview
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    role = "camera" if project["layout"] == "two_files" else "combined"
+    source = await _source_or_404(svc, pid, role)
+    try:
+        path = await preview(svc, pid, source, level=level, at_ms=at_ms, variant=variant)
+    except VoiceCleanupError as exc:
+        return _refusal(request, 400, exc.reason, exc.detail)
+    except IngestFailure as exc:
+        return _refusal(request, 422, exc.reason, exc.detail)
+    return FileResponse(str(path), media_type="audio/mp4")
+
+
 @router.put("/projects/{pid}/camera-box")
 async def set_camera_box(request: Request, pid: str, body: CameraBoxBody) -> dict[str, Any]:
     svc = _svc(request)
@@ -479,6 +500,14 @@ def _ops_summary(ops: list[dict[str, Any]]) -> tuple[str, str]:
         return "video_cut_recut", "Cut words again in a recording"
     if kinds == ["cut"]:
         return "video_cut_made", "Cut words from a recording"
+    if kinds == ["adjust_cut"]:
+        return "video_cut_adjusted", "Moved the edge of a cut in a recording"
+    if kinds and set(kinds) <= {"move_passage", "reset_order"}:
+        return "video_passage_moved", "Changed the order of passages in a recording"
+    if kinds == ["set_camera_box"]:
+        return "video_camera_box_moved", "Moved the camera box in a recording"
+    if kinds == ["set_audio"]:
+        return "video_voice_cleanup_set", "Changed the voice cleanup of a recording"
     if kinds == ["add_overlay"]:
         return "video_overlay_added", "Added a visual to a recording"
     if kinds == ["remove_overlay"]:
@@ -537,6 +566,126 @@ async def apply_edit_ops(request: Request, pid: str, body: EditOpsBody):  # noqa
     else:
         await _emit(request, "user", action, f"{summary} ({project['title']})", details)
     return out
+
+
+# ── Review: directing the editor (VID1-04) ───────────────────────────────
+
+
+class ReviewCommentBody(BaseModel):
+    time_ms: int = Field(..., ge=0)
+    x: float | None = None
+    y: float | None = None
+    body: str = Field(..., max_length=4000)
+    voice: bool = False
+
+
+class ReviewCommentPatch(BaseModel):
+    body: str | None = Field(None, max_length=4000)
+    target_kind: str | None = None
+    target_id: str | None = None
+
+
+def _review_refusal(request: Request, exc: Exception) -> JSONResponse:
+    from agntspace.video.edit_list import NoTranscript
+    from agntspace.video.review import ReviewError
+
+    if isinstance(exc, ReviewError):
+        return _refusal(request, exc.status, exc.reason, exc.detail)
+    if isinstance(exc, NoTranscript):
+        return _refusal(request, 409, "video_edit_no_transcript", "This recording has no transcript yet; prepare it first.")
+    raise exc
+
+
+@router.get("/projects/{pid}/review")
+async def get_review(request: Request, pid: str, limit: int = 200,
+                     offset: int = 0):  # noqa: ANN201
+    """The comments in time order with their targets, and the latest request."""
+    from agntspace.video.edit_list import NoTranscript
+    from agntspace.video.review import ReviewService
+
+    svc = _svc(request)
+    await _project_or_404(svc, pid)
+    try:
+        page = await ReviewService(svc).page(pid, limit=max(1, min(int(limit), 500)), offset=max(0, int(offset)))
+    except NoTranscript as exc:
+        return _review_refusal(request, exc)
+    if page.get("request") and page["request"].get("job"):
+        page["request"]["job"] = annotate_job(page["request"]["job"], _catalog(request))
+    return page
+
+
+@router.post("/projects/{pid}/review/comments")
+async def add_review_comment(request: Request, pid: str, body: ReviewCommentBody):  # noqa: ANN201
+    from agntspace.video.edit_list import NoTranscript
+    from agntspace.video.review import ReviewError, ReviewService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        out = await ReviewService(svc).add_comment(pid, time_ms=body.time_ms, x=body.x, y=body.y, body=body.body,
+                                                  voice=body.voice)
+    except (ReviewError, NoTranscript) as exc:
+        return _review_refusal(request, exc)
+    await _emit(request, "user", "video_review_commented", f"Pinned a comment on {project['title']}",
+                {"project": pid, "comment": out["id"], "time_ms": body.time_ms, "spoken": body.voice,
+                 "about": out["target_kind"]})
+    return out
+
+
+@router.patch("/projects/{pid}/review/comments/{cid}")
+async def change_review_comment(request: Request, pid: str, cid: str, body: ReviewCommentPatch):  # noqa: ANN201
+    from agntspace.video.edit_list import NoTranscript
+    from agntspace.video.review import ReviewError, ReviewService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        out = await ReviewService(svc).update_comment(pid, cid, body=body.body, target_kind=body.target_kind,
+                                                      target_id=body.target_id)
+    except (ReviewError, NoTranscript) as exc:
+        return _review_refusal(request, exc)
+    if out.get("target_corrected"):
+        # Moving a comment to another target corrects the resolver (Rule 27):
+        # video/review.py reorders which kind wins next time in this language.
+        await _emit(request, "user_override", "video_review_target_corrected",
+                    f"Corrected what a comment on {project['title']} is about",
+                    {"project": pid, "comment": cid, "to": out["target_kind"]})
+    else:
+        await _emit(request, "user", "video_review_comment_changed", f"Changed a comment on {project['title']}",
+                    {"project": pid, "comment": cid})
+    return out
+
+
+@router.delete("/projects/{pid}/review/comments/{cid}")
+async def delete_review_comment(request: Request, pid: str, cid: str):  # noqa: ANN201
+    from agntspace.video.review import ReviewError, ReviewService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        await ReviewService(svc).delete_comment(pid, cid)
+    except ReviewError as exc:
+        return _review_refusal(request, exc)
+    await _emit(request, "user", "video_review_comment_deleted", f"Deleted a comment on {project['title']}",
+                {"project": pid, "comment": cid}, importance="low")
+    return {"deleted": cid}
+
+
+@router.post("/projects/{pid}/review/send")
+async def send_review(request: Request, pid: str):  # noqa: ANN201
+    """The open comments to the editor as one request (a ``video_revise`` job)."""
+    from agntspace.video.edit_list import NoTranscript
+    from agntspace.video.review import ReviewError, ReviewService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        out = await ReviewService(svc).send(pid)
+    except (ReviewError, NoTranscript) as exc:
+        return _review_refusal(request, exc)
+    await _emit(request, "user", "video_review_sent", f"Sent {out['sent']} comment(s) to the editor ({project['title']})",
+                {"project": pid, "request": out["request"]["id"] if out.get("request") else None, "sent": out["sent"]})
+    return JSONResponse(out, status_code=202)
 
 
 @router.post("/projects/{pid}/edit/undo")
@@ -655,8 +804,12 @@ async def get_overlay_composition(request: Request, pid: str, oid: str):  # noqa
     else:
         duration = int(spec.default_ms)
     fps = int((svc.edit_list.config().get("render") or {}).get("frame_rate") or 30)
+    from agntspace.video.assets import AssetService, asset_ids_in
+
+    ids = asset_ids_in([ov], svc.edit_list.templates())
+    uris = await AssetService(svc).data_uris(ids) if ids else {}
     doc = composition.build(spec, params, kit, duration_ms=duration, fps=fps, lang=state["language"] or "en",
-                            seed=composition.overlay_seed(ov["id"]))
+                            seed=composition.overlay_seed(ov["id"]), assets=uris)
     return HTMLResponse(doc, headers={"Content-Security-Policy": composition.CSP, "X-Content-Type-Options": "nosniff",
                                       "Cache-Control": "no-store"})
 
@@ -822,6 +975,96 @@ async def decide_privacy_finding(request: Request, pid: str, fid: str, body: Pri
     return {"finding": finding, "effect_id": out.get("effect_id"), "review": await privacy_view(svc, pid, _catalog(request))}
 
 
+# ── quality gate (VID1-08) ────────────────────────────────────────────────
+
+
+async def quality_view(svc: Any, pid: str, catalog: Any) -> dict[str, Any]:
+    """The gate's state, its last run, its findings and its statement; the
+    route, the CLI and ``get_video_quality`` share it (Rule 25). Bounded by
+    one run's findings (the vision pass is capped in YAML), so never paged."""
+    from agntspace.video.quality_service import QualityService
+
+    view = await QualityService(svc).state(pid)
+    view["job"] = annotate_job(view["job"], catalog)
+    return view
+
+
+@router.get("/quality/rules")
+async def list_quality_rules(request: Request) -> dict[str, Any]:
+    """The craft rulebook: each rule, how it is checked, and its source."""
+    from agntspace.video.quality_service import QualityService
+
+    return QualityService(_svc(request)).rules_page()
+
+
+@router.post("/projects/{pid}/quality")
+async def request_quality_check(request: Request, pid: str):  # noqa: ANN201
+    """Check the current draft: keyframe geometry, contrast on the real
+    footage, facts with an origin, and a sparse vision pass if allowed."""
+    from agntspace.video.edit_list import NoTranscript
+    from agntspace.video.quality_service import QualityService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        job = await QualityService(svc).request(pid)
+    except NoTranscript as exc:
+        return _edit_refusal(request, exc)
+    await _emit(request, "user", "video_quality_check_requested",
+                f"Asked for a quality check of {project['title']}", {"project": pid, "job": job["id"]})
+    return {"job": annotate_job(job, _catalog(request))}
+
+
+@router.get("/projects/{pid}/quality")
+async def get_quality(request: Request, pid: str) -> dict[str, Any]:
+    svc = _svc(request)
+    await _project_or_404(svc, pid)
+    return await quality_view(svc, pid, _catalog(request))
+
+
+class QualityDismissBody(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+@router.post("/projects/{pid}/quality/findings/{fid}/dismiss")
+async def dismiss_quality_finding(request: Request, pid: str, fid: str, body: QualityDismissBody):  # noqa: ANN201
+    """The person says this finding is wrong or does not matter here. The
+    same rule is not raised again on the same item; a changed item is
+    checked fresh."""
+    from agntspace.video.quality_service import QualityService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        out = await QualityService(svc).dismiss(pid, fid, body.reason)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"No quality finding {fid!r} in {pid!r}.") from None
+    f = out["finding"]
+    # Dismissing is the person correcting the gate (Rule 27): the gate reads
+    # its dismissals back and does not raise the same rule on the same item.
+    await _emit(request, "user_override", "video_quality_finding_dismissed",
+                f"Dismissed a {f['rule']} finding in {project['title']}",
+                {"project": pid, "finding": fid, "rule": f["rule"], "item_id": f["item_id"], "reason": body.reason})
+    return {"finding": f, "quality": await quality_view(svc, pid, _catalog(request))}
+
+
+@router.post("/projects/{pid}/quality/findings/{fid}/restore")
+async def restore_quality_finding(request: Request, pid: str, fid: str):  # noqa: ANN201
+    from agntspace.video.quality_service import QualityService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        out = await QualityService(svc).restore(pid, fid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"No quality finding {fid!r} in {pid!r}.") from None
+    f = out["finding"]
+    await _emit(request, "user", "video_quality_finding_restored",
+                f"Restored a {f['rule']} finding in {project['title']}",
+                {"project": pid, "finding": fid, "rule": f["rule"], "item_id": f["item_id"]})
+    return {"finding": f, "quality": await quality_view(svc, pid, _catalog(request))}
+
+
 # ── renders (VID1-02 spec 5 and 7) ────────────────────────────────────────
 # Under /video/renders/{pid}, not /video/projects/{pid}/renders: the contract
 # middleware maps a route by a plain path prefix, so a separate prefix is how
@@ -830,6 +1073,9 @@ async def decide_privacy_finding(request: Request, pid: str, fid: str, body: Pri
 
 class RenderBody(BaseModel):
     revision: int | None = Field(default=None, ge=0)
+    # VID1-06: the picture shape and whether to export the timeline package.
+    aspect: str | None = None
+    package: bool = False
 
 
 def _render_svc(svc: Any) -> Any:
@@ -869,7 +1115,8 @@ async def start_render(request: Request, pid: str, body: RenderBody | None = Non
     svc = _svc(request)
     project = await _project_or_404(svc, pid)
     try:
-        out = await _render_svc(svc).request(pid, (body.revision if body else None))
+        out = await _render_svc(svc).request(pid, (body.revision if body else None),
+                                             {"aspect": body.aspect, "package": body.package} if body else None)
     except (RenderRefused, NoTranscript) as exc:
         return _render_refusal(request, exc)
     await _emit(request, "user", "video_render_started", f"Started a render of {project['title']}",
@@ -917,6 +1164,34 @@ async def get_render_captions(request: Request, pid: str, rid: str, fmt: str) ->
     return FileResponse(str(path), media_type=media, filename=path.name)
 
 
+@router.get("/renders/{pid}/{rid}/package.zip")
+async def get_render_package(request: Request, pid: str, rid: str):  # noqa: ANN201
+    """The timeline package of a render (VID1-06) as one zip: the OTIO and
+    FCPXML timelines, the overlays with transparency and the chapters."""
+    import io
+    import zipfile
+
+    from fastapi.responses import Response
+
+    svc = _svc(request)
+    row = await _render_or_404(svc, pid, rid)
+    folder = _render_svc(svc).paths(row).get("package")
+    if folder is None or not folder.is_dir():
+        raise HTTPException(status_code=404, detail="This render has no timeline package; render again with Export timeline on.")
+
+    def build() -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in sorted(folder.rglob("*")):
+                if f.is_file():
+                    zf.write(f, f"{folder.name}/{f.relative_to(folder).as_posix()}")
+        return buf.getvalue()
+
+    data = await asyncio.to_thread(build)
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{folder.name}.zip"'})
+
+
 @router.delete("/renders/{pid}/{rid}")
 async def delete_render(request: Request, pid: str, rid: str):  # noqa: ANN201
     from agntspace.video.render_service import RenderRefused
@@ -931,4 +1206,487 @@ async def delete_render(request: Request, pid: str, rid: str):  # noqa: ANN201
         return _render_refusal(request, exc)
     await _emit(request, "user", "video_render_deleted", f"Moved a render of {project['title']} to the trash",
                 {"project": pid, "render": rid, "trashed": out["trashed"]})
+    return out
+
+
+# ---- VID1-17: assets and rights ---------------------------------------------
+
+
+class AssetFromVaultBody(BaseModel):
+    logical_path: str = Field(min_length=1, max_length=1000)
+    kind: str = "image"
+    terms: str = Field(default="unknown", max_length=200)
+    attribution: str = Field(default="", max_length=500)
+
+
+class AssetPatch(BaseModel):
+    terms: str | None = Field(default=None, max_length=200)
+    attribution: str | None = Field(default=None, max_length=500)
+    origin: str | None = Field(default=None, max_length=500)
+
+
+def _asset_refusal(request: Request, exc: Any) -> JSONResponse:
+    return _refusal(request, getattr(exc, "status", 400), exc.reason, exc.detail)
+
+
+@router.get("/projects/{pid}/assets")
+async def list_assets(request: Request, pid: str, limit: int = 200, offset: int = 0) -> dict[str, Any]:
+    """The images this project can show, with origin and terms."""
+    from agntspace.video.assets import AssetService
+
+    svc = _svc(request)
+    await _project_or_404(svc, pid)
+    return await AssetService(svc).page(pid, limit=max(1, min(int(limit), 500)), offset=max(0, int(offset)))
+
+
+@router.get("/projects/{pid}/assets/candidates")
+async def asset_candidates(request: Request, pid: str, q: str = "", limit: int = 40) -> dict[str, Any]:
+    """Images in the knowledge bases, offered before any upload."""
+    from agntspace.video.assets import AssetService
+
+    svc = _svc(request)
+    await _project_or_404(svc, pid)
+    return await AssetService(svc).candidates(q, limit=max(1, min(int(limit), 200)))
+
+
+@router.post("/projects/{pid}/assets")
+async def upload_asset(request: Request, pid: str, filename: str, kind: str = "image", origin: str = "",
+                       terms: str = "unknown", attribution: str = ""):  # noqa: ANN201
+    """An image the person brings in; the body is the file."""
+    from agntspace.video.assets import AssetError, AssetService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    service = AssetService(svc)
+    cap = int(service.cfg().get("max_bytes") or 8_000_000)
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > cap:
+        return _refusal(request, 400, "video_asset_too_large", f"An image asset can be at most {cap // 1_000_000} MB.")
+    data = await request.body()
+    try:
+        out = await service.upload(pid, filename=filename, data=data, kind=kind, origin=origin, terms=terms,
+                                   attribution=attribution)
+    except AssetError as exc:
+        return _asset_refusal(request, exc)
+    await _emit(request, "user", "video_asset_added", f"Added the image {out['name']} to {project['title']}",
+                {"project": pid, "asset": out["id"], "source": "upload", "terms": out["terms"]})
+    return out
+
+
+@router.post("/projects/{pid}/assets/from-vault")
+async def add_asset_from_vault(request: Request, pid: str, body: AssetFromVaultBody):  # noqa: ANN201
+    from agntspace.video.assets import AssetError, AssetService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        out = await AssetService(svc).add_from_vault(pid, logical=body.logical_path, kind=body.kind, terms=body.terms,
+                                                     attribution=body.attribution)
+    except AssetError as exc:
+        return _asset_refusal(request, exc)
+    await _emit(request, "user", "video_asset_added", f"Added the image {out['name']} to {project['title']}",
+                {"project": pid, "asset": out["id"], "source": "knowledge", "path": body.logical_path,
+                 "terms": out["terms"]})
+    return out
+
+
+@router.patch("/projects/{pid}/assets/{aid}")
+async def change_asset(request: Request, pid: str, aid: str, body: AssetPatch):  # noqa: ANN201
+    from agntspace.video.assets import AssetError, AssetService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    service = AssetService(svc)
+    row = await service.get(aid)
+    if row is None or row["project"] != pid:
+        return _refusal(request, 404, "video_asset_unknown", f"There is no asset {aid!r} in this project.")
+    try:
+        out = await service.update(aid, terms=body.terms, attribution=body.attribution, origin=body.origin)
+    except AssetError as exc:
+        return _asset_refusal(request, exc)
+    await _emit(request, "user", "video_asset_terms_set", f"Changed the terms of {out['name']} in {project['title']}",
+                {"project": pid, "asset": aid, "terms": out["terms"]})
+    return out
+
+
+@router.delete("/projects/{pid}/assets/{aid}")
+async def delete_asset(request: Request, pid: str, aid: str):  # noqa: ANN201
+    from agntspace.video.assets import AssetError, AssetService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    service = AssetService(svc)
+    row = await service.get(aid)
+    if row is None or row["project"] != pid:
+        return _refusal(request, 404, "video_asset_unknown", f"There is no asset {aid!r} in this project.")
+    try:
+        out = await service.remove(aid)
+    except AssetError as exc:
+        return _asset_refusal(request, exc)
+    await _emit(request, "user", "video_asset_removed", f"Removed the image {row['name']} from {project['title']}",
+                {"project": pid, "asset": aid, "source": row["source"]}, importance="low")
+    return out
+
+
+@router.get("/projects/{pid}/assets/{aid}/file")
+async def get_asset_file(request: Request, pid: str, aid: str) -> FileResponse:
+    from agntspace.video.assets import AssetService
+
+    svc = _svc(request)
+    await _project_or_404(svc, pid)
+    service = AssetService(svc)
+    row = await service.get(aid)
+    if row is None or row["project"] != pid:
+        raise HTTPException(status_code=404, detail="No such asset")
+    path = service._path(row)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="The image file is gone")
+    return FileResponse(str(path))
+
+
+# ---- VID1-05: learning beyond the stage loops --------------------------------
+
+
+class ReviewTeachBody(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/projects/{pid}/review/comments/{cid}/teach")
+async def teach_review_comment(request: Request, pid: str, cid: str, body: ReviewTeachBody | None = None):  # noqa: ANN201
+    """Turn a comment into a note for the skill that produced its target; the
+    skill changes only through a reviewed revision the person approves."""
+    from agntspace.video.review import ReviewError, ReviewService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        out = await ReviewService(svc).teach(pid, cid, notes=getattr(request.app.state, "skill_notes", None),
+                                             note=(body.note if body else None))
+    except ReviewError as exc:
+        return _review_refusal(request, exc)
+    await _emit(request, "user", "video_review_taught", f"Taught a lesson from a comment on {project['title']} "
+                f"to {out['skill']}", {"project": pid, **out})
+    return out
+
+
+@router.get("/approved-work")
+async def list_approved_work(request: Request, project: str | None = None, limit: int = 100,
+                             offset: int = 0) -> dict[str, Any]:
+    """Visuals and effects kept through a verified render, newest first."""
+    from agntspace.video.approved import ApprovedWorkService
+
+    svc = _svc(request)
+    return await ApprovedWorkService(svc).page(project=project, limit=max(1, min(int(limit), 500)),
+                                              offset=max(0, int(offset)))
+
+
+@router.get("/approved-work/{aid}/still")
+async def get_approved_still(request: Request, aid: str) -> FileResponse:
+    from agntspace.video.approved import ApprovedWorkService
+
+    service = ApprovedWorkService(_svc(request))
+    row = await service.get(aid)
+    path = service.still_file(row) if row else None
+    if path is None:
+        raise HTTPException(status_code=404, detail="No still for this item")
+    return FileResponse(str(path), media_type="image/jpeg")
+
+
+@router.delete("/approved-work/{aid}")
+async def delete_approved_work(request: Request, aid: str):  # noqa: ANN201
+    """Forget a saved example; later drafts no longer see it."""
+    from agntspace.video.approved import ApprovedWorkService
+
+    service = ApprovedWorkService(_svc(request))
+    row = await service.get(aid)
+    if row is None:
+        return _refusal(request, 404, "video_approved_unknown", f"There is no saved example {aid!r}.")
+    out = await service.remove(aid)
+    await _emit(request, "user_override", "video_approved_forgotten", f"Forgot a saved {row['kind']} example ({row['name']})",
+                {"approved": aid, "project": row["project"], "kind": row["kind"], "name": row["name"]}, importance="low")
+    return out
+
+
+@router.get("/style-rules")
+async def list_style_rules(request: Request) -> dict[str, Any]:
+    """The video style rules the person made the default."""
+    from agntspace.video.style_rules import active_rules
+
+    rules = active_rules(_vault_root(_svc(request)))
+    return {"items": rules, "total": len(rules), "has_more": False}  # arch:bounded-by-domain — one file of approved rules
+
+
+@router.delete("/style-rules/{rule_id}")
+async def delete_style_rule(request: Request, rule_id: str):  # noqa: ANN201
+    from agntspace.video.style_rules import remove_rule
+
+    svc = _svc(request)
+    root = _vault_root(svc)
+    if root is None or not await remove_rule(root, rule_id, writer=getattr(request.app.state, "vault_writer", None)):
+        return _refusal(request, 404, "video_style_rule_unknown", f"There is no video style rule {rule_id!r}.")
+    await _emit(request, "user_override", "video_style_rule_removed", "Removed a video style rule",
+                {"rule": rule_id}, importance="medium")
+    return {"removed": rule_id}
+
+
+# ---- VID1-10: proof of improvement -----------------------------------------
+
+
+class GoldenAddBody(BaseModel):
+    project: str = Field(min_length=1, max_length=200)
+    note: str = Field(default="", max_length=500)
+
+
+class GoldenDecideBody(BaseModel):
+    choice: str = Field(min_length=1, max_length=10)
+
+
+def _golden_refusal(request: Request, exc: Any) -> JSONResponse:
+    return _refusal(request, exc.status, exc.reason, exc.detail)
+
+
+@router.get("/progress")
+async def quality_trend(request: Request, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """The four numbers for every project, oldest first (the trend)."""
+    from agntspace.video.quality_metrics import trend
+
+    return await trend(_svc(request), limit=max(1, min(int(limit), 200)), offset=max(0, int(offset)))
+
+
+@router.get("/projects/{pid}/progress")
+async def quality_numbers(request: Request, pid: str) -> dict[str, Any]:
+    """The four numbers for one project, each with how it was measured."""
+    from agntspace.video.quality_metrics import project_numbers
+
+    svc = _svc(request)
+    await _project_or_404(svc, pid)
+    return await project_numbers(svc, pid)
+
+
+@router.get("/golden")
+async def list_golden(request: Request) -> dict[str, Any]:
+    from agntspace.video.quality_metrics import GoldenService
+
+    return await GoldenService(_svc(request)).page()
+
+
+@router.post("/golden")
+async def add_golden(request: Request, body: GoldenAddBody):  # noqa: ANN201
+    """Mark a project as a golden brief; its latest verified render is the baseline."""
+    from agntspace.video.quality_metrics import GoldenError, GoldenService
+
+    svc = _svc(request)
+    try:
+        out = await GoldenService(svc).add(body.project, body.note)
+    except GoldenError as exc:
+        return _golden_refusal(request, exc)
+    await _emit(request, "user", "video_golden_added", "Added a video project to the golden set",
+                {"project": body.project, "brief": out["id"], "baseline": out["baseline_render"]})
+    return out
+
+
+@router.delete("/golden/{bid}")
+async def remove_golden(request: Request, bid: str):  # noqa: ANN201
+    from agntspace.video.quality_metrics import GoldenService
+
+    out = await GoldenService(_svc(request)).remove(bid)
+    await _emit(request, "user", "video_golden_removed", "Removed a video project from the golden set", {"brief": bid},
+                importance="low")
+    return out
+
+
+@router.post("/golden/{bid}/compare")
+async def compare_golden(request: Request, bid: str):  # noqa: ANN201
+    """A blind pair: the baseline and the newest verified render, in random order."""
+    from agntspace.video.quality_metrics import GoldenError, GoldenService
+
+    try:
+        out = await GoldenService(_svc(request)).compare(bid)
+    except GoldenError as exc:
+        return _golden_refusal(request, exc)
+    await _emit(request, "user", "video_golden_compared", "Started a blind comparison of a golden brief",
+                {"brief": bid, "comparison": out["id"]}, importance="low")
+    return out
+
+
+@router.post("/golden/comparisons/{cid}/decide")
+async def decide_golden(request: Request, cid: str, body: GoldenDecideBody):  # noqa: ANN201
+    from agntspace.video.quality_metrics import GoldenError, GoldenService
+
+    try:
+        out = await GoldenService(_svc(request)).decide(cid, body.choice)
+    except GoldenError as exc:
+        return _golden_refusal(request, exc)
+    await _emit(request, "user", "video_golden_decided", f"Picked {out['picked']} in a blind golden comparison",
+                {"comparison": cid, "picked": out["picked"]})
+    return out
+
+
+# ---- VID1-09: style study ----------------------------------------------------
+
+
+@router.post("/projects/{pid}/style-study")
+async def request_style_study(request: Request, pid: str):  # noqa: ANN201
+    """Queue a study of this video's style; the notes come back as a proposal."""
+    from agntspace.video.edit_list import NoTranscript
+    from agntspace.video.style_study import StyleStudyService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        job = await StyleStudyService(svc).request(pid)
+    except NoTranscript as exc:
+        return _edit_refusal(request, exc)
+    await _emit(request, "user", "video_style_study_requested", f"Asked for a style study of {project['title']}",
+                {"project": pid, "job": job["id"]})
+    return JSONResponse({"job": annotate_job(job, _catalog(request))}, status_code=202)
+
+
+@router.get("/projects/{pid}/style-study")
+async def get_style_study(request: Request, pid: str) -> dict[str, Any]:
+    from agntspace.video.style_study import StyleStudyService
+
+    svc = _svc(request)
+    await _project_or_404(svc, pid)
+    job = await StyleStudyService(svc).latest(pid)
+    return {"job": annotate_job(job, _catalog(request)) if job else None}
+
+
+# ---- VID1-12: script stage ---------------------------------------------------
+
+
+class ScriptBody(BaseModel):
+    title: str = Field(default="", max_length=150)
+    description: str = Field(default="", max_length=2000)
+    outline: list[str] = Field(default_factory=list)
+    beats: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ScriptDraftBody(BaseModel):
+    sources: list[str] = Field(default_factory=list)
+    brief: str = Field(default="", max_length=2000)
+    target_seconds: int = Field(default=120, ge=15, le=3600)
+
+
+def _script_refusal(request: Request, exc: Any) -> JSONResponse:
+    return _refusal(request, exc.status, exc.reason, exc.detail)
+
+
+@router.get("/projects/{pid}/script")
+async def get_script(request: Request, pid: str) -> dict[str, Any]:
+    """The latest script, aligned to the transcript when one exists, with the
+    title, description and chapters it gives."""
+    from agntspace.video.script import ScriptService
+
+    svc = _svc(request)
+    await _project_or_404(svc, pid)
+    service = ScriptService(svc)
+    out = await service.view(pid)
+    out["versions"] = len(await service.versions(pid))
+    job = await svc.store.latest_job(pid, kind="script_draft")
+    out["job"] = annotate_job(job, _catalog(request)) if job else None
+    return out
+
+
+@router.put("/projects/{pid}/script")
+async def save_script(request: Request, pid: str, body: ScriptBody):  # noqa: ANN201
+    """Save the person's version of the script (a correction of an agent draft)."""
+    from agntspace.video.script import ScriptError, ScriptService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        out = await ScriptService(svc).save(pid, title=body.title, description=body.description, outline=body.outline,
+                                            beats=body.beats, author="user")
+    except ScriptError as exc:
+        return _script_refusal(request, exc)
+    await _emit(request, "user_override" if out["corrected"] else "user", "video_script_saved",
+                f"Edited the script of {project['title']}", {"project": pid, "version": out["version"],
+                                                              "corrected": out["corrected"]})
+    return out
+
+
+@router.post("/projects/{pid}/script-draft")
+async def request_script_draft(request: Request, pid: str, body: ScriptDraftBody):  # noqa: ANN201
+    """Ask the agent for a script from the person's notes."""
+    from agntspace.video.script import ScriptError, ScriptService
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        job = await ScriptService(svc).request(pid, sources=body.sources, brief=body.brief,
+                                               target_seconds=body.target_seconds)
+    except ScriptError as exc:
+        return _script_refusal(request, exc)
+    await _emit(request, "user", "video_script_draft_requested", f"Asked for a script for {project['title']}",
+                {"project": pid, "job": job["id"], "notes": len(body.sources)})
+    return JSONResponse({"job": annotate_job(job, _catalog(request))}, status_code=202)
+
+
+@router.post("/projects/{pid}/narrate")
+async def request_narration(request: Request, pid: str):  # noqa: ANN201
+    """VID1-13: make a video without a camera from the project's script."""
+    from agntspace.video.narrate import NarrateService
+    from agntspace.video.script import ScriptError
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    try:
+        job = await NarrateService(svc).request(pid)
+    except ScriptError as exc:
+        return _script_refusal(request, exc)
+    await _emit(request, "user", "video_narrate_requested", f"Asked for {project['title']} without a camera",
+                {"project": pid, "job": job["id"]})
+    return JSONResponse({"job": annotate_job(job, _catalog(request))}, status_code=202)
+
+
+# ---- VID1-07: generated media ----------------------------------------------
+
+
+class GenerateBody(BaseModel):
+    provider: str = Field(min_length=1, max_length=100)
+    prompt: str = Field(min_length=1, max_length=4000)
+    kind: str = Field(default="image", max_length=20)
+
+
+def _generation_service(request: Request, svc: Any) -> Any:
+    from agntspace.video.generation import GenerationService
+
+    return GenerationService(svc, credentials=getattr(request.app.state, "credential_store", None),
+                             cost_tracker=getattr(request.app.state, "cost_tracker", None))
+
+
+@router.get("/generation/providers")
+async def generation_providers(request: Request) -> dict[str, Any]:
+    """The configured providers, which can be used, and why not (no key, not supported)."""
+    items = _generation_service(request, _svc(request)).providers()
+    return {"items": items, "total": len(items), "has_more": False}  # arch:bounded-by-domain — the YAML's provider list
+
+
+@router.post("/projects/{pid}/generate")
+async def generate_media(request: Request, pid: str, body: GenerateBody):  # noqa: ANN201
+    """Generate an image for this video with a provider the person set up. A
+    confirm-tier action: 428 until the person confirms the provider and cost."""
+    from agntspace.security.middleware import ActionDenied, ConfirmationRequired, enforce
+    from agntspace.video.generation import GenerationError
+
+    svc = _svc(request)
+    project = await _project_or_404(svc, pid)
+    contract = getattr(request.app.state, "contract", None)
+    if contract is not None:
+        confirmed = request.headers.get("x-contract-confirmed", "").strip().lower() == "true"
+        try:
+            enforce(contract, "generate_media", skip_confirmation=confirmed)
+        except ActionDenied as exc:
+            return _refusal(request, 403, "video_generate_blocked", str(exc.reason))
+        except ConfirmationRequired as exc:
+            return _refusal(request, 428, "video_generate_needs_confirmation", str(exc.reason))
+    try:
+        out = await _generation_service(request, svc).generate(pid, provider=body.provider, prompt=body.prompt,
+                                                               kind=body.kind)
+    except GenerationError as exc:
+        return _refusal(request, exc.status, exc.reason, exc.detail)
+    await _emit(request, "user", "video_media_generated", f"Generated an image for {project['title']}",
+                {"project": pid, "asset": out["id"], "provider": body.provider,
+                 "estimated_cost_usd": out["estimated_cost_usd"]}, importance="high")
     return out

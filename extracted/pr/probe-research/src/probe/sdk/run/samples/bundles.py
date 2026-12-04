@@ -28,6 +28,13 @@ TEXT_ARTIFACT_KIND = get_artifact_kind("text")
 
 #: A bundle past this starts a new part: the upload door inspects at most 64 MiB.
 BUNDLE_MAX_BYTES = 32 * 1024 * 1024
+#: The most one sample file (a bundle, a spilled text) may hold: the server's `TRACKING_FILE_CAPS[SAMPLE]`
+#: (`app/accounts/billing/storage_class.py`) refuses a bigger one at presign (413) or confirm (409), N4.
+SAMPLE_FILE_MAX_BYTES = 72 * 1024 * 1024
+
+
+class SampleFileTooLarge(ValueError):
+    """One sample's member alone is over `SAMPLE_FILE_MAX_BYTES`: no bundle could be stored with it."""
 
 
 @dataclass
@@ -43,12 +50,18 @@ class Bundle:
     size: int = 0
     members: int = 0
     refs: list[dict] = field(default_factory=list)
+    #: Filled at close: the digest the seal declares, and the upload's name carries (D22).
+    sha256: str | None = None
 
-    def append(self, payload: bytes) -> dict:
-        """Write ``payload`` as one gzip member; its ref, whose sha256 comes at close."""
-        member = gzip.compress(payload, compresslevel=6, mtime=0)
-        with open(self.path, "ab") as handle:
-            handle.write(member)
+    def append(self, member: bytes) -> dict:
+        """Write one gzip ``member``; its ref, whose sha256 comes at close. A failed write (ENOSPC) is cut back
+        off the file, so no later member's offset is shifted by its partial bytes (C-8)."""
+        try:
+            with open(self.path, "ab") as handle:
+                handle.write(member)
+        except BaseException:
+            os.truncate(self.path, self.size)
+            raise
         ref = {"offset": self.size, "length": len(member)}
         self.refs.append(ref)
         self.size += len(member)
@@ -80,40 +93,49 @@ class SealedBundle:
 
 
 class Bundles:
-    """A producer's open bundles, one per (kind, step). ``upload(bundle)`` sends a closed one
-    (the run's artifact door, which copies the bytes into the outbox) and never raises; the file is
-    removed after."""
+    """A producer's open bundles, one per (kind, step). ``upload(bundle)`` sends a closed one (the run's artifact
+    door, which copies the bytes into the outbox) and never raises; True when its bytes were stored or queued. Only
+    then is the file removed: otherwise it is the only copy, kept where it is (S2)."""
 
-    def __init__(self, folder: Path, upload: Callable[[Bundle], None]) -> None:
+    def __init__(self, folder: Path, upload: Callable[[Bundle], bool]) -> None:
         self._folder = folder
         self._upload = upload
         self._open: dict[tuple[BundleKind, int | None], Bundle] = {}
         self._parts: dict[tuple[BundleKind, int | None], int] = {}
+        #: Bundles a step rolled past its size cap, until the step closes: its seal declares them too (C-5).
+        self._rolled: dict[int | None, list[SealedBundle]] = {}
         self._lock = threading.Lock()
 
     def append(self, kind: BundleKind, step: int | None, payload: bytes) -> dict:
-        """Add one sample's payload to its step's bundle of ``kind``; the sample's ref."""
+        """Add one sample's payload to its step's bundle of ``kind``; the sample's ref. Raises `SampleFileTooLarge`
+        for a member no bundle could store, and what the disk raised (the bundle is left as it was)."""
+        member = gzip.compress(payload, compresslevel=6, mtime=0)
+        if len(member) > SAMPLE_FILE_MAX_BYTES:
+            raise SampleFileTooLarge(f"one sample's {kind} is {len(member)} bytes compressed, over the file cap")
         key = (kind, step)
-        sealed: Bundle | None = None
+        rolled: Bundle | None = None
         with self._lock:
             bundle = self._open.get(key)
-            if bundle is not None and bundle.size >= BUNDLE_MAX_BYTES:
-                sealed = self._open.pop(key)
+            if bundle is not None and (bundle.size >= BUNDLE_MAX_BYTES
+                                       or bundle.size + len(member) > SAMPLE_FILE_MAX_BYTES):  # fmt: skip
+                rolled = self._open.pop(key)
                 bundle = None
             if bundle is None:
                 bundle = self._open_bundle(kind, step)
-            ref = bundle.append(payload)
-        if sealed is not None:
-            self._send(sealed)
+            ref = bundle.append(member)
+        if rolled is not None and (sealed := self._send(rolled)) is not None:
+            with self._lock:
+                self._rolled.setdefault(step, []).append(sealed)
         return ref
 
     def close_step(self, step: int | None) -> list[SealedBundle]:
-        """Close and upload every bundle of one step; what the step's seal declares. Every ref
-        handed out for them has its sha256 from here on."""
+        """Close and upload every bundle of one step; what the step's seal declares, the bundles it rolled
+        before included. Every ref handed out for them has its sha256 from here on."""
         with self._lock:
             keys = [key for key in self._open if key[1] == step]
             closing = [self._open.pop(key) for key in keys]
-        return [sealed for sealed in map(self._send, closing) if sealed is not None]
+            rolled = self._rolled.pop(step, [])
+        return rolled + [sealed for sealed in map(self._send, closing) if sealed is not None]
 
     def get_open_steps(self) -> list[int | None]:
         """Steps with a bundle still open."""
@@ -133,26 +155,24 @@ class Bundles:
         return bundle
 
     def _send(self, bundle: Bundle) -> SealedBundle | None:
-        """Digest, upload and remove one closed bundle. The digest is declared even when the upload
-        fails, so capture answers "no: bundle missing" rather than never knowing of it."""
+        """Digest and upload one closed bundle; remove it once stored or queued. The digest is declared even when
+        the upload fails, so capture answers "no: bundle missing" rather than never knowing of it."""
         try:
-            sealed = SealedBundle(
-                id=bundle.id,
-                kind=bundle.kind,
-                sha256=bundle.get_digest(),
-                size=bundle.size,
-                members=bundle.members,
-            )
+            bundle.sha256 = bundle.get_digest()
         except OSError:
-            sealed = None
+            bundle.sha256 = None
         for ref in bundle.refs:
-            ref["sha256"] = sealed.sha256 if sealed is not None else None
+            ref["sha256"] = bundle.sha256
+        if bundle.sha256 is None:
+            return None  # unreadable: nothing to declare or upload; whatever is on disk stays
+        is_kept = True  # an upload that raised stored nothing we know of
         try:
-            if sealed is not None:
-                self._upload(bundle)
+            is_kept = not self._upload(bundle)
         finally:
-            try:
-                bundle.path.unlink()
-            except OSError:
-                pass
-        return sealed
+            if not is_kept:
+                try:
+                    bundle.path.unlink()
+                except OSError:
+                    pass
+        return SealedBundle(id=bundle.id, kind=bundle.kind, sha256=bundle.sha256, size=bundle.size,
+                            members=bundle.members)  # fmt: skip

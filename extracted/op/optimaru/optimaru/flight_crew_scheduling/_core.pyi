@@ -247,6 +247,16 @@ def constraint_costs(
     knobs, the k-th pick of a name keyed "<name>#<k>" from the second on.
     optimaru.flight_crew_scheduling.constraints.score() turns it into a score."""
 
+def recommend_placements(
+    schedule: FlightCrewSchedule, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The best `top` places for a flight assignment id, best first (optimaru._placements): "value" (an
+    employee id), "score", "score_change" and "constraints". Read-only."""
+
+def explain_placements(schedule: FlightCrewSchedule, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Per placed one, the score with the entity moved to its best other value ("alternative"), by
+    constraint; per unplaced one, its best place and "blocked_by". Read-only."""
+
 class ConstraintInfo(NamedTuple):
     """One constraint-catalog row, read off the C++ default assembly."""
 
@@ -263,4 +273,7 @@ def constraint_info() -> list[ConstraintInfo]:
     transfer_between_two_flights_cost (hard, 1), employee_unavailability_cost (hard, 10),
     first_assignment_not_departing_from_home_cost (soft, 1000),
     last_assignment_not_arriving_at_home_cost (soft, 1000); all flippable, none a reward,
-    all scored by default (default_enabled)."""
+    all scored by default (default_enabled).
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""

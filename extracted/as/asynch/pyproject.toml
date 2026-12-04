@@ -4,7 +4,7 @@ build-backend = "poetry.core.masonry.api"
 
 [project]
 name = "asynch"
-version = "0.4.0"
+version = "0.4.1"
 description = "An asyncio driver for ClickHouse with native TCP support"
 authors = [
     {name = "long2ice",email = "long2ice@gmail.com"}
@@ -23,6 +23,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Database",
     "Topic :: Software Development :: Libraries :: Python Modules"
 ]
@@ -83,6 +84,13 @@ include = [
 [tool.poetry.build]
 generate-setup-file = true
 script = "build_cython.py"
+
+[tool.cibuildwheel]
+# cibuildwheel 4 builds free-threaded wheels for 3.14+ by default. asynch does
+# not ship them yet - the compiled modules declare freethreading_compatible,
+# but clickhouse-cityhash (the compression extra) has no free-threaded build,
+# so the wheels would be only partly usable.
+skip = ["cp*t-*"]
 
 [tool.mypy]
 ignore_missing_imports = true

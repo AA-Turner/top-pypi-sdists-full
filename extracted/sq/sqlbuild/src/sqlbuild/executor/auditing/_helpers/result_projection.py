@@ -62,9 +62,8 @@ class _AuditResultPublisher:
     ) -> None:
         self.plan: PlanOutput = plan
         self.identity: ExecutionIdentity | None = current_execution_identity()
-        self.database, self.schema = _storage_location(
-            plan=plan, database=storage_database, schema=storage_schema
-        )
+        self.database: str | None = storage_database
+        self.schema: str | None = storage_schema
         self._context: Context = copy_context()
         self._lock: threading.Lock = threading.Lock()
         self._occurrence: defaultdict[tuple[str, str], int] = defaultdict(int)
@@ -73,11 +72,7 @@ class _AuditResultPublisher:
 
     @property
     def available(self) -> bool:
-        return (
-            self.identity is not None
-            and self.identity.run_id is not None
-            and self.schema is not None
-        )
+        return self.identity is not None and self.identity.run_id is not None
 
     def publish(self, results: tuple[AuditExecutionResult, ...]) -> None:
         """Build and publish records for newly confirmed, non-reused results."""
@@ -117,7 +112,7 @@ class _AuditResultPublisher:
         return tuple(records)
 
     def _build(self, result: AuditExecutionResult) -> AuditResultRecord | None:
-        if self.build_error is not None or self.identity is None or self.schema is None:
+        if self.build_error is not None or self.identity is None:
             return None
         try:
             entry: AuditPlanEntry | None = next(
@@ -205,7 +200,7 @@ def project_audit_result_batch_impl(
     storage_database: str | None = None,
     storage_schema: str | None = None,
 ) -> AuditResultProjection:
-    """Publish and append non-reused audit facts without changing audit outcomes."""
+    """Publish non-reused audit facts, then store them where sqlbuild's own tables live, if any."""
 
     executed: tuple[AuditExecutionResult, ...] = tuple(
         result for result in results if not result.reused
@@ -230,16 +225,6 @@ def project_audit_result_batch_impl(
         )
         _LAST_AUDIT_RESULT_PROJECTION.set(projection)
         return projection
-    database: str | None = publisher.database
-    schema: str | None = publisher.schema
-    if schema is None:
-        _LOGGER.warning("Audit result projection skipped because target schema is unavailable")
-        projection = AuditResultProjection(
-            attempted_count=len(executed), failed_count=len(executed)
-        )
-        _LAST_AUDIT_RESULT_PROJECTION.set(projection)
-        return projection
-
     try:
         records: tuple[AuditResultRecord, ...] = publisher.records_for(executed)
     except Exception as error:
@@ -254,6 +239,16 @@ def project_audit_result_batch_impl(
         )
         _LAST_AUDIT_RESULT_PROJECTION.set(projection)
         return projection
+    database: str | None = publisher.database
+    schema: str | None = publisher.schema
+    if schema is None:
+        _LOGGER.warning("Audit result projection skipped because target schema is unavailable")
+        projection = AuditResultProjection(
+            attempted_count=len(executed), failed_count=len(executed)
+        )
+        _LAST_AUDIT_RESULT_PROJECTION.set(projection)
+        return projection
+
     unmatched_count: int = len(executed) - len(records)
     if not records:
         projection = AuditResultProjection(
@@ -262,6 +257,7 @@ def project_audit_result_batch_impl(
         _LAST_AUDIT_RESULT_PROJECTION.set(projection)
         return projection
     try:
+        _create_schema(adapter=adapter, connection=connection, database=database, schema=schema)
         write_audit_result_records(
             connection=connection,
             execute=adapter.execute,
@@ -307,7 +303,7 @@ def _build_record(  # noqa: PLR0913
     plan: PlanOutput,
     identity: ExecutionIdentity,
     storage_database: str | None,
-    storage_schema: str,
+    storage_schema: str | None,
 ) -> AuditResultRecord:
     attempt_key: str = f"{result.run_scope_phase.value}:{ordinal}"
     result_id: str = build_audit_result_id(
@@ -474,13 +470,21 @@ def _matches(*, entry: AuditPlanEntry, result: AuditExecutionResult) -> bool:
     )
 
 
-def _storage_location(
-    *, plan: PlanOutput, database: str | None, schema: str | None
-) -> tuple[str | None, str | None]:
-    if schema is not None:
-        return database, schema
-    location: CompiledRelationLocation
-    for location in (*plan.model_locations.values(), *plan.seed_locations.values()):
-        if location.schema is not None:
-            return database if database is not None else location.database, location.schema
-    return database, None
+def _create_schema(
+    *, adapter: BaseAdapter, connection: Any, database: str | None, schema: str
+) -> None:
+    """Create the history schema, accepting a failed create when the schema already exists."""
+
+    try:
+        for sql in adapter.render_create_schema(database=database, schema=schema):
+            _ = adapter.execute(connection=connection, sql=sql)
+    except Exception as error:
+        try:
+            exists: bool = adapter.schema_exists(
+                connection=connection, database=database, schema=schema
+            )
+        except Exception:
+            exists = False
+        if exists:
+            return
+        raise AuditResultStorageError("failed to create the audit history schema") from error

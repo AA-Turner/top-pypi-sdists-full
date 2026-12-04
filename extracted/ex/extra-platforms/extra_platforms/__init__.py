@@ -25,18 +25,14 @@ Pytest optional.
 ```
 
 ```{todo}
-In `14.1.0`, stop [Click Extra](https://github.com/kdeldycke/click-extra) from
-importing private names of this package: `_utils._remove_blanks()`,
-`_utils._recursive_update()` and `_types._TNestedReferences`. Click Extra requires
-`extra-platforms>=13.4` with no upper bound, so a release that drops these names
-breaks every published Click Extra. Publish the type alias under a public name,
-and let Click Extra vendor the two dict helpers. Keep the private names, with a
-`DeprecationWarning`, until a major release removes them.
+In `16.0.0`, remove the deprecated aliases that `extra_platforms/_deprecated.py`
+registers, the `_types._TNestedReferences` alias, and their tests.
 ```
 """
 
 from __future__ import annotations
 
+from ._types import NestedReferences
 from .agent_data import (
     CLAUDE_CODE,
     CLINE,
@@ -219,6 +215,7 @@ from .detection import (
     is_nobara,
     is_nushell,
     is_nutyx,
+    is_omarchy,
     is_openbsd,
     is_opensuse,
     is_openwrt,
@@ -280,6 +277,7 @@ from .detection import (
     is_wasm64,
     is_web_terminals,
     is_webassembly,
+    is_webos,
     is_wezterm,
     is_windows,
     is_windows_shells,
@@ -293,6 +291,7 @@ from .detection import (
     is_xterm,
     is_zellij,
     is_zsh,
+    machine_architecture,
     shell_from_path,
 )
 from .group import (
@@ -398,6 +397,7 @@ from .platform_data import (
     NIXOS,
     NOBARA,
     NUTYX,
+    OMARCHY,
     OPENBSD,
     OPENSUSE,
     OPENWRT,
@@ -422,6 +422,7 @@ from .platform_data import (
     ULTRAMARINE,
     UNKNOWN_PLATFORM,
     VOID,
+    WEBOS,
     WINDOWS,
     WSL1,
     WSL2,
@@ -476,7 +477,7 @@ from .trait import (
     Trait,
 )
 
-__version__ = "14.0.1"
+__version__ = "15.0.0"
 
 
 __all__ = (
@@ -611,6 +612,7 @@ __all__ = (
     "NON_CANONICAL_GROUPS",
     "NUSHELL",
     "NUTYX",
+    "OMARCHY",
     "OPENBSD",
     "OPENSUSE",
     "OPENWRT",
@@ -671,6 +673,7 @@ __all__ = (
     "WASM32",
     "WASM64",
     "WEBASSEMBLY",
+    "WEBOS",
     "WEB_TERMINALS",
     "WEZTERM",
     "WINDOWS",
@@ -688,6 +691,7 @@ __all__ = (
     "Agent",
     "Architecture",
     "Group",
+    "NestedReferences",
     "Platform",
     "Shell",
     "Terminal",
@@ -821,6 +825,7 @@ __all__ = (
     "is_nobara",
     "is_nushell",
     "is_nutyx",
+    "is_omarchy",
     "is_openbsd",
     "is_opensuse",
     "is_openwrt",
@@ -882,6 +887,7 @@ __all__ = (
     "is_wasm64",
     "is_web_terminals",
     "is_webassembly",
+    "is_webos",
     "is_wezterm",
     "is_windows",
     "is_windows_shells",
@@ -895,6 +901,7 @@ __all__ = (
     "is_xterm",
     "is_zellij",
     "is_zsh",
+    "machine_architecture",
     "reduce",
     "shell_from_path",
     "traits_from_ids",

@@ -30,6 +30,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass, field
+from importlib.util import resolve_name
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple, Union
 
@@ -311,11 +312,13 @@ class SessionTypeCache:
     by_type_id: Dict[int, JavaType] = field(default_factory=dict)
     declaring_by_type_id: Dict[int, JavaType.FullyQualified] = field(default_factory=dict)
     by_fqn: Dict[str, JavaType] = field(default_factory=dict)
+    methods: Dict[tuple, JavaType.Method] = field(default_factory=dict)
 
     def clear(self) -> None:
         self.by_type_id.clear()
         self.declaring_by_type_id.clear()
         self.by_fqn.clear()
+        self.methods.clear()
 
 
 class _WithFallback(dict):
@@ -403,6 +406,7 @@ class PythonTypeMapping:
         self._type_id_cache: Dict[int, JavaType] = session_java_types.by_type_id
         self._declaring_type_id_cache: Dict[int, JavaType.FullyQualified] = \
             session_java_types.declaring_by_type_id
+        self._method_cache: Dict[tuple, JavaType.Method] = session_java_types.methods
         # Cycle detection tracks one file's in-progress resolutions, so unlike the
         # resolved types above it belongs to this instance rather than the session.
         self._resolving_type_ids: set = set()  # type_ids currently being resolved (cycle detection)
@@ -431,6 +435,12 @@ class PythonTypeMapping:
                 self._fetch_types(source, file_path, ty_client)
             except RuntimeError:
                 pass
+
+    @classmethod
+    def from_type_registry(cls, descriptors: Dict[str, Dict[str, Any]]) -> PythonTypeMapping:
+        mapping = cls('')
+        mapping._type_registry.update((int(tid), descriptor) for tid, descriptor in descriptors.items())
+        return mapping
 
     def _fetch_types(self, source: str, file_path: Optional[str], client) -> None:
         """Fetch all types for this file from ty-types.
@@ -801,6 +811,9 @@ class PythonTypeMapping:
                     return result
             return _UNKNOWN
 
+        elif kind == 'classRef':
+            return self._create_class_type(self._class_fqn(descriptor))
+
         elif kind == 'classLiteral':
             fqn = self._class_fqn(descriptor)
 
@@ -820,7 +833,7 @@ class PythonTypeMapping:
                 if st_desc:
                     st_kind = st_desc.get('kind')
                     st_name = st_desc.get('className', '')
-                    if st_kind == 'classLiteral' and st_name == 'Enum':
+                    if st_kind in ('classLiteral', 'classRef') and st_name == 'Enum':
                         class_type._kind = JavaType.FullyQualified.Kind.Enum
                         break
                     elif st_kind == 'specialForm' and st_desc.get('name', '') == 'typing.Protocol':
@@ -1193,7 +1206,7 @@ class PythonTypeMapping:
     def _is_variable_descriptor(self, descriptor: Dict[str, Any]) -> bool:
         """Check if a type descriptor represents a variable (not a function, class, or module)."""
         kind = descriptor.get('kind')
-        return kind not in _FUNCTION_KINDS and kind not in ('module', 'classLiteral')
+        return kind not in _FUNCTION_KINDS and kind not in ('module', 'classLiteral', 'classRef')
 
     def name_type_info(self, node: ast.Name) -> Tuple[Optional[JavaType], Optional[JavaType.Variable]]:
         """Get expression type and variable type for a name reference.
@@ -1301,8 +1314,8 @@ class PythonTypeMapping:
             return None
         return '.'.join([bound, *reversed(suffix)]) if bound else None
 
-    def _import_bindings(self) -> Dict[str, str]:
-        """The FQN each of this file's absolute module-level imports names, keyed by the
+    def _import_bindings(self, package: Optional[str] = None) -> Dict[str, str]:
+        """The FQN each resolvable module-level import names, keyed by the
         name it binds, minus every name another binding reaches the whole file with. A
         binding that reaches only some references is :meth:`_shadowed`'s to report. The same
         scan yields the ``from M import f`` bindings that :meth:`_bound_from_import_member` reads.
@@ -1332,8 +1345,12 @@ class PythonTypeMapping:
 
             for stmt in module_scope:
                 if isinstance(stmt, (ast.Import, ast.ImportFrom)):
-                    # A relative import's written form is not a module path
-                    relative = isinstance(stmt, ast.ImportFrom) and (stmt.level or not stmt.module)
+                    module = stmt.module if isinstance(stmt, ast.ImportFrom) else None
+                    if isinstance(stmt, ast.ImportFrom) and stmt.level:
+                        try:
+                            module = resolve_name('.' * stmt.level + (module or ''), package) if package else None
+                        except ImportError:
+                            module = None
                     for alias in stmt.names:
                         if isinstance(stmt, ast.Import):
                             # A non-aliased `import a.b` binds the root package `a`
@@ -1344,11 +1361,11 @@ class PythonTypeMapping:
                             self._import_binding_index = {}
                             self._from_import_member_index = {}
                             return self._import_binding_index
-                        elif relative:
+                        elif module is None:
                             bind(alias.asname or alias.name, None)
                         else:
-                            bind(alias.asname or alias.name, f"{stmt.module}.{alias.name}")
-                            members[alias.asname or alias.name] = (stmt.module, alias.name)
+                            bind(alias.asname or alias.name, f"{module}.{alias.name}")
+                            members[alias.asname or alias.name] = (module, alias.name)
 
             self._import_binding_index = {name: fqn for name, fqn in bindings.items()
                                           if name not in shadowed}
@@ -1576,6 +1593,86 @@ class PythonTypeMapping:
         module_class._members = list(members.values()) or None
         return module_class
 
+    def library_module_types(self, modules: List[Dict[str, Any]],
+                             sources: Dict[str, Path]) -> Iterator[JavaType.Class]:
+        symbols_by_module: Dict[str, Dict[str, int]] = {module['name']: {} for module in modules}
+        imports: Dict[str, Dict[str, Tuple[str, str]]] = {}
+        for module in modules:
+            module_fqn = module['name']
+            for symbol in module['symbols']:
+                name, type_id = symbol['name'], symbol['typeId']
+                descriptor = self._type_registry[type_id]
+                if _is_module_function(descriptor):
+                    # Calls to a re-export resolve to the function's defining module and name.
+                    owner = descriptor.get('moduleName') or module_fqn
+                    name = descriptor.get('name') or name
+                elif descriptor.get('kind') == 'callable':
+                    # Anonymous signatures carry no owner. Explicit imports supply it.
+                    origin = self._library_callable_origin(module_fqn, name, sources, imports)
+                    if origin is None:
+                        continue
+                    owner, name = origin
+                else:
+                    symbols_by_module[module_fqn][name] = type_id
+                    continue
+                if owner in symbols_by_module:
+                    symbols_by_module[owner].setdefault(name, type_id)
+
+        for module_fqn, symbols in symbols_by_module.items():
+            module_type = self._module_type_from_symbols(module_fqn, symbols)
+            if module_type is not None:
+                yield module_type
+
+    @staticmethod
+    def _library_callable_origin(module_fqn: str, name: str, sources: Dict[str, Path],
+                                 imports: Dict[str, Dict[str, Tuple[str, str]]]) -> Optional[Tuple[str, str]]:
+        seen = set()
+        while module_fqn in sources:
+            binding = (module_fqn, name)
+            if binding in seen:
+                return None
+            seen.add(binding)
+            if module_fqn not in imports:
+                source_file = sources[module_fqn]
+                try:
+                    source = source_file.read_text(encoding='utf-8')
+                except (OSError, UnicodeDecodeError):
+                    return None
+                package = module_fqn if source_file.stem == '__init__' else module_fqn.rpartition('.')[0]
+                mapping = PythonTypeMapping(source)
+                mapping._import_bindings(package)
+                imports[module_fqn] = mapping._from_import_member_index or {}
+            target = imports[module_fqn].get(name)
+            if target is None:
+                break
+            module_fqn, name = target
+        return module_fqn, name
+
+    def _module_type_from_symbols(self, module_fqn: str,
+                                  symbols: Dict[str, int]) -> Optional[JavaType.Class]:
+        module_class = self._create_class_type(module_fqn)
+        methods: List[JavaType.Method] = []
+        members: List[JavaType.Variable] = []
+        for name, type_id in symbols.items():
+            descriptor = self._type_registry[type_id]
+            if descriptor.get('kind') in _FUNCTION_KINDS:
+                if descriptor.get('moduleName', module_fqn) == module_fqn:
+                    method = self._create_method_from_descriptor(descriptor, module_class, name=name)
+                    if method is not None:
+                        methods.append(method)
+            elif self._is_variable_descriptor(descriptor):
+                member_type = self._resolve_type(type_id)
+                if member_type is not None:
+                    members.append(JavaType.Variable(
+                        _name=name, _type=member_type, _owner=module_class))
+
+        if not methods and not members:
+            return None
+        module_class = self._create_class_type(module_fqn, shallow=False)
+        module_class._methods = methods or None
+        module_class._members = members or None
+        return module_class
+
     def method_invocation_type(self, node: ast.Call) -> Optional[JavaType.Method]:
         """Get the method type for a function/method call.
 
@@ -1622,15 +1719,32 @@ class PythonTypeMapping:
             if func_desc:
                 type_param_names = self._extract_type_param_names(func_desc)
 
-        return JavaType.Method(
-            _flags_bit_map=JavaType.Flag.Static if self._is_static_call(node) else 0,
-            _declaring_type=declaring_type,
-            _name=method_name,
-            _return_type=return_type,
-            _parameter_names=param_names if param_names else None,
-            _parameter_types=param_types if param_types else None,
-            _declared_formal_type_names=type_param_names if type_param_names else None,
-        )
+        return self._shared_method(
+            JavaType.Flag.Static if self._is_static_call(node) else 0,
+            declaring_type, method_name, return_type, param_names, param_types, type_param_names)
+
+    def _shared_method(self, flags: int, declaring_type: JavaType.FullyQualified, name: str,
+                       return_type: Optional[JavaType], param_names: List[str],
+                       param_types: List[JavaType], type_param_names: List[str]) -> JavaType.Method:
+        """The one Method with these fields, so a parse holds a Method per distinct method
+        called, as Java's type cache does. Types are keyed by identity, which the session
+        caches make one object per type. Two distinct types never share a key. The cached
+        Method keeps each keyed object alive, so no id is reused."""
+        key = (flags, id(declaring_type), name, id(return_type), tuple(param_names),
+               tuple(map(id, param_types)), tuple(type_param_names))
+        method = self._method_cache.get(key)
+        if method is None:
+            method = JavaType.Method(
+                _flags_bit_map=flags,
+                _declaring_type=declaring_type,
+                _name=name,
+                _return_type=return_type,
+                _parameter_names=param_names if param_names else None,
+                _parameter_types=param_types if param_types else None,
+                _declared_formal_type_names=type_param_names if type_param_names else None,
+            )
+            self._method_cache[key] = method
+        return method
 
     def _is_static_call(self, node: ast.Call) -> bool:
         """Whether the call's receiver, if spelled, is a module or a class. ty types a module

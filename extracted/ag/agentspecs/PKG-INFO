@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agentspecs
-Version: 0.5.5
+Version: 0.5.12
 Project-URL: Home, https://github.com/datalayer/agentspecs
 Author-email: Datalayer <info@datalayer.io>
 License: BSD 3-Clause License
@@ -171,7 +171,7 @@ Example:
 ```yaml
 id: data-acquisition
 version: 0.0.1
-name: Data Acquisition Agent
+name: Data Collector
 ```
 
 ### Versioned References

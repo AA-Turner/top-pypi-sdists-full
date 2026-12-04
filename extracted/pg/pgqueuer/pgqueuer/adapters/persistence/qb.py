@@ -3,24 +3,20 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Generator, Mapping
 from datetime import timedelta
-from typing import ClassVar, assert_never
+from typing import ClassVar, NamedTuple, assert_never
 
 from pgqueuer.adapters.persistence import schema_ddl
-from pgqueuer.adapters.persistence.composer import ComposedQuery, QueryTemplate, SqlComposer
-from pgqueuer.adapters.persistence.dequeue import (
-    DequeueArgs,
-    DequeueCacheKey,
-    dequeue_shape,
-    due,
-    render_dequeue,
-)
+from pgqueuer.adapters.persistence.dequeue import dequeue_limited_sql, dequeue_sql, due
+from pgqueuer.adapters.persistence.query_helpers import ComposedQuery
 from pgqueuer.domain.schema.queue import dedupe_predicate
-from pgqueuer.domain.schema.statistics import UNIQUE_COUNT_KEY
+from pgqueuer.domain.schema.statistics import unique_count_key
+
+# Re-export for backward compatibility within the adapter layer
 from pgqueuer.domain.settings import (
-    DBSettings,
-    Durability,
-    DurabilityPolicy,
-    QualifiedNames,
+    DBSettings as DBSettings,
+    Durability as Durability,
+    DurabilityPolicy as DurabilityPolicy,
+    QualifiedNames as QualifiedNames,
 )
 from pgqueuer.domain.types import (
     OnConflict,
@@ -28,17 +24,6 @@ from pgqueuer.domain.types import (
     QueueManagerId,
     SortOrder,
 )
-
-# Re-export for backward compatibility within the adapter layer
-__all__ = [
-    "DBSettings",
-    "Durability",
-    "DurabilityPolicy",
-    "QualifiedNames",
-    "QueryBuilderEnvironment",
-    "QueryQueueBuilder",
-    "QuerySchedulerBuilder",
-]
 
 
 @dataclasses.dataclass
@@ -150,8 +135,13 @@ class QueryBuilderEnvironment:
     def build_alter_durability_query(
         self,
         durability: Durability | None = None,
+        live: Mapping[str, bool] | None = None,
     ) -> Generator[str, None, None]:
-        """ALTER statements for *durability*, or the configured level when None."""
+        """ALTER statements for *durability*, or the configured level when None.
+
+        *live* tells if each table is unlogged now. A table that is already at its target has
+        no statement. An ALTER locks its table also when it changes nothing.
+        """
         config = (self.settings.durability if durability is None else durability).config
         policies = {
             self.qualified.queue_table: config.queue_table,
@@ -160,7 +150,31 @@ class QueryBuilderEnvironment:
             self.qualified.schedules_table: config.schedules_table,
         }
         for table, policy in policies.items():
+            target_unlogged = policy == "UNLOGGED"
+            if live is not None and live.get(table) == target_unlogged:
+                continue
             yield f"ALTER TABLE {table} SET {'LOGGED' if policy == '' else 'UNLOGGED'};"
+
+    def build_unlogged_query(self) -> ComposedQuery:
+        """Tell if each table is unlogged now, by the name that the ALTER statements use.
+
+        to_regclass finds a name as ALTER TABLE does, and takes no lock on the table.
+        """
+        return ComposedQuery(
+            sql="""
+                SELECT name, tbl.relpersistence = 'u' AS unlogged
+                FROM unnest($1::text[]) AS name
+                JOIN pg_class tbl ON tbl.oid = to_regclass(name)
+            """,
+            args=(
+                [
+                    self.qualified.queue_table,
+                    self.qualified.queue_table_log,
+                    self.qualified.statistics_table,
+                    self.qualified.schedules_table,
+                ],
+            ),
+        )
 
     def autovacuum_settings(self) -> dict[str, Mapping[str, str]]:
         return {
@@ -185,10 +199,18 @@ class QueryBuilderEnvironment:
         return "\n\n".join(statements)
 
 
+class DequeueTextKey(NamedTuple):
+    """Which dequeue text a call needs; the batch size is part of the text."""
+
+    limited: bool
+    budget: bool
+    batch_size: int
+
+
 @dataclasses.dataclass
 class QueryQueueBuilder:
     settings: DBSettings
-    dequeue_templates: dict[DequeueCacheKey, QueryTemplate[DequeueArgs]] = dataclasses.field(
+    dequeue_texts: dict[DequeueTextKey, str] = dataclasses.field(
         init=False,
         repr=False,
         compare=False,
@@ -211,21 +233,28 @@ class QueryQueueBuilder:
     ) -> ComposedQuery:
         """Bind the call to the dequeue statement of the gates it needs.
 
-        The statement is rendered once per shape and batch size, because dequeue
+        The statement is rendered once per variant and batch size, because dequeue
         runs every busy-loop iteration; the arguments are read fresh on every call.
         """
-        args = DequeueArgs(
-            batch_size=batch_size,
-            entrypoints=entrypoints,
-            concurrency_limits=concurrency_limits,
-            queue_manager_id=queue_manager_id,
-            global_concurrency_limit=global_concurrency_limit,
-            heartbeat_timeout=heartbeat_timeout,
-        )
-        key = DequeueCacheKey(dequeue_shape(args), batch_size)
-        if key not in self.dequeue_templates:
-            self.dequeue_templates[key] = render_dequeue(self.qualified, key)
-        return self.dequeue_templates[key].bind(args)
+        if len(entrypoints) != len(concurrency_limits):
+            raise ValueError("entrypoints and concurrency_limits must be the same length")
+        # batch_size is rendered into the SQL text, where a bool would render as True.
+        if isinstance(batch_size, bool) or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+
+        limited = any(limit > 0 for limit in concurrency_limits)
+        budget = global_concurrency_limit is not None
+        key = DequeueTextKey(limited, budget, batch_size)
+        if key not in self.dequeue_texts:
+            render = dequeue_limited_sql if limited else dequeue_sql
+            self.dequeue_texts[key] = render(self.qualified, batch_size, budget=budget)
+
+        args: list[object] = [entrypoints, queue_manager_id, heartbeat_timeout]
+        if limited:
+            args.append(concurrency_limits)
+        if budget:
+            args.append(global_concurrency_limit)
+        return ComposedQuery(sql=self.dequeue_texts[key], args=tuple(args))
 
     def build_has_queued_work(self) -> str:
         return f"""
@@ -357,8 +386,8 @@ class QueryQueueBuilder:
     """
 
     def build_log_job_query(self) -> str:
-        # Owner check is re-read under READ COMMITTED. A NULL owner (admin cancel)
-        # removes queued and failed rows only; a picked row stays for its worker.
+        # Owner check is re-read under READ COMMITTED. A NULL owner (admin cancel) removes
+        # queued and failed rows only; a picked row stays for its worker and gets cancel_requested.
         return f"""WITH job_status AS (
             SELECT
                 UNNEST($1::bigint[])                            AS id,
@@ -383,6 +412,14 @@ class QueryQueueBuilder:
                 AND js.status = 'failed'
                 AND (js.queue_manager_id IS NULL OR q.queue_manager_id = js.queue_manager_id)
             RETURNING q.id, q.entrypoint, q.priority
+        ), requested AS (
+            UPDATE {self.qualified.queue_table} job
+            SET cancel_requested = NOW()
+            FROM job_status
+            WHERE job.id = job_status.id
+                AND job_status.queue_manager_id IS NULL
+                AND job_status.status = 'canceled'
+                AND job.status = 'picked'
         ), all_resolved AS (
             SELECT id, entrypoint, priority FROM deleted
             UNION ALL
@@ -420,28 +457,16 @@ class QueryQueueBuilder:
         limit: int | None,
         last: timedelta | None,
     ) -> ComposedQuery:
-        """Read recent statistics rows; an unset limit/last elides its clause."""
-        composer = SqlComposer()
-
-        window = ""
-        if last is not None:
-            bound_last = composer.bind(last)
-            window = f"WHERE created > NOW() - {bound_last}::interval"
-
-        cap = ""
-        if limit is not None:
-            bound_limit = composer.bind(limit)
-            cap = f"LIMIT {bound_limit}"
-
-        return composer.render(
-            [],
-            f"""
+        """Read recent statistics rows. $1 window (NULL = every row), $2 row cap (NULL = no cap)."""
+        return ComposedQuery(
+            sql=f"""
                 SELECT count, created, entrypoint, priority, status
                 FROM {self.qualified.statistics_table}
-                {window}
+                WHERE $1::interval IS NULL OR created > NOW() - $1::interval
                 ORDER BY id DESC
-                {cap}
+                LIMIT $2::bigint
             """,
+            args=(last, limit),
         )
 
     def build_update_heartbeat_query(self) -> str:
@@ -495,7 +520,7 @@ class QueryQueueBuilder:
         INSERT INTO {stats} (count, created, entrypoint, priority, status)
         SELECT count, created, entrypoint, priority, status
         FROM log_aggregation
-        ON CONFLICT ({UNIQUE_COUNT_KEY}) DO UPDATE SET
+        ON CONFLICT ({unique_count_key()}) DO UPDATE SET
             count = {stats}.count + EXCLUDED.count
         """
 
@@ -630,13 +655,18 @@ class QueryQueueBuilder:
         """
 
     def build_next_deferred_eta_query(self) -> str:
-        return f"""SELECT execute_after - NOW() AS eta
-        FROM {self.qualified.queue_table}
-        WHERE status = 'queued'
-          AND NOT ({due()})
-          AND entrypoint = ANY($1)
-        ORDER BY execute_after
-        LIMIT 1
+        # Per-entrypoint LIMIT 1 reads the (entrypoint, execute_after) index in order.
+        return f"""SELECT MIN(soonest.eta) AS eta
+        FROM UNNEST($1::text[]) AS wanted(entrypoint)
+        CROSS JOIN LATERAL (
+            SELECT job.execute_after - NOW() AS eta
+            FROM {self.qualified.queue_table} job
+            WHERE job.status = 'queued'
+              AND job.entrypoint = wanted.entrypoint
+              AND NOT ({due("job")})
+            ORDER BY job.execute_after
+            LIMIT 1
+        ) soonest
         """
 
     def build_next_stale_eta_query(self) -> str:
@@ -739,7 +769,7 @@ class QuerySchedulerBuilder:
                UNNEST($3::interval[])   AS delay
         )
         INSERT INTO {self.qualified.schedules_table} (expression, next_run, entrypoint)
-        SELECT expression, date_trunc('seconds', NOW() + delay), entrypoint FROM params
+        SELECT expression, NOW() + delay, entrypoint FROM params
         ON CONFLICT (entrypoint, expression) DO NOTHING"""
 
     def build_fetch_schedule_query(self) -> str:
@@ -765,12 +795,12 @@ class QuerySchedulerBuilder:
         status = 'picked',
         updated = NOW(),
         heartbeat = NOW(),
-        next_run = date_trunc('seconds', NOW() + (
+        next_run = NOW() + (
                 SELECT delay FROM params
                 WHERE
                     params.entrypoint = {self.qualified.schedules_table}.entrypoint
                 AND params.expression = {self.qualified.schedules_table}.expression
-            ))
+            )
     WHERE (entrypoint, expression) IN (SELECT entrypoint, expression FROM picked_jobs)
     RETURNING *;"""
 
@@ -793,8 +823,10 @@ class QuerySchedulerBuilder:
         WHERE id = ANY($1)
             OR (
                 entrypoint = ANY($2)
-                AND (entrypoint, expression) NOT IN (
-                    SELECT entrypoint, expression FROM keep
+                AND NOT EXISTS (
+                    SELECT 1 FROM keep
+                    WHERE keep.entrypoint = {self.qualified.schedules_table}.entrypoint
+                    AND keep.expression = {self.qualified.schedules_table}.expression
                 )
             )
         """

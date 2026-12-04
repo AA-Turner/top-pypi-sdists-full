@@ -67,7 +67,7 @@ class YoutubeChannelContactInput(TypedDict, total=False):
     channelId: NotRequired[str]
     """YouTube channel ID (UC...)."""
     fresh: NotRequired[bool]
-    """Optional, and it costs more. Set true to have the address read from YouTube now instead of one a source already holds, for a channel that may have changed its email. With it on, the price is $0.452 per email found instead of this API's normal $0.11 or $0.144; a channel with no email is still free. Only one source offers it, so leave `source` out or name that source (the lane whose offer lists the `fresh` add-on); naming another source is refused with no charge. A lookup that is not ready inside the call is charged $0.452 when it starts and refunded if no email is found within 48 hours. Leave it out and nothing changes. Default: false."""
+    """Optional, and it costs more. Set true to have the address read from YouTube now instead of one a source already holds, for a channel that may have changed its email. With it on, each email found costs more than this API's normal price; a channel with no email is still free. Only one source offers it, so leave `source` out or name that source (the lane whose offer lists the `fresh` add-on); naming another source is refused with no charge. A lookup that is not ready inside the call is charged the higher price when it starts and refunded if no email is found within 48 hours. Leave it out and nothing changes. Default: false."""
     handle: NotRequired[str]
     """YouTube channel handle, with or without the leading @."""
     ignoreSources: NotRequired[list[str]]
@@ -1436,8 +1436,8 @@ class YoutubeNamespace:
         with a link that collects the answer later with no API key. A finished
         answer stays readable for 3 days after it is found. Set `fresh` to true to
         have the address read from YouTube now instead of one a source already
-        holds: that costs more, $0.452 per email found instead of the normal $0.11
-        or $0.144, and it runs only on the source that offers it.
+        holds: that costs more per email found, and it runs only on the source that
+        offers it.
 
         Price: $0.11 per request.
 
@@ -1571,7 +1571,7 @@ class YoutubeNamespace:
         List a YouTube channel's Shorts by handle or channel ID with cursor
         pagination, views, and publish timestamps.
 
-        Price: $0.00098 per request.
+        Price: $0.001 per request.
 
         Example:
             res = client.youtube.channel_shorts(handle="@zachking", sort="latest")
@@ -1617,7 +1617,7 @@ class YoutubeNamespace:
         Shorts are not included; use youtube.channel_shorts for them and
         youtube.channel_lives for live streams.
 
-        Price: $0.00048 per request.
+        Price: $0.00044 per request.
 
         Example:
             res = client.youtube.channel_videos(handle="@mkbhd")
@@ -1747,7 +1747,7 @@ class YoutubeNamespace:
         Search YouTube and get matching videos (title, channel, views, length,
         publish time) as normalized JSON.
 
-        Price: $0.00015 per request.
+        Price: $0.00022 per request.
 
         Example:
             res = client.youtube.search(query="how to cook rice")
@@ -1900,7 +1900,7 @@ class YoutubeNamespace:
         Fetch a YouTube video or Short's metadata (title, channel, views, likes,
         duration, publish date) by URL or ID.
 
-        Price: $0.0003 per request.
+        Price: $0.00028 per request.
 
         Example:
             res = client.youtube.video(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -1921,7 +1921,7 @@ class YoutubeNamespace:
         List the comments on a YouTube video or Short by URL with cursor pagination
         (text, author, likes, reply count).
 
-        Price: $0.00047 per request.
+        Price: $0.00043 per request.
 
         Example:
             res = client.youtube.video_comments(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -1985,7 +1985,7 @@ class YoutubeNamespace:
 
         Fetch the transcript/captions of a YouTube video or Short by URL or ID.
 
-        Price: $0.00057 per request.
+        Price: $0.00055 per request.
 
         Example:
             res = client.youtube.video_transcript(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -2111,8 +2111,8 @@ class AsyncYoutubeNamespace:
         with a link that collects the answer later with no API key. A finished
         answer stays readable for 3 days after it is found. Set `fresh` to true to
         have the address read from YouTube now instead of one a source already
-        holds: that costs more, $0.452 per email found instead of the normal $0.11
-        or $0.144, and it runs only on the source that offers it.
+        holds: that costs more per email found, and it runs only on the source that
+        offers it.
 
         Price: $0.11 per request.
 
@@ -2246,7 +2246,7 @@ class AsyncYoutubeNamespace:
         List a YouTube channel's Shorts by handle or channel ID with cursor
         pagination, views, and publish timestamps.
 
-        Price: $0.00098 per request.
+        Price: $0.001 per request.
 
         Example:
             res = client.youtube.channel_shorts(handle="@zachking", sort="latest")
@@ -2292,7 +2292,7 @@ class AsyncYoutubeNamespace:
         Shorts are not included; use youtube.channel_shorts for them and
         youtube.channel_lives for live streams.
 
-        Price: $0.00048 per request.
+        Price: $0.00044 per request.
 
         Example:
             res = client.youtube.channel_videos(handle="@mkbhd")
@@ -2422,7 +2422,7 @@ class AsyncYoutubeNamespace:
         Search YouTube and get matching videos (title, channel, views, length,
         publish time) as normalized JSON.
 
-        Price: $0.00015 per request.
+        Price: $0.00022 per request.
 
         Example:
             res = client.youtube.search(query="how to cook rice")
@@ -2575,7 +2575,7 @@ class AsyncYoutubeNamespace:
         Fetch a YouTube video or Short's metadata (title, channel, views, likes,
         duration, publish date) by URL or ID.
 
-        Price: $0.0003 per request.
+        Price: $0.00028 per request.
 
         Example:
             res = client.youtube.video(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -2596,7 +2596,7 @@ class AsyncYoutubeNamespace:
         List the comments on a YouTube video or Short by URL with cursor pagination
         (text, author, likes, reply count).
 
-        Price: $0.00047 per request.
+        Price: $0.00043 per request.
 
         Example:
             res = client.youtube.video_comments(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -2660,7 +2660,7 @@ class AsyncYoutubeNamespace:
 
         Fetch the transcript/captions of a YouTube video or Short by URL or ID.
 
-        Price: $0.00057 per request.
+        Price: $0.00055 per request.
 
         Example:
             res = client.youtube.video_transcript(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")

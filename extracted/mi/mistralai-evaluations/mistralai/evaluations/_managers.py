@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import builtins
 import contextlib
+import functools
 import json
 import os
 import urllib.parse
@@ -16,7 +18,7 @@ from pydantic import BaseModel
 from pydantic.types import JsonValue
 
 from mistralai.evaluations import _agent_snapshot
-from mistralai.evaluations._api import _ObservabilityAPI
+from mistralai.evaluations._api import ObservabilityAPIError, _ObservabilityAPI
 from mistralai.evaluations._code_context import CodeContext, GitCapture, capture_code_context, resolve_git_capture
 from mistralai.evaluations._datasets import ResolvedDataset, add_dataset_records, resolve_dataset
 from mistralai.evaluations._endpoints import _ObservabilityEndpoints
@@ -42,6 +44,7 @@ from mistralai.evaluations.api_models import (
     EvaluationRunCreationResponse,
     EvaluationRunRecordResponse,
     EvaluationRunResponse,
+    EvaluationRunWithRefsResponse,
     EvaluatorRequest,
     GenerationScoresPatch,
     GetOrCreateEvaluationRequest,
@@ -53,6 +56,7 @@ from mistralai.evaluations.api_models import (
     ListRetryableEvaluationRunRecordsRequest,
     MetricDirection,
     OutputRecordRequest,
+    PaginatedResult,
     ProjectResponse,
     ReplaceGenerationScoresRequest,
     ReplaceGenerationScoresResponse,
@@ -66,6 +70,14 @@ from mistralai.evaluations.api_models import (
     UpdateEvaluationRequest,
     UpdateEvaluationRunRequest,
     UpdateProjectRequest,
+)
+from mistralai.evaluations.comparison import (
+    MAX_COMPARISON_CANDIDATES,
+    ComparedRecords,
+    ComparedRecordsChange,
+    ComparisonReport,
+    ComparisonWorkLimitExceededError,
+    EvaluationRunNotInEvaluationError,
 )
 from mistralai.evaluations.display_format import Display
 from mistralai.evaluations.execution import (
@@ -139,6 +151,8 @@ def _run_heartbeat_interval_seconds() -> float:
 DEFAULT_PROJECT_NAME = "Default project"
 RETRYABLE_SELECTION_BATCH_SIZE = 500
 RETRY_RECORDS_PAGE_SIZE = 100
+# The API's largest page of record pairs.
+_RECORD_PAIRS_PAGE_SIZE = 100
 
 
 @dataclass(frozen=True)
@@ -299,6 +313,19 @@ class _ProjectBeta:
             logger.info("Project already exists", name=name, slug=response.slug)
         return response
 
+    async def list(
+        self,
+        *,
+        q: str | None = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> PaginatedResult[ProjectResponse]:
+        """One page of the workspace's projects: those you starred first, then those you created, then
+        the newest. ``q`` keeps the projects whose name or slug contains it (case-insensitive).
+        ``page_size`` is at most 100; ``next`` is None on the last page."""
+        response = await self._endpoints.list_projects(q=q, page=page, page_size=page_size)
+        return response.projects
+
     async def get(self, project_slug: str) -> ProjectResponse:
         return await self._endpoints.get_project(project_slug)
 
@@ -380,6 +407,19 @@ class _EvaluationBeta:
             logger.info("Evaluation already exists", name=name, slug=response.slug)
         return response
 
+    # Defining ``list`` hides the builtin in this class's annotations: they spell it ``builtins.list``.
+    async def list(
+        self,
+        project_slug: str,
+        *,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> PaginatedResult[EvaluationResponse]:
+        """One page of the project's evaluations: those you starred first, then the newest.
+        ``page_size`` is at most 100; ``next`` is None on the last page."""
+        response = await self._endpoints.list_evaluations(project_slug, page=page, page_size=page_size)
+        return response.evaluations
+
     async def get(self, evaluation_slug: str) -> EvaluationResponse:
         return await self._endpoints.get_evaluation(evaluation_slug)
 
@@ -389,7 +429,7 @@ class _EvaluationBeta:
         *,
         name: str | _OmittedValue = _OMITTED,
         description: str | None | _OmittedValue = _OMITTED,
-        tags: list[str] | _OmittedValue = _OMITTED,
+        tags: builtins.list[str] | _OmittedValue = _OMITTED,
         metadata: dict[str, JsonValue] | _OmittedValue = _OMITTED,
     ) -> EvaluationResponse:
         payload: dict[str, Any] = {}
@@ -428,7 +468,7 @@ class _EvaluationBeta:
         evaluators: Sequence[EvaluatorRequest | Mapping[str, Any]],
         name: str | None = None,
         description: str | None = None,
-        tags: list[str] | None = None,
+        tags: builtins.list[str] | None = None,
         metadata: dict[str, JsonValue] | None = None,
         run_evaluators: Sequence[RunEvaluatorRequest | Mapping[str, Any]] | None = None,
         system: SystemRequest | Mapping[str, Any] | None = None,
@@ -470,7 +510,7 @@ class _EvaluationBeta:
         evaluators: Sequence[EvaluatorRequest | Mapping[str, Any]],
         name: str | None = None,
         description: str | None = None,
-        tags: list[str] | None = None,
+        tags: builtins.list[str] | None = None,
         metadata: dict[str, JsonValue] | None = None,
         run_info: dict[str, JsonValue] | None = None,
         run_evaluators: Sequence[RunEvaluatorRequest | Mapping[str, Any]] | None = None,
@@ -531,7 +571,7 @@ class _EvaluationBeta:
         *,
         name: str | _OmittedValue = _OMITTED,
         description: str | None | _OmittedValue = _OMITTED,
-        tags: list[str] | _OmittedValue = _OMITTED,
+        tags: builtins.list[str] | _OmittedValue = _OMITTED,
         metadata: dict[str, JsonValue] | None = None,
         status: RunStatusUpdate | None = None,
     ) -> EvaluationRunResponse:
@@ -954,6 +994,18 @@ class _EvaluationManager:
             )
             url += "?shareContext=" + urllib.parse.quote(share_context, safe="")
         return url
+
+    def _build_run_url_from_refs(self, run: EvaluationRunWithRefsResponse) -> str | None:
+        """The console URL of a run found by its ID alone (``rescore()``): the search gives its slugs."""
+        if run.project is None or run.evaluation is None:
+            return None
+        return self._build_run_url(
+            run.project.slug,
+            run.evaluation.slug,
+            run.id,
+            organization_id=run.organization_id,
+            workspace_id=run.workspace_id,
+        )
 
     def _build_optimization_url(
         self,
@@ -1522,8 +1574,26 @@ class _EvaluationManager:
                 num_generations=num_generations,
             )
 
+        # Every score is persisted, so AI Studio's verdict now covers the new scores. Best-effort: a failed
+        # read only leaves the verdict and the link out.
+        rescored_run: EvaluationRunWithRefsResponse | None = None
+        try:
+            rescored_run = await self._endpoints.get_run_with_refs(run_id)
+        except Exception as e:
+            logger.warning("Failed to read the rescored run", run_id=run_id, error=str(e))
+        if rescored_run is None:
+            return RescoreResult(
+                run_id=run_id,
+                scored_generation_count=scored_generation_count,
+                run_scores_recomputed=run_scores_recomputed,
+                potentially_stale_run_evaluators=potentially_stale_run_evaluators,
+            )
+
         return RescoreResult(
             run_id=run_id,
+            run_url=self._build_run_url_from_refs(rescored_run),
+            passed=rescored_run.passed,
+            goal_results=rescored_run.goal_results,
             scored_generation_count=scored_generation_count,
             run_scores_recomputed=run_scores_recomputed,
             potentially_stale_run_evaluators=potentially_stale_run_evaluators,
@@ -1653,6 +1723,121 @@ class _EvaluationManager:
                 logger.debug("Patched run metadata", run_id=run_id, keys=list(resolved.keys()))
             except Exception as e:
                 logger.warning("Failed to patch run metadata", run_id=run_id, error=str(e))
+
+    async def compare(
+        self,
+        *,
+        baseline: str | EvaluationRun | EvaluationRunResponse,
+        candidates: Sequence[str | EvaluationRun | EvaluationRunResponse],
+    ) -> ComparisonReport:
+        """Compare candidate runs to a baseline run of the same evaluation. Reads only: no run is launched.
+
+        Each run is given as its id, the ``EvaluationRun`` returned by ``run()``, or an ``EvaluationRunResponse``.
+        The evaluation is the baseline's. Per candidate, the report gives a verdict per metric on the records both
+        runs share (``better`` or ``worse`` only when a paired test supports it) and the CI gate
+        (``pass``, ``fail``, ``inconclusive``): read it with ``to_markdown()``, check it with ``raise_for_gate()``, or
+        read the record pairs behind a candidate with ``await report.records(candidate)``.
+
+        Raises ``EvaluationRunNotInEvaluationError`` when a candidate is in another evaluation (or not visible), and
+        ``ComparisonWorkLimitExceededError`` when the runs hold too many scores for one comparison.
+        """
+        if isinstance(candidates, str):
+            msg = "compare() candidates must be a list of runs, not a single run id: use candidates=[...]"
+            raise TypeError(msg)
+        baseline_id = _compared_run_id(baseline)
+        candidate_ids = [_compared_run_id(candidate) for candidate in candidates]
+        _validate_compared_runs(baseline_id, candidate_ids)
+
+        location = await self._endpoints.find_run_location(baseline_id)
+        if location is None:
+            msg = f"Baseline run '{baseline_id}' was not found"
+            raise ObservabilityAPIError(msg, status_code=404, error_code="EVALUATION_RUN_NOT_FOUND")
+        evaluation_slug, project_slug = location
+
+        try:
+            response = await self._endpoints.compare_runs(evaluation_slug, baseline_id, candidate_ids)
+        except ObservabilityAPIError as error:
+            typed_error = _typed_comparison_error(error, evaluation_slug)
+            if typed_error is None:
+                raise
+            raise typed_error from error
+
+        url = self._build_comparison_url(
+            project_slug,
+            evaluation_slug,
+            [baseline_id, *candidate_ids],
+            organization_id=_optional_str(response.get("organization_id")),
+            workspace_id=_optional_str(response.get("workspace_id")),
+        )
+        report = ComparisonReport.model_validate({**response, "url": url})
+        report._records_reader = functools.partial(self._compared_records, evaluation_slug, baseline_id)
+        return report
+
+    async def _compared_records(
+        self,
+        evaluation_slug: str,
+        baseline_id: str,
+        candidate_id: str,
+        change: ComparedRecordsChange | None,
+        evaluator: str | None,
+        order_by: str | None,
+        limit: int | None,
+    ) -> ComparedRecords:
+        request: dict[str, Any] = {"baseline_run_id": baseline_id, "candidate_run_id": candidate_id}
+        if change is not None:
+            request["change"] = change
+        if evaluator is not None:
+            request["evaluator"] = evaluator
+        if order_by is not None:
+            # Biggest drop first: the per-record avg delta (candidate minus baseline), ascending.
+            request["sort"] = {"evaluator": order_by, "statistic": "avg", "by": "delta", "order": "asc"}
+        pairs: list[Any] = []
+        page = 1
+        version: str | None = None
+        while True:
+            page_request = request if version is None else {**request, "version": version}
+            try:
+                response = await self._endpoints.compare_records(
+                    evaluation_slug, page_request, page=page, page_size=_RECORD_PAIRS_PAGE_SIZE
+                )
+            except ObservabilityAPIError as error:
+                typed_error = _typed_comparison_error(error, evaluation_slug)
+                if typed_error is None:
+                    raise
+                raise typed_error from error
+            # Every next page reads the same state of both runs: the API refuses it if a run changed meanwhile.
+            version = response["version"]
+            page_pairs = response["pairs"]
+            pairs.extend(page_pairs["results"])
+            if (limit is not None and len(pairs) >= limit) or not page_pairs.get("next"):
+                break
+            page += 1
+        return ComparedRecords.model_validate({**response, "pairs": pairs[:limit]})
+
+    def _build_comparison_url(
+        self,
+        project_slug: str,
+        evaluation_slug: str,
+        run_ids: list[str],
+        organization_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> str | None:
+        console_base = self._api.console_base_url
+        if console_base is None:
+            return None
+        # Run ids are UUIDs: the comma-separated list needs no escaping, and stays readable.
+        url = (
+            f"{console_base}/observability/projects/{project_slug}/evaluations/{evaluation_slug}"
+            f"?compare={','.join(urllib.parse.quote(run_id, safe='') for run_id in run_ids)}"
+        )
+        # Same shareContext gate as _build_run_url: the console needs both ids.
+        if organization_id and workspace_id:
+            share_context = json.dumps(
+                {"organizationId": organization_id, "workspaceId": workspace_id},
+                separators=(",", ":"),
+            )
+            url += "&shareContext=" + urllib.parse.quote(share_context, safe="")
+        return url
 
     async def run(
         self,
@@ -1957,3 +2142,48 @@ def _validate_retry_agent(recorded_spec: Mapping[str, JsonValue] | None, spec: M
             "included, or the Agents SDK version that serializes it)"
         )
         raise ValueError(msg)
+
+
+def _compared_run_id(run: str | EvaluationRun | EvaluationRunResponse) -> str:
+    if isinstance(run, str):
+        return run
+    if isinstance(run, EvaluationRunResponse):
+        return run.id
+    if run.run_id is None:
+        msg = "This EvaluationRun was not uploaded (no run_id): only uploaded runs can be compared"
+        raise ValueError(msg)
+    return run.run_id
+
+
+def _validate_compared_runs(baseline_id: str, candidate_ids: list[str]) -> None:
+    if not candidate_ids:
+        msg = "compare() needs at least one candidate run"
+        raise ValueError(msg)
+    if len(candidate_ids) > MAX_COMPARISON_CANDIDATES:
+        msg = f"compare() takes at most {MAX_COMPARISON_CANDIDATES} candidates, got {len(candidate_ids)}"
+        raise ValueError(msg)
+    if len(set(candidate_ids)) != len(candidate_ids):
+        msg = "compare() candidates must not contain the same run twice"
+        raise ValueError(msg)
+    if baseline_id in candidate_ids:
+        msg = f"Run '{baseline_id}' cannot be both the baseline and a candidate"
+        raise ValueError(msg)
+
+
+def _typed_comparison_error(error: ObservabilityAPIError, evaluation_slug: str) -> ObservabilityAPIError | None:
+    if error.error_code == "EVALUATION_RUN_NOT_IN_EVALUATION":
+        # Keep the API message: it names the runs that are not in the evaluation.
+        message = f"{error} Compare runs of the baseline's evaluation '{evaluation_slug}'."
+        return EvaluationRunNotInEvaluationError(
+            message, status_code=error.status_code, error_code=error.error_code, details=error.details
+        )
+    if error.error_code == "COMPARISON_WORK_LIMIT_EXCEEDED":
+        message = f"{error} Compare fewer candidates at once."
+        return ComparisonWorkLimitExceededError(
+            message, status_code=error.status_code, error_code=error.error_code, details=error.details
+        )
+    return None
+
+
+def _optional_str(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None

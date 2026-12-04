@@ -73,7 +73,7 @@ class Tag(core.Tag):
         self._tocs = TocAccessor(self.frame_set)
         self._popularities = PopularitiesAccessor(self.frame_set)
 
-    def parse(self, fileobj, version=ID3_ANY_VERSION):
+    def parse(self, fileobj, version=ID3_ANY_VERSION) -> bool:
         self.clear()
         version = version or ID3_ANY_VERSION
 
@@ -281,6 +281,21 @@ class Tag(core.Tag):
     @composer.setter
     def composer(self, v):
         self._setComposer(v)
+
+    @requireUnicode(1)
+    def _setConductor(self, val):
+        self.setTextFrame(frames.CONDUCTOR_FID, val)
+
+    def _getConductor(self):
+        return self.getTextFrame(frames.CONDUCTOR_FID)
+
+    @property
+    def conductor(self):
+        return self._getConductor()
+
+    @conductor.setter
+    def conductor(self, v):
+        self._setConductor(v)
 
     @requireUnicode(1)
     def _setAlbum(self, val):

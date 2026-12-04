@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: piper-tts
-Version: 1.8.0
+Version: 1.9.0
 Summary: Fast and local neural text-to-speech engine
 Home-page: http://github.com/OHF-voice/piper1-gpl
 Author: The Home Assistant Authors
@@ -21,7 +21,7 @@ License-File: licenses/LICENSE.g2pW-Apache-2.0
 Requires-Dist: onnxruntime<2,>=1
 Requires-Dist: pathvalidate<4,>=3
 Provides-Extra: train
-Requires-Dist: torch<3,>=2; extra == "train"
+Requires-Dist: torch<3,>=2.5; extra == "train"
 Requires-Dist: lightning<3,>=2; extra == "train"
 Requires-Dist: tensorboard<3,>=2; extra == "train"
 Requires-Dist: tensorboardX<3,>=2; extra == "train"
@@ -30,6 +30,7 @@ Requires-Dist: onnx<2,>=1; extra == "train"
 Requires-Dist: pysilero-vad<3,>=2.1; extra == "train"
 Requires-Dist: cython<4,>=3; extra == "train"
 Requires-Dist: librosa<1; extra == "train"
+Requires-Dist: scikit-build<1; extra == "train"
 Provides-Extra: dev
 Requires-Dist: black==24.8.0; extra == "dev"
 Requires-Dist: flake8==7.1.1; extra == "dev"
@@ -56,6 +57,7 @@ Requires-Dist: pyopenjtalk-plus<1,>=0.4; extra == "ja"
 Provides-Extra: th
 Requires-Dist: tltk<1.11,>=1.6.8; extra == "th"
 Requires-Dist: pandas<3,>=2; extra == "th"
+Requires-Dist: requests<3,>=2; extra == "th"
 Requires-Dist: unicode-rbnf<3,>=2.4.0; extra == "th"
 Dynamic: author
 Dynamic: author-email

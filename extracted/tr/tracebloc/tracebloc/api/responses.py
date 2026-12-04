@@ -64,12 +64,32 @@ def own_message(body: Mapping[str, object]) -> bool:
     )
 
 
+#: Said after a 401 on an authenticated call: the token was revoked (a sign-out
+#: elsewhere) or expired, and the backend's own "Token has been revoked." names
+#: no next step.
+SESSION_ENDED_HINT = (
+    "Your session has expired or was signed out. "
+    "Sign in again with User(...) (or user.login())."
+)
+
+
+def with_session_hint(message: str, status_code: object) -> str:
+    """``message``, plus :data:`SESSION_ENDED_HINT` when ``status_code`` is 401."""
+    if status_code == 401:
+        return f"{message}\n{SESSION_ENDED_HINT}" if message else SESSION_ENDED_HINT
+    return message
+
+
 def extract_error_message(response: requests.Response) -> str:
     """Best-effort user-facing error string from an HTTP response.
 
     :func:`error_text` of the JSON body, else ``response.reason``, else a
-    generic string. Never raises.
+    generic string; a 401 adds :data:`SESSION_ENDED_HINT`. Never raises.
     """
+    return with_session_hint(_response_text(response), response.status_code)
+
+
+def _response_text(response: requests.Response) -> str:
     try:
         body = response.json()
     except (ValueError, _json.JSONDecodeError):

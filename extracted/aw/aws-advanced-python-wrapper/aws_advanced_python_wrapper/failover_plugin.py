@@ -80,6 +80,7 @@ class FailoverPlugin(Plugin):
         self._writer_failover_handler: WriterFailoverHandler
 
         self._enable_failover_setting = WrapperProperties.ENABLE_FAILOVER.get_bool(self._properties)
+        self._preserve_driver_exception_type = WrapperProperties.PRESERVE_DRIVER_EXCEPTION_TYPE.get_bool(self._properties)
         self._failover_timeout_sec = WrapperProperties.FAILOVER_TIMEOUT_SEC.get_float(self._properties)
         self._failover_cluster_topology_refresh_rate_sec = WrapperProperties.FAILOVER_CLUSTER_TOPOLOGY_REFRESH_RATE_SEC.get_float(
             self._properties)
@@ -171,10 +172,19 @@ class FailoverPlugin(Plugin):
                 self._invalidate_current_connection()
                 if self._plugin_service.current_host_info is not None:
                     self._plugin_service.set_availability(
-                        self._plugin_service.current_host_info.aliases, HostAvailability.UNAVAILABLE)
+                        self._plugin_service.current_host_info, HostAvailability.UNAVAILABLE)
 
                 self._pick_new_connection()
                 self._last_exception = ex
+
+            # This line is only reachable if the original error does not trigger a connection switch.
+            if self._preserve_driver_exception_type:
+                # Re-raise the error as-is.
+                raise
+
+            # Replacing the error discards the driver's exception class, which is what SQLAlchemy,
+            # Django and similar libraries classify a failure by. Kept as the default for backwards
+            # compatibility.
             raise AwsWrapperError(Messages.get_formatted("FailoverPlugin.DetectedException", str(ex)), ex) from ex
 
     def notify_host_list_changed(self, changes: Dict[str, Set[HostEvent]]):
@@ -191,10 +201,6 @@ class FailoverPlugin(Plugin):
             if current_host is not None:
                 if self._is_host_still_valid(current_host.url, changes):
                     return
-
-                for alias in current_host.aliases:
-                    if self._is_host_still_valid(alias + '/', changes):
-                        return
 
                 logger.debug("FailoverPlugin.InvalidHost", current_host)
         finally:
@@ -237,7 +243,7 @@ class FailoverPlugin(Plugin):
         :param failed_host: The host with network errors.
         """
         if failed_host is not None:
-            self._plugin_service.set_availability(failed_host.as_aliases(), HostAvailability.UNAVAILABLE)
+            self._plugin_service.set_availability(failed_host, HostAvailability.UNAVAILABLE)
 
         if self._failover_mode == FailoverMode.STRICT_WRITER:
             self._failover_writer()
@@ -264,10 +270,6 @@ class FailoverPlugin(Plugin):
         try:
             logger.info("FailoverPlugin.StartReaderFailover")
 
-            old_aliases = None
-            if self._plugin_service.current_host_info is not None:
-                old_aliases = self._plugin_service.current_host_info.aliases
-
             if failed_host is not None and failed_host.get_raw_availability() != HostAvailability.AVAILABLE:
                 failed_host = None
 
@@ -281,9 +283,6 @@ class FailoverPlugin(Plugin):
                     raise result.exception
                 if result.connection is not None and result.new_host is not None:
                     self._plugin_service.set_current_connection(result.connection, result.new_host)
-
-            if self._plugin_service.current_host_info is not None and old_aliases is not None and len(old_aliases) > 0:
-                self._plugin_service.current_host_info.remove_alias(old_aliases)
 
             self._update_topology(True)
 

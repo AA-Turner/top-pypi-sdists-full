@@ -130,6 +130,7 @@ from coord.models import (
     TrancheChild,
     TrancheRow,
     is_merge_landed_reason,
+    is_native_evidence_park_reason,
     is_needs_decomposition_reason,
     is_policy_refusal_reason,
     is_premise_refusal_reason,
@@ -1211,6 +1212,28 @@ def is_permanent_block_reason(text: str | None) -> bool:
     if not text:
         return False
     return any(marker in text for marker in _PERMANENT_BLOCK_MARKERS)
+
+
+def _blocked_resume_ceiling_remedy_command(entry: QueueEntry) -> str:
+    """The exact `remove`+`add` command for *entry*, once a `blocked` row's
+    OWN dispatch failure has hit :data:`MAX_BLOCKED_RESUMES` and the
+    oscillation ceiling stops offering it a further auto-resume (#4310).
+
+    Every `oscillating` reconcile in this module ("staying blocked rather
+    than oscillating") is this exact shape: the cause is NOT the row's
+    `after=` graph (:func:`_reconcile_blocked_after` — which, since #4310,
+    never spends a resume for a purely pre-req-driven cycle and so never
+    reaches this ceiling at all) — it is a real dispatch failure of this
+    row's own that keeps recurring. Naming the literal command here, the
+    same shape :func:`unreachable_wait_remedy_command` already uses for
+    its own ceiling, means an operator reading `last_reason` never has to
+    go translate "look at what keeps reblocking it" into the actual
+    command themselves.
+    """
+    return (
+        f"coord drive-queue remove {entry.repo} {entry.issue} && "
+        f"coord drive-queue add {entry.repo} {entry.issue}"
+    )
 
 
 def is_test_stage_routing_dead_end_reason(reason: str | None) -> bool:
@@ -5041,9 +5064,21 @@ def _resolve_prereqs(
     for that shape contradicts the very reason it is quoting; this instead
     returns an ordinary unsatisfied deferral ("waiting on ... retrying"),
     which keeps the dependent's position and re-derives a fresh verdict next
-    tick — exactly like waiting on any other still-in-flight dep. A dep
-    ABSENT here, or `blocked`/`failed` for any OTHER reason, keeps the
-    pre-#3368 "it will never satisfy" verdict unchanged.
+    tick — exactly like waiting on any other still-in-flight dep.
+
+    #4310 widens the SAME *dep_reasons* check with a second retryable
+    shape: a dep sitting `blocked` on :func:`is_resume_ceiling_oscillation_
+    reason` — one of this module's own "staying blocked rather than ..."
+    notes — is, by that note's own text, dead-ended on *dep*'s OWN
+    dispatch/merge-gate failure, never a permanent #1844/#2019 refusal, so
+    it is recoverable (an operator `remove`+`add`, or board-doctor's own
+    `resume-cap-stale` auto-tier) the same way an unconfirmed probe failure
+    is — treating it as permanent here is exactly backwards, and is what
+    let a chain of several such deps in turn (claude-coordinator#4310's
+    incident) make every dependent's verdict read permanently unsatisfiable.
+
+    A dep ABSENT here, or `blocked`/`failed` for any OTHER reason, keeps
+    the pre-#3368/#4310 "it will never satisfy" verdict unchanged.
 
     *prereq_truth* (#3934) maps a dep key to its LIVE, just-reconciled
     :class:`~coord.entry_truth.EntryTruth`, when the caller has one — see
@@ -5315,6 +5350,29 @@ def _resolve_prereqs(
                         "reading is an unconfirmed probe failure, not a "
                         "confirmed-still-shut gate — retrying, not blocked "
                         "permanently, #3368)",
+                    )
+                if dep_state == STATE_BLOCKED and _is_resume_ceiling_oscillation_reason(
+                    dep_reason
+                ):
+                    # #4310: *dep*'s own text already says it is dead-ended
+                    # on ITS OWN dispatch/merge-gate oscillation ceiling
+                    # (`_is_resume_ceiling_oscillation_reason` — every
+                    # "staying blocked rather than ..." note this module
+                    # writes), never a permanent #1844/#2019 refusal.
+                    # Rendering this dependent's verdict as permanent would
+                    # be exactly backwards: *dep* is recoverable — an
+                    # operator `remove`+`add`, or board-doctor's own
+                    # `resume-cap-stale` auto-tier, same as any other
+                    # ordinary own-failure ceiling — so this is an ordinary
+                    # deferral, not a block, the same treatment #3368's
+                    # unconfirmed-probe-failure branch above already gives
+                    # a different retryable dep-block shape.
+                    return _Verdict(
+                        False,
+                        False,
+                        f"waiting on {dep} (queued, blocked on its own "
+                        "resume-ceiling oscillation, not a permanent "
+                        "refusal — retrying once it is requeued, #4310)",
                     )
                 dep_intervention = (dep_interventions or {}).get(dep)
                 if dep_intervention:
@@ -5596,6 +5654,48 @@ def is_unconfirmed_block_reason(text: str | None) -> bool:
     :func:`is_unsatisfiable_prereq_reason`.
     """
     return _is_unconfirmed_block_reason(text)
+
+
+# #4310: the substring every "oscillating" reconcile in this module writes —
+# `_reconcile_blocked`'s merge-gate ceiling, `_reconcile_blocked_test_
+# routing`'s and `_reconcile_blocked_credential_routing`'s routing ceilings,
+# and the merge-only fast path's own ceiling (`"...rather than relaunching
+# unbounded..."`) all share it. A dep resting on ONE of these notes is, by
+# that note's own text, dead-ended on THAT row's OWN dispatch/merge-gate
+# failure, never on a permanent #1844/#2019 refusal — recoverable the exact
+# way `_blocked_resume_ceiling_remedy_command` already names (an operator
+# `remove`+`add`, or board-doctor's own `resume-cap-stale` auto-tier) —
+# so a DEPENDENT chained after it must read this the same retryable way
+# :data:`_UNCONFIRMED_BLOCK_MARKER` already is, not as "it will never
+# satisfy". Before this, `_resolve_prereqs` treated any `blocked`/`failed`
+# dep without that OTHER marker as permanently dead — which is exactly
+# backwards for a dep merely sitting at its OWN resume ceiling: the
+# claude-coordinator#4310 incident's chain of pre-reqs (#3193, #3227, #3228,
+# #3229), several of which were themselves capped on this note in turn,
+# each in turn made EVERY dependent's `after=` verdict read permanently
+# unsatisfiable instead of "still waiting on a recoverable dep".
+_RESUME_CEILING_OSCILLATION_MARKER = "staying blocked rather than"
+
+
+def _is_resume_ceiling_oscillation_reason(text: str | None) -> bool:
+    """Whether *text* is one of this module's own-failure resume-ceiling
+    "oscillating" verdicts — see :data:`_RESUME_CEILING_OSCILLATION_MARKER`.
+    """
+    if not text:
+        return False
+    return _RESUME_CEILING_OSCILLATION_MARKER in text
+
+
+def is_resume_ceiling_oscillation_reason(text: str | None) -> bool:
+    """Public alias for :func:`_is_resume_ceiling_oscillation_reason`.
+
+    #4310: `coord.board_doctor.resume_cap_stale_for_entry` needs to tell a
+    row that is ITSELF capped on its own dispatch/merge-gate oscillation
+    ceiling apart from one whose `after=`-unsatisfiable marker was merely
+    overwritten by something else — the former must never be auto-requeued
+    by that cause; see its own docstring.
+    """
+    return _is_resume_ceiling_oscillation_reason(text)
 
 
 # ── #2944: the guaranteed-false wait ─────────────────────────────────────────
@@ -6328,6 +6428,28 @@ def _reconcile_blocked_after(
     unlike a merge-gate reading, "landed" cannot un-land, so this path does
     not gate on :data:`MAX_BLOCKED_RESUMES`: there is no oscillation risk to
     cap.
+
+    #4310: the `diagnosis.dependency_reason` branch below — a *different*
+    named pre-req merely still queued/running, never itself `blocked`/
+    `failed` — does NOT spend a resume at all, unlike the `facts.landed`
+    branch above it. `resumes`/:data:`MAX_BLOCKED_RESUMES` exists to bound
+    an entry that keeps RE-BLOCKING, i.e. a real oscillation risk; a row
+    whose current pre-req graph is simply healthy and in flight was never
+    at risk of oscillating — it will resume again next tick on the same
+    live reading, and the tick after that, for as long as it takes the
+    graph to actually clear, however many times that takes. Spending a
+    resume here only pollutes the SAME counter `_reconcile_blocked`/
+    `_reconcile_blocked_test_routing`/`_reconcile_blocked_credential_
+    routing` check against their OWN, unrelated dispatch-failure causes —
+    the claude-coordinator#4310 incident: a chain of several DIFFERENT
+    pre-reqs each hitting their own fix-round ceiling in turn burned this
+    row's resume budget past :data:`MAX_BLOCKED_RESUMES` purely from
+    healthy pre-req churn, none of it this row's own failure, with nothing
+    left once an unrelated cause of its own needed the budget. The
+    `facts.landed` branch still spends one: a fully-satisfied `after=`
+    graph hands the row straight back into real dispatch eligibility, the
+    same "give it another real shot" event #2230's own gate-clear resume
+    already counts.
     """
     if not entry.after:
         return None
@@ -6341,17 +6463,21 @@ def _reconcile_blocked_after(
     )
     if diagnosis.unsatisfiable:
         return None
+    updates: dict[str, Any] = {"state": STATE_WAITING, "attempts": 0}
     if diagnosis.dependency_reason:
-        # #2756: the verdict is no longer unsatisfiable, but not every
-        # named pre-req has landed either — the specific dep that made
-        # this row unsatisfiable has cleared while others are merely still
-        # in flight. Resume to `waiting` with a live reason describing what
-        # it is actually waiting on now, rather than the frozen "will never
-        # satisfy" claim this row was blocked with.
+        # #2756/#4310: the verdict is no longer unsatisfiable, but not
+        # every named pre-req has landed either — the specific dep that
+        # made this row unsatisfiable has cleared while others are merely
+        # still in flight. Resume to `waiting` with a live reason
+        # describing what it is actually waiting on now, rather than the
+        # frozen "will never satisfy" claim this row was blocked with —
+        # and without spending a resume (see this function's #4310
+        # docstring note above).
         reason = (
             f"{entry.key}'s unsatisfiable pre-req condition cleared — "
             f"resuming from blocked to waiting on: {diagnosis.dependency_reason} "
-            "(#2756)"
+            "(#2756, #4310: no resume spent — every named pre-req is "
+            "healthy, never this row's own failure)"
         )
     else:
         reason = (
@@ -6359,17 +6485,14 @@ def _reconcile_blocked_after(
             "facts.landed — resuming from blocked without an operator "
             "remove+add, attempt budget reset (#2362)"
         )
+        updates["resumes"] = entry.resumes + 1
+    updates["last_reason"] = reason
     return Reconcile(
         entry.key,
         "resumed",
         reason,
         occupies=False,
-        updates={
-            "state": STATE_WAITING,
-            "attempts": 0,
-            "resumes": entry.resumes + 1,
-            "last_reason": reason,
-        },
+        updates=updates,
     )
 
 
@@ -7827,6 +7950,42 @@ def _reconcile_running(
             None,
         )
 
+    # #4284/#4288 rides the SAME evidence as `refused_policy`/`refused_
+    # premise`/`needs_decomposition` above — the drive's own `drive_exited`
+    # reason — for a FOURTH permanent shape: `coord.drive.decide`'s
+    # `_decide_review` marks the queue entry with `NATIVE_EVIDENCE_PARK_
+    # MARKER` (coord.models) when a native-visible drive's only open review
+    # finding is #4287's mechanical "native evidence missing" verdict and
+    # no capability-matched machine is available for any native backend
+    # right now. Parks with no attempt spent, same as the other three — a
+    # worker fix round can only reproduce the identical mechanical verdict,
+    # never resolve it, so relaunching one burns budget for nothing. Unlike
+    # `refused_policy`/`refused_premise`/`needs_decomposition`, the
+    # remediation is fleet capacity, not a retarget or a recheck assertion.
+    if own_reason and is_native_evidence_park_reason(own_reason):
+        reason = (
+            f"{own_reason} — parking without spending an attempt (#4284); "
+            "needs the coordinator, not a relaunch — add or un-pause a "
+            "capability-matched machine (macos/windows/gtk) for this repo, "
+            "or dispatch the native-evidence capture by hand and post the "
+            "coord:event=native_evidence comment yourself, then `coord "
+            "drive-queue remove` + `add` for a fresh queue row once done."
+        )
+        return (
+            Reconcile(
+                entry.key,
+                "parked",
+                reason,
+                occupies=False,
+                updates={
+                    "state": STATE_PARKED,
+                    "last_reason": reason,
+                    "session_name": None,
+                },
+            ),
+            None,
+        )
+
     # #2977: `coord assign` exited because `_gh`'s pre-call guard found a
     # shared GitHub rate-limit backoff already active and skipped the call
     # entirely (`GhRateLimitError(from_cache=True)`) — no `gh` call was ever
@@ -8425,7 +8584,8 @@ def _reconcile_running(
                 "the merge-only fast path without landing — staying blocked "
                 "rather than relaunching unbounded; look at what keeps this "
                 f"from actually merging (base drift, a conflict), not just "
-                f"the gate reading{dispatch_note}"
+                f"the gate reading{dispatch_note} — once fixed: "
+                f"`{_blocked_resume_ceiling_remedy_command(entry)}` (#4310)"
             )
             return (
                 Reconcile(entry.key, "oscillating", reason, occupies=False),
@@ -8846,7 +9006,8 @@ def _reconcile_blocked_test_routing(
             f"{entry.resumes} time(s) and dead-ended on the routing block "
             "every time — staying blocked rather than oscillating (#2230, "
             "#3695); look at what keeps re-blocking it, not just this tick's "
-            "fleet reading"
+            "fleet reading — once fixed: "
+            f"`{_blocked_resume_ceiling_remedy_command(entry)}` (#4310)"
         )
         reason = _with_test_routing_probe_note(entry.last_reason, probe_note)
         if reason == entry.last_reason:
@@ -8963,7 +9124,8 @@ def _reconcile_blocked_credential_routing(
             f"{entry.resumes} time(s) and dead-ended on this same refusal "
             "every time — staying blocked rather than oscillating (#2230, "
             "#4004); look at what keeps re-refusing it, not just this "
-            "tick's fleet reading"
+            "tick's fleet reading — once fixed: "
+            f"`{_blocked_resume_ceiling_remedy_command(entry)}` (#4310)"
         )
         reason = _with_credential_routing_probe_note(entry.last_reason, probe_note)
         if reason == entry.last_reason:
@@ -9283,7 +9445,8 @@ def _reconcile_blocked(
             f"but this entry has already been auto-resumed {entry.resumes} "
             "time(s) and reblocked every time — staying blocked rather than "
             "oscillating (#2230); look at what keeps reblocking it, not just "
-            "the gate reading"
+            "the gate reading — once fixed: "
+            f"`{_blocked_resume_ceiling_remedy_command(entry)}` (#4310)"
         )
         return Reconcile(
             entry.key,
@@ -11492,6 +11655,21 @@ def plan_tick(
         # module. Stays parked until a human clears it by hand (`coord
         # drive-queue remove`).
         if is_upstream_gap_park_reason(entry.last_reason):
+            continue
+        # #4284/#4288: a needs-native-evidence park (`coord.drive.
+        # _decide_review`'s native-evidence routing branch) has the SAME
+        # "no external verdict to poll for" shape as the four checks just
+        # above — no capability-matched machine existing right now does not
+        # start existing on a timer, so this never resumes itself either.
+        # Without this check the row would read exactly like a cleared CI
+        # gate and fall straight into the #1891 default below, flipping
+        # back to `waiting` and relaunching a worker straight into a fix
+        # round that sandbox can never satisfy — re-reproducing the
+        # IDENTICAL mechanical "native evidence missing" verdict on the
+        # very next poll. Stays parked until a human adds/un-pauses a
+        # capable machine (or dispatches the capture by hand) and clears it
+        # by hand (`coord drive-queue remove`).
+        if is_native_evidence_park_reason(entry.last_reason):
             continue
         # #2977: a throttle-skip park (`github_ops.is_throttle_skip_reason`)
         # carries its OWN known wall-clock expiry (`until=<epoch>`, embedded

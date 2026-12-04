@@ -1,11 +1,11 @@
 """ONE CARD (the design review, change 6: "six kinds of 'waiting on him', each with its own told-back road"). Whatever waits on the owner - a
-reply or an email to Send, an act to Approve (a proposal, a post, a held step, a close-out, a skill, a bulk batch), the agent's question, a
+reply or an email to Send, an act to Approve (a proposal, a post, a held step, a close-out, a bulk batch), the agent's question, a
 step handed to him on a page (a sign-in, his turn), the landing question, a stranger's Trust - is read here as ONE object:
 
     {id, task, kind, sort, state, verb, what, rids, at, decided, by, error, front}
 
 kind   send | approve | answer | on_page | land | trust          (what his press is: words that go, an act that runs, a fact, his hands, ...)
-sort   reply | email | calendar | post | act | held | closeout | skill | question | signin | turn | land | trust
+sort   reply | email | calendar | post | act | held | closeout | question | signin | turn | land | trust
 state  pending -> pressed (a send under way) -> handed (his press gave its act to the agent) -> done | failed | withdrawn | set_aside
 
 The rows stay where they live (review, worker_event, landing's record): this module only reads them, one function per question -
@@ -31,13 +31,13 @@ def _p(r) -> dict: return cq._p(r)
 
 def sort_of(r: dict) -> str:
     "A review row's card, finer than its kind: what the page draws it as."
-    from .proposals import CLOSEOUT, HELD_ACTS, SKILL, is_post
+    from .proposals import CLOSEOUT, HELD_ACTS, is_post
     if r.get('Kind') != 'action':
         try: own = json.loads(r.get('Deliver') or '{}') or {}
         except (TypeError, ValueError): own = {}
         return 'calendar' if isinstance(own, dict) and own.get('kind') == 'calendar' else 'email' if r.get('Kind') == 'slot' else 'reply'
     p = _p(r); a = p.get('action')
-    return ('closeout' if p.get('closeout') or a in CLOSEOUT else 'skill' if a == SKILL else 'held' if a in HELD_ACTS
+    return ('closeout' if p.get('closeout') or a in CLOSEOUT else 'held' if a in HELD_ACTS
             else 'post' if is_post(p) else 'act')
 
 
@@ -49,7 +49,7 @@ def state_of(r: dict) -> str:
     from .proposals import passed
     s = r.get('Status')
     if s in ('pending', 'held'): return 'pressed' if r.get('DeliveryClaim') or r.get('DeliveryState') == 'sending' else 'pending'
-    if cq.handed(r): return 'handed'
+    if cq.handed(r): return 'pressed' if cq.posting(r) else 'handed'       # ...his press under way on the card (sitepost), else the agent's
     if passed(r): return 'set_aside'
     if failed(r): return 'failed'
     if s in ('approved', 'edited', 'sent'): return 'done'
@@ -71,19 +71,19 @@ def press_failed(r: dict) -> bool:
         bool(r.get('ActError')) or r.get('DeliveryState') in ('failed', 'unknown'))
 
 
-def told_failed(store, rows, actor: str = 'owner') -> None:
-    "Its agent was woken with what failed: the card says so under its error, so he is not left wondering who moves next (a send's line is its own)."
-    from .general import AGENT_TOLD
+def told_failed(store, rows) -> None:
+    "Its agent was woken with what failed (ActTold): the card says so under its error, so he is not left wondering who moves next (_error)."
     for x in rows:
-        if x.get('ActError') and AGENT_TOLD not in str(x['ActError']):
-            store.review_act_failed(x['ReviewId'], f"{str(x['ActError'])[:250].rstrip('. ')}. {AGENT_TOLD}", x.get('DecidedBy') or actor)
+        if x.get('ActError') and not x.get('ActTold'): store.review_told(x['ReviewId'])
 
 
 VERBS = {'approved': 'yes', 'sent': 'yes', 'edited': 'edited', 'rejected': 'no', 'no_reply': 'no', 'closed_unsent': 'no'}
 
 
-def _error(r) -> str:
-    if r.get('ActError'): return cq._flat(r['ActError'])
+def _error(r, told: bool = True) -> str:
+    "What its press failed on - and, `told`, that its agent was told so (told_failed)."
+    from .general import AGENT_TOLD
+    if (e := cq._flat(r.get('ActError'))): return f"{e.rstrip('. ')}. {AGENT_TOLD}" if told and r.get('ActTold') else e
     if r.get('DeliveryState') not in ('failed', 'unknown'): return ''
     return cq._flat(r.get('Reason')) or ('the send was refused' if r['DeliveryState'] == 'failed' else 'the provider has not confirmed it')
 
@@ -227,7 +227,7 @@ def front_review(store, tid) -> dict:
 
 
 def pending(store, tid, sort: str) -> dict | None:
-    """The review row of the oldest card of `sort` ('closeout', 'skill', 'held', 'act', 'post', ...; 'acts': any act to Approve) still
+    """The review row of the oldest card of `sort` ('closeout', 'held', 'act', 'post', ...; 'acts': any act to Approve) still
     waiting for his press on task `tid`, in the line or out of it - None when none does."""
     if not tid: return None
     for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Status='pending' ORDER BY ReviewId", (int(tid),)):
@@ -275,7 +275,8 @@ def lines(store, tid, asks: bool = True) -> list:
         if c['kind'] == SEND:
             d = json.loads(r.get('Deliver') or '{}') if str(r.get('Deliver') or '').startswith('{') else {}
             to = ', '.join(d['to']) if isinstance(d.get('to'), list) else str(d.get('to') or '')
-            to = to or str((store.get_message(r['MessageId']) or {}).get('FromEmail') or '') if r.get('MessageId') else to
+            from .continuity import answers
+            to = to or str((store.get_message(mid) or {}).get('FromEmail') or '') if (mid := answers(r)) else to
             what, held = f"{'an email' if r.get('Kind') == 'slot' else 'a reply'}{' to ' + to if to else ''}", r.get('Status') == 'held'
             says = (f"an email this task owes still waits for your {S}" if r.get('Kind') == 'slot' else
                     'a reply held while the agent worked comes back for your Send' if held else f'another reply still waits for your {S}')
@@ -312,14 +313,13 @@ def did(store, c: dict, verb: str = None) -> str:
     owner, 2026-12-02: "Yes, one wording"), read off the card as it stands now. Said so it reads true to him and to its agent alike: no "you",
     no "I". `verb`: the press just made, for a card whose row has not moved yet."""
     st, what, r = c['state'], c['what'], c.get('row') or {}
-    from .general import AGENT_TOLD
-    letter, err = c['kind'] == SEND, c['error'].replace(AGENT_TOLD, '').rstrip('. ')        # ...whether its agent was told is the card's line, not what became of it
+    letter, err = c['kind'] == SEND, (_error(r, told=False) if r else c['error']).rstrip('. ')        # ...whether its agent was told is the card's line, not what became of it
     if st == 'handed': return _handed(store, r)
     if st == 'failed': return f"The press failed - {err or 'it did not go'}{cq.connection_now(store, r)}. Nothing of {what} was done."
     if st == 'set_aside': return f'Greyed - the chat moved past {what}; nothing went.'
     if st == 'withdrawn':
         return f'Moved to the card below - {what} comes back once the work on the tab pressed is over.' if cq.moved(r) else f'Taken back - {what} will not go.'
-    if st == 'pressed': return f'Sending {what}…'
+    if st == 'pressed': return f"Posting on {cq.tab(store, r) or 'the site'} in the browser…" if cq.posting(r) else f'Sending {what}…'
     v = c.get('verb') or {'approve': 'yes', 'edit': 'edited', 'reject': 'no', 'no_reply': 'no', 'close_unsent': 'no', 'merge_anyway': 'yes'}.get(verb or '')
     if st == 'pending' and c.get('error') and not verb:
         from .general import ACT_CUT
@@ -329,6 +329,7 @@ def did(store, c: dict, verb: str = None) -> str:
     if st == 'pending' and not verb: return f'Waiting for his press: {what}.'
     if v == 'no': return f"{'Not sent' if letter else 'Dismissed'}: {what} - nothing {'went' if letter else 'ran'}."
     if v == 'edited': return f'Sent {what}, as edited.'
+    if st == 'done' and (g := cq.posted(r)): return went_said(store, r, g)
     if v == 'yes':
         got = cq._result(r) if r and st == 'done' else ''
         return f"{'Approved' if not letter else 'Sent'} {what}." + (f' {got}' if got else '')
@@ -338,7 +339,12 @@ def did(store, c: dict, verb: str = None) -> str:
 # A PRESS THAT HANDED ITS ACT TO THE AGENT FOR A SITE (proposals.via_browser) SAYS WHERE THE HAND-OVER IS - never "Posted" before anything went up
 # (the owner, 2026-11-22), "Handed" only once the agent has it (its result's `told`; the owner, 2026-12-02: "Never leave user hanging.."), and
 # once its act ran under his press, posted while its agent checks it went ("otherwise just end yes")
-HANDING, POSTED_CHECKING, NOT_YET = 'Handing it over to the agent…', 'Posted - the agent is checking it went.', "Nothing is posted until the site's own Post goes."
+HANDING, POSTED_CHECKING, NOT_YET = 'Handing it over to the agent…', 'Sent - not yet seen on the site; the agent is checking it went.', "Nothing is posted until the site's own Post goes."
+def went_said(store, r: dict, g: dict) -> str:
+    "A post that went up, as its tab keeps it (cardqueue.went_up): where, with its picture where that is known, its link - and where it is not on it."
+    from .signin import named
+    return (f"Posted on {named(cq.tab(store, r)) or 'the site'}" + (' with its picture' if g.get('picture') is True else '') + (f" - {g['url']}" if g.get('url') else '')
+            + ('. Its picture is not on it' if g.get('picture') is False else '') + '.')
 def _handed(store, r: dict) -> str:
     got = cq._pressed(r).get('result') or {}
     if got.get('acted'): return POSTED_CHECKING
@@ -352,17 +358,17 @@ def _handed(store, r: dict) -> str:
 # agent drawn "ran"). The server says what the card IS, here, once; every surface draws `view`. The raw fields stay for editing only.
 MARKS = {'failed': 'failed', 'handed': 'handed', 'set_aside': 'aside', 'withdrawn': 'withdrawn'}
 def view(store, r: dict, off=None) -> dict:
-    """{id, state, verb, words, mark, error, url, presses, waits, lit, aside} of review row `r`. state: STATES; words: what became of it (did);
+    """{id, state, verb, words, mark, error, url, presses, waits, lit, aside, post} of review row `r`. state: STATES; words: what became of it (did);
     mark: approved | dismissed | failed | handed | aside | moved | withdrawn | '' (not pressed yet); waits: his to press now (pending, not moved
     past, not queued behind another); lit: a press of his drawn lit on it; aside: why it stands greyed. `off`: the task's rows that do not
     stand for his press (store.off_table), read once for many rows; doubt: a Send that may have gone (doubt); send: its delivery (delivery)."""
     c = of_review(store, r); st = c['state']
-    if off is None: off = store.off_table(r['TaskId']) if r.get('TaskId') and hasattr(store, 'off_table') else set()
-    waits = st == 'pending' and r.get('Status') == 'pending' and r['ReviewId'] not in off
+    waits = st == 'pending' and r.get('Status') == 'pending' and r['ReviewId'] not in (       # ...the task's read only for a card that may wait
+        off if off is not None else store.off_table(r['TaskId']) if r.get('TaskId') and hasattr(store, 'off_table') else ())
     mark = ('dismissed' if c['verb'] == 'no' else 'approved') if st == 'done' else 'moved' if cq.moved(r) else MARKS.get(st, '')
     return {'id': c['id'], 'state': st, 'verb': c['verb'], 'words': did(store, c), 'mark': mark, 'error': c['error'], 'url': _url(r),
             'presses': list(c['presses']), 'waits': waits, 'lit': waits and any(p != 'copy' for p in c['presses']), 'aside': _aside(store, r, mark),
-            'doubt': doubt(r), 'send': delivery(r)}
+            'doubt': doubt(r), 'send': delivery(r), 'post': cq.post_state(r)}
 
 
 def drawn(r) -> dict:
@@ -396,8 +402,111 @@ def drawn(r) -> dict:
 
 
 def view_of(store, rid) -> dict | None:
-    "Review `rid`'s view, read once while nothing is written (cardqueue.fresh): the chat asks it of every card it draws, at every poll."
+    "Review `rid`'s view, read once while nothing is written (cardqueue.fresh): the chat asks it of every card that still waits, at every poll."
     return cq.fresh(store, ('view', int(rid)), lambda: (rv := store.get_review(int(rid))) and view(store, rv))
+
+
+# ── A SETTLED CARD IS WRITTEN ONCE, WHERE IT STOOD (the owner, 2026-12-02: "Once we are past cards old cards mean nothing. we don't need status..
+# once the next turn goes or it's clicked it's settled" / "we can have visuals yes but otherwise straight transcripts"). Its view as it settled
+# - words, mark, result, error, and what went (his edit, locked rule 11) - goes into its row of the task's chat log, and every surface reads it
+# from there: nothing works out a card that is over again (a task of sixty cards read each one's moved-past, queue and why on every open).
+# Every road that settles a review - his press, his no, the chat moving past it, its agent taking it back, a set's last tab - writes the review,
+# and the review's write puts its card (store._poke_review -> chatlog.advance), which settles it here: one door, whatever road came to it.
+SETTLED = ('done', 'failed', 'set_aside', 'withdrawn')
+def final(store, rows: list, on: bool = False, past=()) -> dict | None:
+    """{review id: its view, its review as it settled (`row`: what went is its FinalText, his edit - locked rule 11), the words it stood with
+    while it waited (`was`, drawn) and - a post's - its card (`card`: post)} of a card of review rows `rows` (one, or a card of many) once every row
+    of it is over - else None. Not over while the chat has not gone on past it (`on`): a Send that may still have gone (doubt), an act whose
+    failed press he may still Try again (proposals.retryable). A later write of a row settles it again (chatlog.advance), by this same door.
+    `past`: the rows the chat moved past (cardqueue.state) - over for good from that beat (locked rule 10), kept as they stood then: one
+    left to be read again drew its buttons anew as its channel changed (walk 8, 2026-12-03: "Connect email" became "Send" on a greyed card)."""
+    from .proposals import SET_ASIDE, retryable
+    from .verdicts import pressing
+    out = {}
+    for r in (x for x in rows if x):
+        if r['ReviewId'] in past and r.get('Status') == 'pending': r = {**r, 'Status': 'superseded', 'DecideNote': SET_ASIDE}      # ...as every read says it (views)
+        v = view(store, r, set())
+        # ...nor while its press is still at work on it (verdicts.decide): what came of it - its agent told - is part of it
+        if v['state'] not in SETTLED or v['state'] == 'failed' and pressing(r['ReviewId']): return None
+        if not on and (doubt(r) or v['state'] == 'failed' and r.get('ActRetry') == 1 and retryable(store, r)): return None
+        out[str(r['ReviewId'])] = {**v, 'row': _as_drawn(store, r), **({'was': w} if (w := drawn(r).get('was')) else {}),
+                                   **({'card': c} if (c := post(store, r)) else {})}
+    return out or None
+
+
+def _as_drawn(store, r: dict) -> dict:
+    """Review `r` as the page draws its card once it is over: its own fields, the tab it stood under in a set, and the mailbox a letter went
+    from - read once, as it settled. Nothing only a live card asks (can it send, its Connect, its signature to add, where a press moves it):
+    words that went carry their signature, and a letter that did not go is drawn from the words it stood with (`was`)."""
+    out = dict(r)
+    from .conversation import DRAFTS
+    if r.get('Batch') and (tabs := cq.sets(store, r['TaskId']).get(r['Batch'])): out['Tab'] = next((t['name'] for t in tabs if t['rid'] == r['ReviewId']), None)
+    if r['Kind'] in (*DRAFTS, 'slot') and r.get('Status') in ('approved', 'edited', 'sent'):
+        from loguru import logger
+        from . import outbound
+        try: out['From'] = outbound.shown_from(store, r)
+        except Exception as e: logger.debug(f"review {r['ReviewId']}: its mailbox not kept with its card - {e}")
+    return out
+
+
+def settle(store, tid, key: str, rows: list, on: bool = False, past=()) -> bool:
+    "Write card `key`'s settled view (final) into task `tid`'s chat: from then on it is drawn as stored. -> whether it settled now."
+    from . import chatlog
+    return bool((f := final(store, rows, on, past)) and chatlog.keep(store, tid, key, f))
+
+
+# ...a post's card is kept as `card`, beside the view's own `post` (where it stands: walk 6, kept over it as `post`, every settled post read
+# only "Posted" - its picture and link gone from its words); one settled before keeps its card under `post`, read as the card all the same
+KEPT = ('row', 'was', 'card')            # ...what a settled card keeps beside its view
+def kept_card(f: dict) -> dict | None: return (f or {}).get('card') or (p if isinstance(p := (f or {}).get('post'), dict) else None)
+def shown(f: dict) -> dict:
+    "A kept card's view, as every view is sent."
+    return {k: v for k, v in (f or {}).items() if k not in KEPT and not (k == 'post' and isinstance(v, dict))}
+SETTLED_RIDS = 'SELECT ReviewId FROM kept WHERE TaskId=?'        # ...the reviews whose card is over (chatlog.keep), by column
+def _kept(store, tid) -> dict:
+    "{review id: what its settled card keeps (final)} on task `tid` - its chat's View, the one copy; one read for all of them."
+    def read():
+        try: rows = store._rows("SELECT View FROM chatlog WHERE TaskId=? AND Kind='card' AND View IS NOT NULL", (int(tid),))
+        except Exception: return {}                   # ...a store with no chat log (MemoryStore): nothing is kept
+        # ...a View kept before the view had its own `post` state held a post's card under that name: read as `card`
+        old = lambda v: {**{k: x for k, x in v.items() if k != 'post'}, 'card': v['post']} if isinstance(v.get('post'), dict) else v
+        return {int(k): old(v) for r in rows for k, v in json.loads(r['View']).items()}
+    return cq.fresh(store, ('kept', int(tid)), read) if tid else {}
+def kept(store, tid) -> dict:
+    "{review id: its settled view} of every card task `tid`'s chat holds settled (settle)."
+    return {k: shown(v) for k, v in _kept(store, tid).items()}
+def kept_rows(store, tid) -> list:
+    "Every review of task `tid` whose card settled, as it settled (its View's `row`), with its view: the page draws these, never the review."
+    return [{**v['row'], 'view': shown(v)} for v in _kept(store, tid).values() if v.get('row')]
+
+
+# A POST'S CARD (a tool a catalogue card declares an action view for - a post, a tracker comment: connectorcatalog.action_for): what ActionCard
+# draws - its words, who it goes out as, the network - kept with its view once it settled, read off its review only while it is live
+def post(store, r: dict) -> dict | None:
+    from . import connectorcatalog as cat, outbound
+    from .proposals import POSTS, retryable
+    if r.get('Kind') != 'action': return None
+    try: p = json.loads(r.get('FinalText') or r.get('DraftText') or '{}')
+    except ValueError: return None
+    if not isinstance(p, dict) or p.get('action') != 'run_tool' or not (act := cat.action_for(p.get('type'))): return None
+    c = store.get_connector(int(p['connector_id'])) if str(p.get('connector_id') or '').isdigit() else None
+    try: who = json.loads((c or {}).get('ConfigJson') or '{}').get('member_name') or ''
+    except ValueError: who = ''
+    again, title = retryable(store, r), (cat.by_type(act['card']) or {}).get('title') or act['card']
+    # ...WHO IT GOES OUT AS, never the network again (walk 28: "X (Twitter) · X" - the card's own default name stood where a person belongs)
+    name = str((c or {}).get('Name') or '')
+    return {**{k: r.get(k) for k in ('ReviewId', 'Status', 'CreatedAt', 'DecidedAt', 'Reason', 'OwnerEdit', 'Versions')}, **settled_cols(r), 'post': p,
+            'ActRetry': 1 if again else None, 'network': POSTS.get(p['type']) or title,
+            'as': who or (name if name.casefold() not in (title.casefold(), str(act['card']).casefold()) else ''),
+            # ...a failed one whose connection refused it draws its Connect beside its Try again (verdicts: the act's 401)
+            'connect': outbound.review_connect(store, r) if r.get('Status') == 'pending' or again else None}
+def posts(store, tid) -> list:
+    """Every post's card on task `tid`, oldest first, each with its `view`: one settled as its chat keeps it, one live from its review - only
+    the reviews of cards not over are read."""
+    tid = int(tid)
+    live = [{**c, 'view': view(store, r)} for r in store._rows(f"SELECT * FROM review WHERE TaskId=? AND Kind='action' AND ReviewId NOT IN ({SETTLED_RIDS}) "
+                                                               "ORDER BY ReviewId", (tid, tid)) if (c := post(store, r))]
+    return sorted([*({**c, 'view': shown(v)} for v in _kept(store, tid).values() if (c := kept_card(v))), *live], key=lambda c: c['ReviewId'])
 
 
 def view_set(store, rows: list) -> dict:
@@ -411,14 +520,17 @@ def view_set(store, rows: list) -> dict:
 def views(store, rows: list, past=(), q: dict = None) -> list:
     """Review rows, each with its `view` beside its raw fields - what the server sends wherever it sends review rows. -> the same list. `past`:
     rows the chat has moved past, greyed from this read on as they will read once its agent hears it (proposals.written_past). `q`: the task's
-    line (cardqueue.state) where the caller read it already - its moved-past and queued rows are the task's off-table, never read again."""
+    line (cardqueue.state) where the caller read it already - its moved-past and queued rows are the task's off-table, never read again. A
+    settled card's view is the one its chat keeps (kept), never worked out again."""
     from .proposals import SET_ASIDE
     offs = {int(rows[0]['TaskId']): set(q['past']) | set(q['queued'])} if q is not None and rows and rows[0].get('TaskId') else {}
+    keeps = {}
     off = lambda t: offs[t] if t in offs else offs.setdefault(t, store.off_table(t) if t else set())
+    keep = lambda t: keeps[t] if t in keeps else keeps.setdefault(t, kept(store, t))
     for r in rows or []:
         if not (r and r.get('ReviewId')): continue
         if r['ReviewId'] in past: r.update(Status='superseded', DecideNote=SET_ASIDE)
-        r['view'] = view(store, r, off(r.get('TaskId')))
+        r['view'] = keep(r.get('TaskId')).get(r['ReviewId']) or view(store, r, off(r.get('TaskId')))
     return rows
 
 
@@ -520,9 +632,12 @@ def met(store, tid, since: str = ''):
     if not isinstance(summ, dict) or not isinstance(summ.get('nothing_left'), bool) or str((last or {}).get('CreatedAt') or '') < since: return None
     return summ['nothing_left']
 def unmet(store, tid) -> bool:
-    "Did task `tid`'s agent's last turn end saying its goal is not met, with no turn of it at work now?"
-    from . import taskstate
-    return met(store, tid) is False and not taskstate.working(store, int(tid))
+    """Did task `tid`'s agent's last turn end with its goal not met, with no turn of it at work now? Said so by the turn (met) - or never said,
+    because a restart cut it (walk 7b, 2026-12-03: held at its card through a restart, his press then ran the act and nobody was woken - the
+    turn that was to go on with the call's answer was gone): a turn cut before its end left its job unmet (locked rules 3 and 7)."""
+    from . import general, taskstate
+    if taskstate.working(store, int(tid)): return False
+    return met(store, tid) is False or general.cut_turn(store, tid)
 
 
 def _standing(store, tid) -> tuple:

@@ -6,9 +6,8 @@ from typing import Any
 
 import anyio
 import anyio.to_thread
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent
+from ...foundation.mcp_sdk.mcp_sdk import BaseServer, HttpOptions, ToolError, is_error, make_http_app, make_server_kwargs
 from ..delivery import accounting
 from ..generated.views import RENAMED_TOOL_CALLS
 from ...foundation.token_budget.token_budget import (
@@ -76,11 +75,11 @@ def _retired_tool_message(name: str) -> str:
     )
 
 
-class _RetiringMCP(FastMCP):
-    """A FastMCP that answers a retired name with instructions instead of a 404.
+class _RetiringMCP(BaseServer):
+    """An MCP server (FastMCP on mcp 1.x, MCPServer on 2.x) that answers a retired name with instructions instead of a 404.
 
-    `_setup_handlers` binds `self.call_tool`, so overriding it here is enough --
-    the low-level server resolves the bound method through the MRO at dispatch.
+    Both majors dispatch `tools/call` to the bound `self.call_tool`, so overriding it here is enough
+    (1.x binds it in `_setup_handlers`, 2.x calls it from `_handle_call_tool`).
 
     The default answer for an unregistered name is `Unknown tool: <name>`, which
     tells an agent that something is wrong and nothing about what to do next. The
@@ -112,14 +111,22 @@ class _RetiringMCP(FastMCP):
     #: Per tool, the list-of-strings parameters that also take one bare string (`list_args.py`).
     _string_lists: dict[str, frozenset[str]]
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    #: How the hosted streamable-HTTP app serves (`http_app`).
+    http: HttpOptions
+
+    def __init__(self, name: str, *, instructions: str, http: HttpOptions) -> None:
         self._declared_params = {}
         self._string_lists = {}
-        super().__init__(*args, **kwargs)
+        self.http = http
+        super().__init__(name, instructions=instructions, **make_server_kwargs(http))
+
+    def make_http_app(self, path: str) -> Any:
+        """The streamable-HTTP ASGI app, mounted at `path`."""
+        return make_http_app(self, self.http, path)
 
     async def call_tool(  # type: ignore[override]
-        self, name: str, arguments: dict[str, Any]
-    ) -> Any:
+        self, name: str, arguments: dict[str, Any], *context: Any
+    ) -> CallToolResult:
         budget = Budget(512)
         try:
             # First, before the `refs` check and FastMCP's JSON pre-parse ("null" stays the string "null").
@@ -145,13 +152,14 @@ class _RetiringMCP(FastMCP):
                     f"{name} got unknown argument(s): {unknown} -- "
                     f"its parameters are: {', '.join(sorted(declared))}"
                 )
-            result = await super().call_tool(name, arguments)
+            # 2.x passes the request's `context` on; 1.x builds its own.
+            result = await super().call_tool(name, arguments, *context)
             _, permits = _limiters()
 
             def final_text() -> list[TextContent]:
                 if isinstance(result, CallToolResult):
                     content = result.content
-                    if result.isError:
+                    if is_error(result):
                         raise ToolError(
                             "Tool read failed; retry only after correcting the source error."
                         )
@@ -201,7 +209,8 @@ class _RetiringMCP(FastMCP):
                 )
                 return [TextContent(type="text", text=text)]
 
-            return await anyio.to_thread.run_sync(final_text, limiter=permits)
+            # A CallToolResult, not the bare content: 2.x requires it and 1.x sends it as is.
+            return CallToolResult(content=await anyio.to_thread.run_sync(final_text, limiter=permits))
         except TokenizerUnavailable:
             raise ToolError("Probe MCP tokenizer unavailable; repair the installation.") from None
         except Exception as exc:

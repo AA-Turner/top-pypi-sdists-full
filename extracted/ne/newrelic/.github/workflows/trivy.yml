@@ -29,6 +29,7 @@ permissions:
 jobs:
   # Upload Trivy data
   trivy:
+    name: Scan for Vulnerabilities and Upload Results
     if: success() || failure() # Does not run on cancelled workflows
     runs-on: ubuntu-24.04
     permissions:
@@ -36,16 +37,27 @@ jobs:
       security-events: write # Upload SARIF results to code scanning
 
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.23.0
+        with:
+          disable-sudo: true
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            check.trivy.dev:443
+            github.com:443
+            mirror.gcr.io:443
+
       # Git Checkout
       - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Run Trivy vulnerability scanner in repo mode
+      - name: Scan Repository on PR (Table)
         if: ${{ github.event_name == 'pull_request' }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0  # zizmor: ignore[unpinned-tools] action pins trivy by default
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: "fs"
           ignore-unfixed: true
@@ -54,9 +66,9 @@ jobs:
           severity: "CRITICAL,HIGH,MEDIUM,LOW"
           trivyignores: ".github/.trivyignore"
 
-      - name: Run Trivy vulnerability scanner in repo mode
+      - name: Scan Repository on Schedule (SARIF)
         if: ${{ github.event_name == 'schedule' }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0  # zizmor: ignore[unpinned-tools] action pins trivy by default
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: "fs"
           ignore-unfixed: true
@@ -65,8 +77,8 @@ jobs:
           severity: "CRITICAL,HIGH,MEDIUM,LOW"
           trivyignores: ".github/.trivyignore"
 
-      - name: Upload Trivy scan results to GitHub Security tab
+      - name: Upload Scan Results to Security Tab
         if: ${{ github.event_name == 'schedule' }}
-        uses: github/codeql-action/upload-sarif@1fc58d04a4d4374f921bdac573c3811c240f9c26 # v4.39.2
+        uses: github/codeql-action/upload-sarif@v4.39.5
         with:
           sarif_file: "trivy-results.sarif"

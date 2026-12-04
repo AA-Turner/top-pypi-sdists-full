@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pgqueuer.domain.schema.model import TIMESTAMP, Index, Table, column, index
+from pgqueuer.domain.schema.model import Index, Table, column, index, timestamptz
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import SqlType, TableName
 
@@ -15,10 +15,10 @@ def queue_table(settings: DBSettings) -> Table:
             column("id", "bigint", not_null=True, kind="serial", primary_key=True),
             column("priority", "integer", not_null=True),
             column("queue_manager_id", "uuid"),
-            column("created", TIMESTAMP, not_null=True, default="now()"),
-            column("updated", TIMESTAMP, not_null=True, default="now()"),
-            column("heartbeat", TIMESTAMP, not_null=True, default="now()"),
-            column("execute_after", TIMESTAMP, not_null=True, default="now()"),
+            column("created", timestamptz(), not_null=True, default="now()"),
+            column("updated", timestamptz(), not_null=True, default="now()"),
+            column("heartbeat", timestamptz(), not_null=True, default="now()"),
+            column("execute_after", timestamptz(), not_null=True, default="now()"),
             column("status", status, not_null=True),
             column("entrypoint", "text", not_null=True),
             column("dedupe_key", "text"),
@@ -26,6 +26,7 @@ def queue_table(settings: DBSettings) -> Table:
             column("headers", "jsonb"),
             column("attempts", "integer", not_null=True, default="0"),
             column("slot", "bigint"),
+            column("cancel_requested", timestamptz()),
         ),
     )
 
@@ -70,7 +71,7 @@ def queue_indexes(settings: DBSettings) -> tuple[Index, ...]:
         index(
             f"{queue}_ep_prio_id_idx",
             queue,
-            f"USING btree (entrypoint, priority DESC, id) WHERE (status = 'queued'::{status})",
+            f"USING btree (entrypoint, priority DESC, execute_after, id) WHERE (status = 'queued'::{status})",  # noqa: E501
         ),
         index(
             f"{queue}_ep_ea_idx",

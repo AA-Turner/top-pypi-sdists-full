@@ -6,6 +6,7 @@ from authentik_client.api.agents_api import AgentsApi
 from authentik_client.api.authenticators_api import AuthenticatorsApi
 from authentik_client.api.core_api import CoreApi
 from authentik_client.api.crypto_api import CryptoApi
+from authentik_client.api.debug_api import DebugApi
 from authentik_client.api.endpoints_api import EndpointsApi
 from authentik_client.api.enterprise_api import EnterpriseApi
 from authentik_client.api.events_api import EventsApi
@@ -27,5 +28,4 @@ from authentik_client.api.sources_api import SourcesApi
 from authentik_client.api.ssf_api import SsfApi
 from authentik_client.api.stages_api import StagesApi
 from authentik_client.api.tasks_api import TasksApi
-from authentik_client.api.tenants_api import TenantsApi
 

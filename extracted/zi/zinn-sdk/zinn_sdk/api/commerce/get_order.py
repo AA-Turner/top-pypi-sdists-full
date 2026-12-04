@@ -9,18 +9,27 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.order import Order
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     order_id: UUID,
+    *,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["locale"] = locale
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/orders/{order_id}".format(
             order_id=quote(str(order_id), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -71,6 +80,7 @@ def sync_detailed(
     order_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | Order]:
     """Get an order.
 
@@ -79,6 +89,7 @@ def sync_detailed(
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -90,6 +101,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         order_id=order_id,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -103,6 +115,7 @@ def sync(
     order_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | Order | None:
     """Get an order.
 
@@ -111,6 +124,7 @@ def sync(
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -123,6 +137,7 @@ def sync(
     return sync_detailed(
         order_id=order_id,
         client=client,
+        locale=locale,
     ).parsed
 
 
@@ -130,6 +145,7 @@ async def asyncio_detailed(
     order_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | Order]:
     """Get an order.
 
@@ -138,6 +154,7 @@ async def asyncio_detailed(
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -149,6 +166,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         order_id=order_id,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -160,6 +178,7 @@ async def asyncio(
     order_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | Order | None:
     """Get an order.
 
@@ -168,6 +187,7 @@ async def asyncio(
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -181,5 +201,6 @@ async def asyncio(
         await asyncio_detailed(
             order_id=order_id,
             client=client,
+            locale=locale,
         )
     ).parsed

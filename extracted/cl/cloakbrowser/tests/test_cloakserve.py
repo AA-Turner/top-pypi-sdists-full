@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import json
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -100,11 +101,11 @@ class TestParseCliArgs:
         config, _ = parse_cli_args(["--port=8080"])
         assert config["port"] == 8080
 
-    def test_headless_false(self):
-        config, passthrough = parse_cli_args(["--headless=false"])
+    @pytest.mark.parametrize("flag", ["--headless=false", "--headless=False"])
+    def test_headless_false(self, flag):
+        config, passthrough = parse_cli_args(["--no-sandbox", flag, "--disable-gpu"])
         assert config["headless"] is False
-        # headless flag still passed through to Chrome
-        assert "--headless=false" in passthrough
+        assert passthrough == ["--no-sandbox", "--disable-gpu"]
 
     def test_strips_remote_debugging_flags(self):
         args = ["--remote-debugging-port=9999", "--remote-debugging-address=0.0.0.0", "--no-sandbox"]
@@ -650,6 +651,30 @@ class TestConnectionTracking:
             pool._cancel_idle_cleanup("seed1")
             await asyncio.sleep(0)
             assert "seed1" not in pool._idle_tasks
+
+        asyncio.run(run())
+
+    @patch("subprocess.Popen")
+    def test_geoip_resolves_without_a_proxy(self, mock_popen):
+        async def run():
+            mock_popen.return_value = MagicMock(pid=12345, **{"poll.return_value": None})
+            pool = self._make_pool()
+            resolved = ("Asia/Kolkata", "en-IN", None)
+            threads = []
+
+            def fake_resolve(*args):
+                threads.append(threading.current_thread())
+                return resolved
+
+            with patch.object(pool, "_wait_for_cdp", return_value=True), patch.object(
+                _mod, "maybe_resolve_geoip", side_effect=fake_resolve
+            ) as resolve:
+                await pool.get_or_launch("seed1", geoip=True)
+
+            resolve.assert_called_once_with(True, None, None, None, None)
+            # The blocking lookup must not run on the event loop thread
+            assert threads[0] is not threading.main_thread()
+            assert "--fingerprint-timezone=Asia/Kolkata" in mock_popen.call_args.args[0]
 
         asyncio.run(run())
 

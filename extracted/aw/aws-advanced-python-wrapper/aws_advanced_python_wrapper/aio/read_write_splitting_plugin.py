@@ -32,6 +32,7 @@ from aws_advanced_python_wrapper.aio.plugin import AsyncPlugin
 from aws_advanced_python_wrapper.errors import (AwsWrapperError,
                                                 ReadWriteSplittingError)
 from aws_advanced_python_wrapper.hostinfo import HostRole
+from aws_advanced_python_wrapper.pep249 import Error
 from aws_advanced_python_wrapper.pep249_methods import DbApiMethod
 from aws_advanced_python_wrapper.utils.log import Logger
 from aws_advanced_python_wrapper.utils.messages import Messages
@@ -80,7 +81,7 @@ class AsyncReadWriteSplittingPlugin(
             host_list_provider: AsyncHostListProvider,
             props: Properties) -> None:
         self._plugin_service = plugin_service
-        self._host_list_provider = host_list_provider
+        self._factory_host_list_provider = host_list_provider
         self._props = props
         self._writer_conn: Optional[Any] = None
         self._writer_host_info: Optional[HostInfo] = None
@@ -99,6 +100,15 @@ class AsyncReadWriteSplittingPlugin(
             "rws.switches.to_reader.count")
         self._switch_to_writer_counter = tf.create_counter(
             "rws.switches.to_writer.count")
+
+    @property
+    def _host_list_provider(self) -> AsyncHostListProvider:
+        # The service replaces its provider once the dialect is confirmed
+        # (_update_host_list_provider), so read it at call time. Sync reads
+        # the topology through the plugin service too.
+        # The factory's provider only serves a service that has none.
+        current = self._plugin_service.host_list_provider
+        return current if current is not None else self._factory_host_list_provider
 
     @property
     def subscribed_methods(self) -> Set[str]:
@@ -453,8 +463,16 @@ class AsyncReadWriteSplittingPlugin(
         for _ in range(2 * len(reader_candidates)):
             if not remaining:
                 break
-            reader = self._plugin_service.get_host_info_by_strategy(
-                HostRole.READER, strategy, remaining)
+            try:
+                reader = self._plugin_service.get_host_info_by_strategy(
+                    HostRole.READER, strategy, remaining)
+            except Error:
+                # Every reader is currently marked unavailable. Stop here so
+                # the caller reports that no reader was available, rather than
+                # surfacing a host-selector error to the application. Error,
+                # not AwsWrapperError: the default random selector raises the
+                # base class, which AwsWrapperError is a subclass of.
+                break
             if reader is None:
                 break
             try:
@@ -552,7 +570,7 @@ class AsyncReadWriteSplittingPlugin(
                 "reader/writer connection.")
 
         from aws_advanced_python_wrapper.utils.properties import Properties
-        props_copy: Properties = Properties(self._plugin_service.props.copy())  # type: ignore[attr-defined]
+        props_copy: Properties = Properties(self._plugin_service.props.copy())
         props_copy["host"] = target.host
         if target.is_port_specified():
             props_copy["port"] = str(target.port)

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from typing import Annotated
+
+from pydantic import BeforeValidator
 
 from ...compat import StrEnum
 
@@ -13,6 +16,30 @@ class SampleSplit(StrEnum):
     TRAIN = "train"
     EVAL = "eval"
     SFT = "sft"
+
+
+class ShownSplit(StrEnum):
+    """The split a read shows (never written): the one written (`SampleSplit`), or `unknown` for a stored value this
+    build cannot read (a newer build's, after a rollback), so the sample still shows (E1-7). An older reader that does
+    not know `unknown` shows it as text."""
+
+    TRAIN = "train"
+    EVAL = "eval"
+    SFT = "sft"
+    UNKNOWN = "unknown"
+
+
+def to_shown_split(value: str | None) -> ShownSplit:
+    """A stored split as a read shows it: none is train (an SDK leaves `train` out), one this build cannot read is
+    unknown."""
+    try:
+        return ShownSplit(value or ShownSplit.TRAIN)
+    except ValueError:
+        return ShownSplit.UNKNOWN
+
+
+#: A read's split, tolerant of a value this side does not know (a newer peer's): it reads `unknown`, never fails.
+TolerantSplit = Annotated[ShownSplit, BeforeValidator(to_shown_split)]
 
 
 #: An SFT eval example's key prefix (TRL's SFT recorder, `probe.integrations.trl.rows.make_sft_key`): its split is
@@ -69,18 +96,18 @@ def validate_drop_reason(value: str) -> str:
                      f"with `filter` written `filter:<name>`")
 
 
-def derive_outcome(*, is_finished: bool, split: SampleSplit, drop_reason: str | None = None,
+def derive_outcome(*, is_finished: bool, split: SampleSplit | ShownSplit, drop_reason: str | None = None,
                    is_superseded: bool = False, is_consumed: bool = False,
                    is_committed: bool = False, has_ended: bool = False) -> SampleOutcome:
     """One attempt's outcome. `is_finished` = a final part arrived (`SamplePartIn.is_final`); `has_ended` = an
-    attempt end part arrived."""
+    attempt end part arrived. An `unknown` split reads by its consumption, as a train attempt's."""
     if is_superseded:
         return SampleOutcome.SUPERSEDED
     if not is_finished:
         return SampleOutcome.ENDED if has_ended else SampleOutcome.IN_FLIGHT
     if drop_reason is not None:
         return SampleOutcome.DROPPED
-    if split is not SampleSplit.TRAIN:
+    if split in (SampleSplit.EVAL, SampleSplit.SFT):
         return SampleOutcome(split.value)
     if is_consumed:
         return SampleOutcome.TRAINED if is_committed else SampleOutcome.CONSUMED

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Python internals
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import (
     TYPE_CHECKING,
@@ -30,8 +30,15 @@ if TYPE_CHECKING:
     from dlthub_sdk._gen.api.models import (
         CancelJobRunsResponse,
         DetailedJobRunResponse,
+        ExternalJobRunResponse,
+        ExternalRunDetails as ExternalRunDetailsPayload,
         PipelineRunSummaryResponse,
     )
+
+    #: A get and a list answer the detailed run; an external run's reports answer
+    #: the same fields and its bootstrap.
+    JobRunPayload = DetailedJobRunResponse | ExternalJobRunResponse
+    # Current package
     from dlthub_sdk._gen.telemetry.models import (
         JobResultResponse,
         JobResultTraceResponse,
@@ -131,6 +138,38 @@ class PipelineRunSummary:
             started_at=_narrow.moment(payload.started_at),
             finished_at=_narrow.moment(payload.finished_at),
         )
+
+
+@dataclass(frozen=True)
+class ExternalRunDetails:
+    """What an external runner reports about a run it executed; shown, never billed."""
+
+    logs_url: str | None = None
+    """The run's logs on the external runner."""
+    job_run_url: str | None = None
+    """The run's page on the external runner."""
+    error: str | None = None
+    """Why the run failed, as the external runner reported it."""
+    # doc: sdk
+    extra: Mapping[str, Any] = field(default_factory=dict)
+    """Any further keys the external runner reported, as JSON values; shown as is."""
+
+    @staticmethod
+    def _from_payload(payload: ExternalRunDetailsPayload) -> ExternalRunDetails:
+        return ExternalRunDetails(
+            logs_url=_narrow.text(payload.logs_url),
+            job_run_url=_narrow.text(payload.job_run_url),
+            error=_narrow.text(payload.error),
+            extra=dict(payload.additional_properties),
+        )
+
+    def _to_wire(self) -> dict[str, Any]:
+        named = {
+            "logs_url": self.logs_url,
+            "job_run_url": self.job_run_url,
+            "error": self.error,
+        }
+        return {**self.extra, **{k: v for k, v in named.items() if v is not None}}
 
 
 @dataclass(frozen=True)
@@ -323,6 +362,13 @@ class JobRun(Entity[M]):
     """The upstream run whose completion started this one, through a `job.success:` /
     `job.fail:` trigger or a freshness dependency; `None` for a run started manually,
     by its own schedule, or by a trigger request.
+    """
+    external_id: str | None
+    """The run's id on the external runner that ran it, e.g. a Snowflake job service;
+    `None` for a run dltHub started.
+    """
+    external_details: ExternalRunDetails | None
+    """What the external runner reported about the run; `None` for a run dltHub started.
     """
     created_at: datetime
     """When it was created."""
@@ -550,7 +596,7 @@ class JobRun(Entity[M]):
         return JobRuns(self._ctx).trace(id=self.id)
 
     @staticmethod
-    def _from_payload(ctx: _Ctx[Any], payload: DetailedJobRunResponse) -> JobRun[Any]:
+    def _from_payload(ctx: _Ctx[Any], payload: JobRunPayload) -> JobRun[Any]:
         return JobRun._bind(
             ctx,
             JobRun(
@@ -585,6 +631,12 @@ class JobRun(Entity[M]):
                 previous_job_run_id=(
                     str(payload.previous_job_run_id)
                     if isinstance(payload.previous_job_run_id, UUID)
+                    else None
+                ),
+                external_id=_narrow.text(payload.external_id),
+                external_details=(
+                    ExternalRunDetails._from_payload(payload.external_details)
+                    if payload.external_details
                     else None
                 ),
                 created_at=payload.created_at,

@@ -32,6 +32,7 @@ class ScanLogScannerType(str, Enum):
     IAC = 'Iac'
     PIPELINE = 'Pipeline'
     CONTAINER = 'Container'
+    REACHABILITY = 'Reachability'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

@@ -15,7 +15,7 @@ def ecs_kubernetes() -> ProcessingPipeline:
     return ProcessingPipeline(
         name="Elastic Common Schema (ECS) Kubernetes audit log mappings",
         priority=30,
-        allowed_backends=("elasticsearch", "eql", "lucene"),
+        allowed_backends=("elasticsearch", "eql", "esql", "lucene"),
         items=[
             ProcessingItem(
                 identifier="index_condition",
@@ -35,6 +35,12 @@ def ecs_kubernetes() -> ProcessingPipeline:
                         "resource": ["kubernetes.audit.objectRef.resource"],
                         "subresource": ["kubernetes.audit.objectRef.subresource"],
                         "namespace": ["kubernetes.audit.objectRef.namespace"],
+                        "objectRef.apiGroup": ["kubernetes.audit.objectRef.apiGroup"],
+                        "objectRef.resource": ["kubernetes.audit.objectRef.resource"],
+                        "objectRef.subresource": [
+                            "kubernetes.audit.objectRef.subresource"
+                        ],
+                        "objectRef.namespace": ["kubernetes.audit.objectRef.namespace"],
                         "username": ["kubernetes.audit.user.username"],
                         "capabilities": [
                             "kubernetes.audit.requestObject.spec.containers.securityContext.capabilities.add"

@@ -12,18 +12,20 @@ class SwitchToPrimaryInstanceRequest(DaraModel):
         force_switch: bool = None,
     ):
         # The instance ID.
+        # 
+        # This parameter is required.
         self.dbinstance_id = dbinstance_id
         # The effective period. Valid values:
-        # * **Immediate**: Executes immediately.
-        # * **MaintainTime**: Executes within the maintenance window.
+        # * **Immediate**: Execute immediately.
+        # * **MaintainTime**: Execute within the maintenance window.
         # 
         # Default value: **Immediate**.
         self.effective_time = effective_time
-        # The switchover mode. Valid values:
+        # The switchover method. Valid values:
         # 
-        # **true**: Forced switchover.
+        # **true**: forcible switchover.
         # 
-        # **false**: Normal switchover.
+        # **false**: normal switchover.
         self.force_switch = force_switch
 
     def validate(self):

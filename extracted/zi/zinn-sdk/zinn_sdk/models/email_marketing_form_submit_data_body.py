@@ -17,16 +17,20 @@ class EmailMarketingFormSubmitDataBody:
     Attributes:
         email (str):
         website_confirm (str | Unset): Honeypot; leave empty.
+        page_url (str | Unset): The page the form is on (an embed on another site); defaults to the browser's referrer.
     """
 
     email: str
     website_confirm: str | Unset = UNSET
+    page_url: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         email = self.email
 
         website_confirm = self.website_confirm
+
+        page_url = self.page_url
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -37,6 +41,8 @@ class EmailMarketingFormSubmitDataBody:
         )
         if website_confirm is not UNSET:
             field_dict["website_confirm"] = website_confirm
+        if page_url is not UNSET:
+            field_dict["page_url"] = page_url
 
         return field_dict
 
@@ -47,9 +53,12 @@ class EmailMarketingFormSubmitDataBody:
 
         website_confirm = d.pop("website_confirm", UNSET)
 
+        page_url = d.pop("page_url", UNSET)
+
         email_marketing_form_submit_data_body = cls(
             email=email,
             website_confirm=website_confirm,
+            page_url=page_url,
         )
 
         email_marketing_form_submit_data_body.additional_properties = d

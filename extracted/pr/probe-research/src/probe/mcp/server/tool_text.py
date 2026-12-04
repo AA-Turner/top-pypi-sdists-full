@@ -300,7 +300,7 @@ EPISODES_DESCRIPTION = """An RL run in the Episodes page's words (episode > roll
 - `branches` (`run`; `step`, `result`, `reward`, `where`, `grep`): branch rows, text cut at 4 KiB. With `branch`: `branch` one whole (`turns`: some), `verdict` why its rollout passed or failed, `logs`, `tokens` (`start`, `end`), `hardware`.
 - `live` (`run`): rollouts running now (where, how long; slow, hung, abandoned) and `failing`, the last 10 min's errors.
 - `live_turns` (`run`, `rollout`, `after`): a watched rollout's turns; `probe episodes tail RUN ROLLOUT` starts a watch.
-- `stats` (`run`, `by`, `measure`): one GROUP BY; red branches count beside the means, never in them.
+- `stats` (`run`, `by`, `measure`): grouped measures; red branches beside the means, never in them.
 - `capture` (`run`): did every branch arrive, and if not why.
 - `tasks` (`run`), then one `task`: `task`, `task_branches`, `curve` (reward by step), `compare` (`at` steps or checkpoints).
 - `weights`, `best_checkpoint` (`metric`, `mode`). Commands sent to rollouts: `entity` view `commands` on the run.
@@ -314,6 +314,8 @@ _SM_RUN_DOC = """The run (id or slug)."""
 
 _SM_EPISODE_DOC = """episode: the episode's key (`episode_key` in view=list)."""
 
+_SM_EPOCH_OF_DOC = """episode: a list row's `epoch_of`, with its `episode`: opens that row's writing (a resumed step lists a key once per writing); without it, the newest."""
+
 _SM_BRANCH_DOC = """branch / logs / tokens / hardware / points: a branch's `id` (from view=branches); episode: any of its branches; verdict: any branch; one a grader graded answers its own, any other its rollout's grade branch (the first graded, else the first holding a reward, else the last), whose id is the answer's `sample_id`."""
 
 _SM_TURNS_DOC = """branch: only these turns, whole: "a-b" (b excluded, at most 50), "a-" or "a"; `next_start` opens the next ones."""
@@ -322,7 +324,7 @@ _SM_TEXT_DOC = """episode: cut each message's text to this many characters (defa
 
 _SM_ROLLOUT_DOC = """live_turns: a running rollout's `attempt_id` (from view=live)."""
 
-_SM_TASK_DOC = """A task instance id (from view=tasks); list: a `task_key` (from step_tasks or `selection.page_view`), only its episodes; step_tasks: its row as `selected_task` when it matches; episode: ignored, as the rest of the page's query."""
+_SM_TASK_DOC = """A task instance id (from view=tasks); stats, tasks: only its samples; list: a `task_key` (from step_tasks or `selection.page_view`), only its episodes; step_tasks: its row as `selected_task` when it matches; episode: ignored, as the rest of the page's query."""
 
 _SM_STEP_DOC = """list: the step (default the latest); episode: the list's step, to number it alike; failures: the step; branches: the consuming step."""
 
@@ -334,7 +336,7 @@ _SM_ORDER_DOC = """list: `recent`, newest episodes first; refused with `filter`,
 
 _SM_EPISODE_FILTER_DOC = """list, step_tasks: only episodes in this filter, `states.<state>` (`states.cancelled`, `states.error`, ...) or `outcomes.passed|failed|no_verdict|no_score`; step_tasks lists only tasks with such episodes, ranked by them (a row's `count`, `states` and `outcomes` are the task's, before `search`; `matching_tasks` and `matching_episodes` are the page's; `summary` is the whole step's, never the filter's). Copy it from `selection.page_view.query` when the dashboard sends one, as every argument there."""
 
-_SM_SEARCH_DOC = """list, step_tasks: the Episodes tab's search (`selection.page_view.query.search`). list: `total_count` counts the episodes in `split`, `filter` and `task` before it, `matched_count` after."""
+_SM_SEARCH_DOC = """list, step_tasks: the Episodes tab's search (`selection.page_view.query.search`). list: `total_count` counts the rows in `split`, `filter` and `task` before it, `matched_count` after: episodes, or rollouts with `group_by` recent_rollouts."""
 
 _SM_TASK_SEARCH_DOC = """step_tasks (list ignores it): the task-name search over the ranked tasks (`selection.page_view.query.task_search`)."""
 
@@ -374,7 +376,7 @@ _SM_HUNG_AFTER_DOC = """live: no progress this long reads hung, e.g. `5m` (defau
 
 _SM_AFTER_DOC = """live_turns: the last seq you read (`next_after`)."""
 
-_SM_LIMIT_DOC = """Rows per answer for list and step_tasks (at most 500), branches, tasks, live and live_turns."""
+_SM_LIMIT_DOC = """Rows per answer for list and step_tasks (at most 500: a larger one reads 500, noted in `limit_note`), branches, tasks, live and live_turns."""
 
 COMPUTE_DESCRIPTION = """The team's GPUs in the Compute page's words: clusters, nodes (machines), GPUs, jobs and the job queue. Read-only: to register GPUs or set up a job queue, follow the `compute-setup` skill (`probe compute connect`).
 

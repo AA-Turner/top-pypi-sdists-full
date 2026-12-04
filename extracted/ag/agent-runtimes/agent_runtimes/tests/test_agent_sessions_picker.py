@@ -446,7 +446,7 @@ def test_what_resumes_and_what_starts_over() -> None:
     ) == ["-a", "chat-agent", "--local"]
     assert start_over_command(
         Paused("u", "agent", "decide", "T", "cloud", "", agentspec_uid="decide")
-    ) == ["specs", "run", "decide", "--cloud"]
+    ) == ["agentspecs", "run", "decide", "--cloud"]
 
 
 def test_resume_alone_opens_the_picker_and_a_uid_names_a_session() -> None:
@@ -625,7 +625,7 @@ def test_a_session_is_deleted_where_it_is_kept(
             command.delete_session(address, "the-token")
         # Signed out, nothing on Datalayer is asked.
         elsewhere = f"{uid('the-cloud-agent')}:{uid('cloud-1')}"
-        with pytest.raises(command.SessionsRefused, match="datalayer signin"):
+        with pytest.raises(command.SessionsRefused, match="datalayer sign in"):
             command.delete_session(elsewhere, "")
         # On Datalayer: asked of the Operator, as the person; a paused one is
         # acted on from its page, or resumed first.

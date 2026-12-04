@@ -9,19 +9,22 @@ from __future__ import annotations
 import json
 import math
 import numbers
+import os
 import threading
 import time
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ....foundation.compat.compat import StrEnum
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...values.unstorable import ESCAPE as NUL_ESCAPE
 from ...values.unstorable import NUL
 from ....generated.samples import (
+    MAX_ACTIVITY_CHARS,
     MAX_FAILURE_REASON_CHARS,
+    PartRole,
     CommitIn,
     GroupIn,
     LiveTurnIn,
@@ -32,8 +35,12 @@ from ....generated.samples import (
     TaskIn,
     WeightVersionIn,
 )
+from ....generated.samples.capture import MAX_REFUSAL_CHARS, CaptureField
+from ....generated.samples.part import FIELD_OWNERS, find_foreign_fields
+from ....generated.samples.samples import MAX_EXTRAS_BYTES
 from ....generated.samples.task import MAX_TASK_DESCRIPTION_CHARS, MAX_TASK_NAME_CHARS
 from ....generated.samples.turns import MAX_TOOL_DESCRIPTION_CHARS, MAX_TOOL_NAME_CHARS, MAX_TOOLS, MAX_TOOLS_BYTES
+from ....generated.text import to_valid_text
 
 
 class BatchList(StrEnum):
@@ -65,11 +72,162 @@ PLAN_FIELD = "plan"
 PLAN_FIELDS = tuple(PlanIn.model_fields)
 
 
+#: One item's JSON at most: the server splits an op into 900 KiB messages and refuses the whole op (413) over one item
+#: that alone does not fit (`app/runs/telemetry/ingest_queue/messages.py`), less room for the message's envelope.
+ITEM_MAX_BYTES = 896 * 1024
+#: What a part never goes without: which sample it is and where it counts (D20).
+PART_IDENTITY = frozenset({"key", "role", "seal_step", "task_key", "attempt_kind"})
+
+
+class ItemTooLarge(ValueError):
+    """An item over `ITEM_MAX_BYTES` even without the fields it may lose."""
+
+
 def to_wire_item(name: BatchList, item: Mapping[str, Any]) -> tuple[dict, BaseModel]:
     """``item`` checked against its contract model; its JSON as sent (only the fields set) and the
-    model. Raises the model's ValidationError."""
+    model. Every list but samples (made valid in `prepare`) gets `to_storable_text` first (D19). Raises the model's
+    ValidationError."""
+    if name != BatchList.SAMPLES:
+        item = to_storable_text(item)
     model = ITEM_MODELS[name].model_validate(item)
     return model.model_dump(mode="json", exclude_unset=True), model
+
+
+def fit_part(item: Mapping[str, Any]) -> tuple[dict, BaseModel, list[str], dict[str, str]]:
+    """A sample part as sent. One that fails its check goes without the turn capture fields first (A3), then without
+    each other field the check names (D20, C-7: a NaN metric costs that metric, never the reward); one past
+    `ITEM_MAX_BYTES` goes without its biggest fields (App-413). Returns (wire, model, turn capture names taken off,
+    {field left out: why}); raises the first error (`ItemTooLarge` for the size alone) when it cannot go even so."""
+    trial = dict(item)
+    stripped: list[str] = []
+    left_out: dict[str, str] = {}
+    checked = _check_part(trial)
+    if isinstance(checked, ValidationError):
+        first = checked
+        stripped = strip_turn_capture(trial)
+        checked = _check_part(trial) if stripped else first
+        if isinstance(checked, ValidationError):
+            names = _drop_bad_fields(trial, checked)
+            _add_dropped_note(trial, names)
+            checked = _check_part(trial) if names else first
+            if isinstance(checked, ValidationError):
+                raise first from None
+            left_out = dict.fromkeys(names, MISFIT_WHY)
+    wire, model = checked
+    foreign = [name for name in getattr(model, "stripped_fields", ()) if trial.pop(name, None) is not None]
+    if foreign:  # a field its role does not own: the contract took it off (D20); named, noted and counted as before
+        _add_dropped_note(trial, foreign)
+        rechecked = _check_part(trial)
+        wire, model = checked if isinstance(rechecked, ValidationError) else rechecked
+        left_out.update(dict.fromkeys(foreign, MISFIT_WHY))
+    if measure_bytes(wire) > ITEM_MAX_BYTES:
+        wire, model = _fit_part_size(wire, left_out)
+    return wire, model, stripped, left_out
+
+
+#: Why a field was left out, the same words for the same cause (D34).
+MISFIT_WHY = "it did not fit the sample contract"
+OVERSIZE_WHY = "the part was over the 900 KiB item cap"
+#: Dict fields whose one bad entry goes alone (`metrics.acc`), never the whole field.
+_KEYED_FIELDS = frozenset({"metrics", "reward_parts"})
+
+
+def _check_part(part: Mapping[str, Any]) -> tuple[dict, BaseModel] | ValidationError:
+    try:
+        return to_wire_item(BatchList.SAMPLES, part)
+    except ValidationError as exc:
+        return exc
+
+
+def _drop_bad_fields(part: dict, error: ValidationError) -> list[str]:
+    """Take each field the check named off ``part`` (in place; a part-wide error: the fields its role may not send),
+    never what says which sample it is; the names taken (`metrics.acc` for one entry of a keyed field)."""
+    names: list[str] = []
+    for found in error.errors():
+        loc = found.get("loc") or ()
+        if not loc:
+            names += [name for name in _get_foreign_fields(part) if part.pop(name, None) is not None]
+            continue
+        field = loc[0]
+        if not isinstance(field, str) or field in PART_IDENTITY or field not in part:
+            continue
+        value = part[field]
+        if field in _KEYED_FIELDS and len(loc) > 1 and isinstance(value, Mapping) and loc[1] in value:
+            part[field] = {key: entry for key, entry in value.items() if key != loc[1]}
+            names.append(f"{field}.{loc[1]}")
+        else:
+            del part[field]
+            names.append(field)
+    return names
+
+
+def _get_foreign_fields(part: Mapping[str, Any]) -> list[str]:
+    try:
+        role = PartRole(part.get("role"))
+    except ValueError:
+        return []
+    fields = {name: value for name, value in part.items() if name not in PART_IDENTITY}
+    return find_foreign_fields(role, fields)
+
+
+def _fit_part_size(wire: dict, left_out: dict[str, str]) -> tuple[dict, BaseModel]:
+    """``wire`` without its biggest fields until it fits `ITEM_MAX_BYTES` (each named in ``left_out``)."""
+    trial = dict(wire)
+    by_size = sorted(((measure_bytes(value), name) for name, value in trial.items() if name not in PART_IDENTITY),
+                     reverse=True)  # fmt: skip
+    names: list[str] = []
+    for _size, name in by_size:
+        if measure_bytes(trial) <= ITEM_MAX_BYTES - 4096:  # room for the note
+            break
+        del trial[name]
+        names.append(name)
+    _add_dropped_note(trial, names)
+    checked = _check_part(trial)
+    if isinstance(checked, ValidationError) or measure_bytes(checked[0]) > ITEM_MAX_BYTES:
+        raise ItemTooLarge(f"a sample part over {ITEM_MAX_BYTES:,} bytes")
+    left_out.update(dict.fromkeys(names, OVERSIZE_WHY))
+    return checked
+
+
+def _add_dropped_note(part: dict, names: list[str]) -> None:
+    """Name the fields left out in the part's `extras.fields_dropped` when its role owns extras and it fits; the
+    caller's own extras come first (a `fields_dropped` of theirs is never overwritten)."""
+    extras = part.get("extras")
+    if not names or part.get("role") not in FIELD_OWNERS["extras"] or not isinstance(extras, (Mapping, type(None))):
+        return
+    if extras and "fields_dropped" in extras:
+        return
+    noted = {**(extras or {}), "fields_dropped": sorted(names)}
+    if len(json.dumps(noted, default=str).encode("utf-8")) <= MAX_EXTRAS_BYTES:
+        part["extras"] = noted
+
+
+def fit_seal(seal: dict) -> tuple[dict, int]:
+    """A seal under `ITEM_MAX_BYTES`: its first bundles that fit (about 9,000), and how many were left off."""
+    size = measure_bytes(seal)
+    bundles = list(seal.get("bundles") or ())
+    kept = len(bundles)
+    while size > ITEM_MAX_BYTES and kept:
+        kept -= 1
+        size -= measure_bytes(bundles[kept]) + 2  # ", " between items
+    return ({**seal, "bundles": bundles[:kept]}, len(bundles) - kept) if kept < len(bundles) else (seal, 0)
+
+
+def find_final_seal(part: Any, role: str | None, step: int | None) -> tuple[int, str] | None:
+    """(seal step, key) of a part that never passed its check, when it is final (`SamplePartIn.is_final`, read off its
+    fields unchecked), so its step's seal still counts it (C-2); else None. ``step``: the caller's, else the part's."""
+    try:  # the part already failed: any field may be junk, and this is called while handling that failure
+        fields = {"role": role, **to_plain(part)}
+        found_role = PartRole(fields["role"])
+        step = next((value for value in (step, fields.get("seal_step"), get_default_seal_step(fields))
+                     if value is not None), None)  # fmt: skip
+        if not isinstance(step, int) or step < 0 or fields.get("key") is None:
+            return None
+        known = {name: value for name, value in fields.items() if name in SamplePartIn.model_fields}
+        is_final = SamplePartIn.model_construct(**{**known, "role": found_role}).is_final
+    except Exception:  # noqa: BLE001 -- unreadable: not counted in a seal, still counted on run.losses
+        return None
+    return (step, str(fields["key"])) if is_final else None
 
 
 def is_judged_by_mark(item: Mapping[str, Any]) -> bool:
@@ -78,8 +236,8 @@ def is_judged_by_mark(item: Mapping[str, Any]) -> bool:
 
 
 def to_wire_plan(plan: Mapping[str, Any]) -> dict:
-    """A plan change checked against `PlanIn`: only the fields given."""
-    return PlanIn.model_validate(plan).model_dump(mode="json", exclude_unset=True)
+    """A plan change checked against `PlanIn`: only the fields given, its text storable (D19)."""
+    return PlanIn.model_validate(to_storable_text(dict(plan))).model_dump(mode="json", exclude_unset=True)
 
 
 #: Text a row holds inline; longer goes whole to R2 as a blob (D2).
@@ -435,6 +593,36 @@ def strip_turn_capture(part: dict) -> list[str]:
     return [name for name in TURN_CAPTURE_FIELDS if name in found]
 
 
+#: Asked of a server declaring `RESEND_UNKNOWN_FEATURE` (App-skew): a sample batch holding a field it does not know is
+#: refused whole with a 503 naming them (`UNKNOWN_FIELDS_CODE`), nothing stored, so the outbox sends it again once a
+#: server that knows them answers (a rolling deploy). From the `MAX_RESEND_ATTEMPTS`th send on it goes without: stored
+#: minus those fields, as before, never dead-lettered (the transient budget allows 50).
+RESEND_UNKNOWN_HEADER = "X-Probe-Resend-Unknown"
+RESEND_UNKNOWN_FEATURE = "samples_resend_unknown"
+UNKNOWN_FIELDS_CODE = "unknown_fields"
+MAX_RESEND_ATTEMPTS = 3
+#: Per base URL: the server's features as last asked (`is_turn_capture_stored`), until when that answer holds.
+_FEATURES_KNOWN: dict[str, tuple[frozenset, float]] = {}
+
+
+def get_resend_headers(client: Any, attempts: int) -> dict[str, str]:
+    """`RESEND_UNKNOWN_HEADER` for a sample batch's send number ``attempts`` (0: the first): only to a server already
+    known to declare `RESEND_UNKNOWN_FEATURE` (never asked here), so a new SDK against an old server sends as today."""
+    if attempts >= MAX_RESEND_ATTEMPTS:
+        return {}
+    features = getattr(client, "_server_features_cache", None)
+    if not isinstance(features, frozenset):
+        known = _FEATURES_KNOWN.get(_get_base_url(client))
+        features = known[0] if known is not None and time.monotonic() < known[1] else frozenset()
+    return {RESEND_UNKNOWN_HEADER: "1"} if RESEND_UNKNOWN_FEATURE in features else {}
+
+
+def is_unknown_fields_refusal(exc: BaseException) -> bool:
+    """A batch the server refused only for fields it does not know yet (`get_resend_headers`): about this write."""
+    detail = getattr(exc, "detail", None)
+    return getattr(exc, "status", None) == 503 and isinstance(detail, dict) and detail.get("code") == UNKNOWN_FIELDS_CODE
+
+
 #: Per base URL: (whether the server stores the turn capture fields, until when that answer holds). A drain builds
 #: its clients per pass, so their own feature cache would ask on every pass.
 _TURN_CAPTURE_KNOWN: dict[str, tuple[bool, float]] = {}
@@ -443,6 +631,53 @@ _KNOWN_FOR_S = 600.0
 _FAILED_ASK_FOR_S = 60.0
 _WARNED_FIELDS: set[str] = set()
 _WARNED_LOCK = threading.Lock()
+
+
+#: A `reread` part's task and episode (harbor-turns-durable D14): a server before PR13 refuses the whole batch over one
+#: (its reread owned turns only), so they go only to a server declaring `REREAD_TASK_FEATURE` (D33).
+REREAD_TASK_FIELDS = ("task_key", "scenario", "episode_key")
+REREAD_TASK_FEATURE = "samples_reread_task"
+
+
+def gate_samples(client: Any, body: dict) -> dict:
+    """The samples batch's send-time gate (`OP_HANDLERS["samples_gate"]`): `gate_reread_task`, then
+    `gate_turn_capture`."""
+    return gate_turn_capture(client, gate_reread_task(client, body))
+
+
+def gate_reread_task(client: Any, body: dict) -> dict:
+    """At SEND time: a `/samples/batch` body whose reread parts name their task only to a server declaring
+    `samples_reread_task`; else they come off a copy (the turns still go). A body without them never asks; a failed ask
+    takes them off (an older server refuses the batch; without them the sample shows once its generator lands)."""
+    samples = body.get("samples")
+    if not isinstance(samples, list) or not any(map(_has_reread_task, samples)) or _is_reread_task_stored(client):
+        return body
+    return {**body, "samples": [{name: value for name, value in part.items() if name not in REREAD_TASK_FIELDS}
+                                if _has_reread_task(part) else part for part in samples]}
+
+
+def _has_reread_task(part: Any) -> bool:
+    return isinstance(part, Mapping) and part.get("role") == "reread" and any(name in part for name in REREAD_TASK_FIELDS)
+
+
+def _is_reread_task_stored(client: Any) -> bool:
+    """Whether ``client``'s server declares `samples_reread_task`: its feature cache, else this process's answer for
+    its server, else asked once (`GET /v1/server/features`). A failed ask is "no", never remembered."""
+    features = getattr(client, "_server_features_cache", None)
+    if isinstance(features, frozenset):
+        return REREAD_TASK_FEATURE in features
+    base = _get_base_url(client)
+    known = _FEATURES_KNOWN.get(base)
+    if known is not None and time.monotonic() < known[1]:
+        return REREAD_TASK_FEATURE in known[0]
+    try:
+        answer = bool(client.supports_feature(REREAD_TASK_FEATURE))
+    except Exception:  # noqa: BLE001 -- cannot ask: leave them off, the batch still lands
+        return False
+    features = getattr(client, "_server_features_cache", None)
+    if base and isinstance(features, frozenset):
+        _FEATURES_KNOWN[base] = (features, time.monotonic() + _KNOWN_FOR_S)
+    return answer
 
 
 def gate_turn_capture(client: Any, body: dict) -> dict:
@@ -488,6 +723,9 @@ def is_turn_capture_stored(client: Any) -> bool:
         answer, hold_for = True, _FAILED_ASK_FOR_S
     if base:
         _TURN_CAPTURE_KNOWN[base] = (answer, time.monotonic() + hold_for)
+        features = getattr(client, "_server_features_cache", None)
+        if isinstance(features, frozenset):  # the same answer, for `get_resend_headers`
+            _FEATURES_KNOWN[base] = (features, time.monotonic() + hold_for)
     return answer
 
 
@@ -521,15 +759,18 @@ def _get_base_url(client: Any) -> str:
     return str(getattr(getattr(client, "settings", None), "base_url", "") or "")
 
 
-def replace_nul_text(value: Any) -> Any:
-    """Every string in ``value`` with NUL written as a literal `\\0`: the outbox refuses a whole op
-    over one NUL (a model can emit one), which would cost every sample in it."""
+def to_storable_text(value: Any) -> Any:
+    """Every string in ``value`` (and every dict key) as a store takes it: NUL written as a literal `\\0` (the outbox
+    refuses a whole op over one) and a lone surrogate as U+FFFD (`to_valid_text`, D19: the server's encoder 500s the
+    whole op over one, and the SDK's own `.encode("utf-8")` drops the part)."""
     if isinstance(value, str):
+        value = to_valid_text(value)
         return value.replace(NUL, NUL_ESCAPE) if NUL in value else value
     if isinstance(value, Mapping):
-        return {key: replace_nul_text(item) for key, item in value.items()}
+        return {to_valid_text(key) if isinstance(key, str) else key: to_storable_text(item)
+                for key, item in value.items()}  # fmt: skip
     if isinstance(value, list):
-        return [replace_nul_text(item) for item in value]
+        return [to_storable_text(item) for item in value]
     return value
 
 
@@ -644,3 +885,71 @@ def get_default_seal_step(part: Mapping[str, Any]) -> int | None:
 def measure_bytes(value: Any) -> int:
     """The JSON size of ``value`` (what the batch caps count)."""
     return len(json.dumps(value, default=str))
+
+
+def keep_last_turns(turns: list, limit: int) -> list:
+    """The last of ``turns`` whose JSON fits ``limit`` bytes (the end is where the answer is); all of them when they
+    fit, none when the last alone does not."""
+    size = 2  # the list's brackets
+    for index in range(len(turns) - 1, -1, -1):
+        size += measure_bytes(turns[index]) + (2 if index < len(turns) - 1 else 0)  # ", " between items
+        if size > limit:
+            return turns[index + 1:]
+    return turns
+
+
+#: A run's pass mark from the job's environment (D22): the reward a rollout with no check of its own passes at, sent
+#: as the plan's `default_reward_max`, which only fills a run with no mark yet. A `reward_max` in code wins.
+PASS_MARK_ENV = "PROBE_PASS_MARK"
+
+
+def read_env_pass_mark() -> tuple[float | None, bool]:
+    """`PROBE_PASS_MARK` as (its finite number or None, whether it is set but is not one). Unset or blank: no mark,
+    nothing wrong (the run states no mark)."""
+    text = os.environ.get(PASS_MARK_ENV, "").strip()
+    if not text:
+        return None, False
+    try:
+        mark = float(text)
+    except ValueError:
+        return None, True
+    return (mark, False) if math.isfinite(mark) else (None, True)
+
+
+def cut_activity(activity: str | None) -> str | None:
+    """The activity line, scrubbed, at most 512 characters (keeping its start: the tool and its command)."""
+    if not activity:
+        return None
+    return scrub_text(" ".join(str(activity).split()))[:MAX_ACTIVITY_CHARS]
+
+
+def scrub_text(text: str) -> str:
+    from ...redaction import scrub_string
+
+    return scrub_string(text)
+
+
+def split_unsupported(given: Any) -> tuple[dict[str, str], list[str]]:
+    """`plan(unsupported=)` as (its valid entries: a `CaptureField` and a reason, one line, capped; the names of the
+    rest)."""
+    kept: dict[str, str] = {}
+    left_out: list[str] = []
+    for name, why in dict(given).items():
+        reason = " ".join(str(why or "").split())[:MAX_REFUSAL_CHARS]
+        if str(name) in {field.value for field in CaptureField} and reason:
+            kept[str(name)] = reason
+        else:
+            left_out.append(str(name))
+    return kept, left_out
+
+
+def count_lost_writes(client: Any) -> int:
+    """The writes this client lost so far (`lost_writes`); 0 for a client that does not count them."""
+    count = getattr(client, "lost_writes", 0)
+    return count if isinstance(count, int) else 0
+
+
+def count_dropped_writes(client: Any) -> int:
+    """The writes this client dropped before its outbox so far (`dropped_writes`); 0 for one that does not count."""
+    count = getattr(client, "dropped_writes", 0)
+    return count if isinstance(count, int) else 0

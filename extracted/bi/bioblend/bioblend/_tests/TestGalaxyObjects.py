@@ -176,9 +176,9 @@ class TestWrapper(unittest.TestCase):
         assert self.d["a"] == 1
         assert self.d["b"][0] == 2
         with pytest.raises(AttributeError):
-            _ = self.w.foo  # type: ignore[attr-defined]
+            _ = self.w.foo  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
         with pytest.raises(AttributeError):
-            self.w.foo = 0  # type: ignore[assignment]
+            self.w.foo = 0  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
     def test_taint(self):
         assert not self.w.is_modified
@@ -200,7 +200,7 @@ class TestWrapper(unittest.TestCase):
         w = MockWrapper(self.d, parent=parent)
         assert w.parent is parent
         with pytest.raises(AttributeError):
-            w.parent = 0  # type: ignore[assignment,misc]
+            w.parent = 0  # type: ignore[assignment,misc]  # ty: ignore[invalid-assignment]
 
 
 @test_util.skip_unless_galaxy()
@@ -276,7 +276,6 @@ class TestWorkflow(GalaxyObjectsTestBase):
         }
 
 
-@test_util.skip_unless_galaxy("release_19.09")
 class TestInvocation(GalaxyObjectsTestBase):
     dataset: wrappers.HistoryDatasetAssociation
     history: wrappers.History
@@ -401,6 +400,15 @@ class TestInvocation(GalaxyObjectsTestBase):
         report = inv.report()
         assert "paste_columns" in report["markdown"]
 
+    def test_save_report_pdf(self):
+        if not self.gi.gi.config.get_config().get("markdown_to_pdf_available"):
+            self.skipTest("The Galaxy server cannot convert Markdown to PDF")
+        inv = self._obj_invoke_workflow()
+        inv.wait()
+        with tempfile.NamedTemporaryFile(prefix="bioblend_test_") as f:
+            inv.save_report_pdf(f.name)
+            assert f.read(4) == b"%PDF"
+
     @test_util.skip_unless_galaxy("release_20.09")
     def test_biocompute_object(self):
         inv = self._obj_invoke_workflow()
@@ -416,7 +424,6 @@ class TestInvocation(GalaxyObjectsTestBase):
         )
 
 
-@test_util.skip_unless_galaxy("release_19.09")
 class TestObjInvocationClient(GalaxyObjectsTestBase):
     history: wrappers.History
     inv: wrappers.Invocation
@@ -973,7 +980,6 @@ class TestHDAContents(GalaxyObjectsTestBase):
         assert self.ds.purged
 
 
-@test_util.skip_unless_galaxy("release_19.09")
 class TestRunWorkflow(GalaxyObjectsTestBase):
     def setUp(self):
         super().setUp()
@@ -1025,7 +1031,6 @@ class TestRunWorkflow(GalaxyObjectsTestBase):
         self._test(pass_params=True)
 
 
-@test_util.skip_unless_galaxy("release_19.09")
 class TestRunDatasetCollectionWorkflow(GalaxyObjectsTestBase):
     def setUp(self):
         super().setUp()

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: ops-tracing
-Version: 3.10.0
+Version: 3.10.1
 Summary: The tracing facility for the Ops library.
 Project-URL: Repository, https://github.com/canonical/operator
 Project-URL: Issues, https://github.com/canonical/operator/issues
@@ -29,7 +29,7 @@ Classifier: Topic :: Software Development :: Libraries
 Requires-Python: >=3.10
 Requires-Dist: opentelemetry-api~=1.0
 Requires-Dist: opentelemetry-sdk~=1.30
-Requires-Dist: ops==3.10.0
+Requires-Dist: ops==3.10.1
 Requires-Dist: pydantic
 Description-Content-Type: text/markdown
 

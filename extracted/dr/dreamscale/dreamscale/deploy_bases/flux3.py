@@ -37,10 +37,10 @@ def flux3_robot_line(checkpoint: dict) -> str:
     spec = checkpoint.get("embodiment") or {}
     parts = ["FLUX 3 Action"]
     if spec.get("state_dim") is not None:
-        parts.append(cmd._widths(spec))
+        parts.append(cmd.widths_text(spec))
     if spec.get("action_horizon") is not None:
         parts.append(f"{spec.get('executed_actions', '?')} of {spec['action_horizon']} "
-                     f"actions at {cmd._hz(spec.get('action_hz'))} Hz")
+                     f"actions at {cmd.hz_text(spec.get('action_hz'))} Hz")
     parts.append(spec.get("action_space") or "model_defined")
     line = " · ".join(parts)
     # The build settles RTC (trained where the checkpoint trained it); before a build,
@@ -72,7 +72,7 @@ def _check_xarm7(found: dict) -> None:
     detected = found.get("detected") or {}
     if xarm7_camera_keys({**detected, **XARM7_UNITS}) is None:
         features = [str(c.get("feature")) for c in detected.get("cameras") or []]
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "this export isn't the bimanual xArm 7 layout",
             "deploy it without --preset, then drive it from Python",
             cause=f"--preset {XARM7_PRESET} needs 16 state and action values and the cameras "
@@ -89,23 +89,23 @@ def run_add_flux3(*, repo: str, revision=None, name=None, hf_token=None, path=No
     """Inspect the exported contract, pin the resolved commit, and deploy its exact files.
     ``preset``: None (actions mean what the recording meant) or ``bimanual_xarm7``."""
     if preset not in (None, XARM7_PRESET):
-        raise cmd._invalid(f"FLUX 3 Action has no preset {preset!r}",
+        raise cmd.invalid_deployment(f"FLUX 3 Action has no preset {preset!r}",
                            f"omit --preset, or pass --preset {XARM7_PRESET}")
-    region = cmd._check_region(client_factory, NAME, "FLUX 3 Action", region, print_fn=print_fn)
+    region = cmd.check_region(client_factory, NAME, "FLUX 3 Action", region, print_fn=print_fn)
     folder = cmd.local_checkpoint.scan(repo) if cmd.local_checkpoint.is_local_folder(repo) else None
     if folder and (revision is not None or hf_token is not None):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "a local folder has no Hub revision or token", "omit --revision and --hf-token"
         )
     token = cmd.hugging_face.token(hf_token) if folder is None else None
     if folder:
-        found = cmd._inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
+        found = cmd.inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME, path=path,
         )
     if found.get("source_format") != "flux_action":
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "the server did not return a FLUX policy export", "update the SDK and retry"
         )
     if preset == XARM7_PRESET:
@@ -114,7 +114,7 @@ def run_add_flux3(*, repo: str, revision=None, name=None, hf_token=None, path=No
     local = {}
     if folder:
         local = {
-            "upload_id": cmd._upload_checkpoint(
+            "upload_id": cmd.upload_checkpoint(
                 client_factory, folder, found, print_fn, base_model=NAME
             ),
             "source_format": "flux_action", "shown": str(folder.root),
@@ -167,7 +167,7 @@ def _flux3_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str:
         return NAME
     if robot is not None:
         label = ROBOT_LABELS[robot]
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is a FLUX 3 Action deployment for {label}, not {embodiment.label}",
             f"run it with `dreamscale run {robot} --deployment {checkpoint_id}`",
             cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
@@ -183,7 +183,7 @@ def _flux3_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str:
         # Deployed before FLUX runs on YAM declared their joints: the same checkpoint, deployed
         # again, runs on `dreamscale run yam` (when its recording names itself a YAM).
         step = training.get("step")
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} was deployed before `dreamscale run yam` drove FLUX deployments",
             f"deploy its checkpoint again: dreamscale train deploy {training['run_id']}"
             + (f" --step {step}" if step else "")
@@ -199,7 +199,7 @@ def _flux3_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str:
     ):
         # The export's actions are what its recording meant until its deployment says they are
         # this rig's joints; deployed again with the preset, `dreamscale run xarm7` drives it.
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} doesn't declare its actions as xArm 7 joint targets",
             "deploy the export again with `dreamscale deployments create <folder> --base "
             f"{NAME} --preset {XARM7_PRESET}`, then run that deployment",
@@ -207,7 +207,7 @@ def _flux3_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str:
             "meant",
         )
     frames = ", ".join(f'"{key}": frame' for key in cameras)
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a FLUX 3 Action deployment `dreamscale run` doesn't drive",
         f'drive it from Python: dreamscale.connect("{NAME}", deployment="{checkpoint_id}"), '
         f"then policy.next_action(dreamscale.robot.observation(cameras={{{frames}}}, "
@@ -232,7 +232,7 @@ def _create_flux3(*, repo, given, preset, camera, hz, path, executed, steps, joi
             param_hint="'--preset'",
         )
     result: dict = {}
-    cli._run(
+    cli.run_or_exit(
         lambda **kwargs: result.update(run_add_flux3(**kwargs)),
         repo=repo, revision=revision, name=name, hf_token=hf_token,
         path=path, region=region or cmd.AUTO_REGION, wait=wait,
@@ -255,7 +255,7 @@ def runner(embodiment, checkpoint_id, row, model):
 
 
 def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> dict:
-    return cmd._set_prefix_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn,
+    return cmd.set_prefix_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn,
                                label="FLUX 3 Action", describe=flux3_rtc,
                                untrained_fix="it runs RTC off; train with `dreamscale train "
                                "--rtc` to use it")

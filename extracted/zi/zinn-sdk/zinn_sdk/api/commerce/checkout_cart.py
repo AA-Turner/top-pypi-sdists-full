@@ -111,7 +111,10 @@ def sync_detailed(
     it produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order
     and never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`,
     `adhoc:`, `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal
-    sweep; the same key still replays the same order. Requires `billing.payment.manage`.
+    sweep; the same key still replays the same order. Requires `billing.payment.manage`. An open cart
+    still in another currency than the account currency is re-priced in the account currency and the
+    checkout is refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms
+    the new figure (P2-056).
 
     **Pay first.** A cart carrying a new plan (`hosting_plan`, `compute_server`, `managed_database` or
     `boards_plan`) is refused with a `422` and the refusal `refusal.billing.renewalUnpaidNewPlan` while
@@ -166,7 +169,10 @@ def sync(
     it produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order
     and never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`,
     `adhoc:`, `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal
-    sweep; the same key still replays the same order. Requires `billing.payment.manage`.
+    sweep; the same key still replays the same order. Requires `billing.payment.manage`. An open cart
+    still in another currency than the account currency is re-priced in the account currency and the
+    checkout is refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms
+    the new figure (P2-056).
 
     **Pay first.** A cart carrying a new plan (`hosting_plan`, `compute_server`, `managed_database` or
     `boards_plan`) is refused with a `422` and the refusal `refusal.billing.renewalUnpaidNewPlan` while
@@ -216,7 +222,10 @@ async def asyncio_detailed(
     it produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order
     and never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`,
     `adhoc:`, `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal
-    sweep; the same key still replays the same order. Requires `billing.payment.manage`.
+    sweep; the same key still replays the same order. Requires `billing.payment.manage`. An open cart
+    still in another currency than the account currency is re-priced in the account currency and the
+    checkout is refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms
+    the new figure (P2-056).
 
     **Pay first.** A cart carrying a new plan (`hosting_plan`, `compute_server`, `managed_database` or
     `boards_plan`) is refused with a `422` and the refusal `refusal.billing.renewalUnpaidNewPlan` while
@@ -269,7 +278,10 @@ async def asyncio(
     it produces. An **`Idempotency-Key` header is required**: a retried checkout returns the same order
     and never charges twice. A key that starts with a reserved billing-sweep prefix (`rebill:`,
     `adhoc:`, `final-overage:`) is stored under `client:`, so a checkout is never paid as a renewal
-    sweep; the same key still replays the same order. Requires `billing.payment.manage`.
+    sweep; the same key still replays the same order. Requires `billing.payment.manage`. An open cart
+    still in another currency than the account currency is re-priced in the account currency and the
+    checkout is refused with `422` `TOTAL_CHANGED` (nothing placed or charged), so the customer confirms
+    the new figure (P2-056).
 
     **Pay first.** A cart carrying a new plan (`hosting_plan`, `compute_server`, `managed_database` or
     `boards_plan`) is refused with a `422` and the refusal `refusal.billing.renewalUnpaidNewPlan` while

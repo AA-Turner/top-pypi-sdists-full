@@ -11,7 +11,7 @@ from pgqueuer.adapters.persistence.query_helpers import (
     NormedEnqueueParam,
     reject_repeated_dedupe_keys,
 )
-from pgqueuer.adapters.persistence.sqlstate import UNIQUE_VIOLATION
+from pgqueuer.adapters.persistence.sqlstate import SqlState
 from pgqueuer.domain import errors, models
 from pgqueuer.domain.types import (
     JOB_STATUS,
@@ -35,7 +35,7 @@ class UniqueViolation(Exception):  # noqa: N818 - mirrors psycopg.errors.UniqueV
 
     def __init__(self, constraint_name: str) -> None:
         super().__init__(f'duplicate key value violates unique constraint "{constraint_name}"')
-        self.sqlstate = UNIQUE_VIOLATION
+        self.sqlstate = SqlState.UNIQUE_VIOLATION
         self.constraint_name = constraint_name
 
 
@@ -53,6 +53,7 @@ class JobRow:
     attempts: int
     queue_manager_id: QueueManagerId | None
     slot: Slot | None
+    cancel_requested: datetime | None
     headers: dict[str, object] | None
     # Bumped when the row leaves the ready lane, so the old entry is skipped.
     ready_token: int = 0
@@ -75,6 +76,7 @@ class JobRow:
             attempts=self.attempts,
             queue_manager_id=self.queue_manager_id,
             slot=self.slot,
+            cancel_requested=self.cancel_requested,
             headers=self.headers,
         )
 
@@ -103,12 +105,12 @@ class EnqueueResult(NamedTuple):
 class Queued(NamedTuple):
     token: int
     row: JobRow
-    order: tuple[int, int]
+    order: tuple[int, datetime, int]
 
 
-def queue_order(row: JobRow) -> tuple[int, int]:
-    """Highest priority first, then the oldest id. Same order as dequeue."""
-    return (-row.priority, row.id)
+def queue_order(row: JobRow) -> tuple[int, datetime, int]:
+    """Highest priority first, then the job due first, then the lowest id. Same order as dequeue."""
+    return (-row.priority, row.execute_after, row.id)
 
 
 @dataclasses.dataclass
@@ -137,7 +139,8 @@ class ReadyLane:
             self.jobs.append(entry)
             return
         self.compact()
-        bisect.insort(self.jobs, entry, key=lambda item: item.order)
+        # take_due starts at the cursor and never takes an entry before the cursor.
+        bisect.insort(self.jobs, entry, lo=self.head, key=lambda item: item.order)
 
     def take_due(self, cap: int, now: datetime) -> list[JobRow]:
         index = self.head
@@ -335,6 +338,7 @@ class JobTable:
             attempts=0,
             queue_manager_id=None,
             slot=None,
+            cancel_requested=None,
             headers=None if source is None else dict(source),
         )
         if key is not None:
@@ -374,7 +378,7 @@ class JobTable:
         fresh = self.due_jobs(entrypoints, picked_per_entrypoint, remaining, now)
         stale = self.stale_picks(entrypoints, heartbeat_timeout, now)
         # Stale picks transfer an existing claim, so they skip the per-entrypoint cap.
-        merged = sorted([*fresh, *stale], key=lambda job: (-job.priority, job.id))
+        merged = sorted([*fresh, *stale], key=queue_order)
         selected = merged[:remaining]
         self.mark_picked(selected, queue_manager_id, now)
         return selected
@@ -519,12 +523,15 @@ class JobTable:
         self.dedupe.restore(row.id)
         self.lane(row.entrypoint).add(row)
 
-    def cancel(self, ids: list[JobId]) -> list[JobRow]:
+    def cancel(self, ids: list[JobId], now: datetime) -> list[JobRow]:
         removed: list[JobRow] = []
         for raw_id in ids:
             row = self.rows.get(int(raw_id))
+            if row is None:
+                continue
             # A picked row keeps its slot and dedupe key until the worker logs.
-            if row is None or row.status == "picked":
+            if row.status == "picked":
+                row.cancel_requested = now
                 continue
             self.rows.pop(row.id)
             self.release(row)

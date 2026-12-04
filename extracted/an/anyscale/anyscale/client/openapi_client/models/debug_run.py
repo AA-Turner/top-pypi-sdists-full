@@ -42,6 +42,8 @@ class DebugRun(object):
         'can_cancel': 'bool',
         'capabilities': 'DebugRunCapabilities',
         'rerun_of_run_id': 'str',
+        'follow_up_of_run_id': 'str',
+        'missing_access': 'list[str]',
         'state': 'DebugRunState',
         'created_at': 'datetime',
         'started_at': 'datetime',
@@ -65,6 +67,8 @@ class DebugRun(object):
         'can_cancel': 'can_cancel',
         'capabilities': 'capabilities',
         'rerun_of_run_id': 'rerun_of_run_id',
+        'follow_up_of_run_id': 'follow_up_of_run_id',
+        'missing_access': 'missing_access',
         'state': 'state',
         'created_at': 'created_at',
         'started_at': 'started_at',
@@ -78,7 +82,7 @@ class DebugRun(object):
         'trace_id': 'trace_id'
     }
 
-    def __init__(self, run_id=None, debug_session_id=None, entity_type=None, entity_id=None, origin=None, started_by_caller=False, can_cancel=False, capabilities=None, rerun_of_run_id=None, state=None, created_at=None, started_at=None, finished_at=None, steps=None, analysis=None, analysis_format=None, rehydrated=False, error=None, last_event_id=0, trace_id=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, run_id=None, debug_session_id=None, entity_type=None, entity_id=None, origin=None, started_by_caller=False, can_cancel=False, capabilities=None, rerun_of_run_id=None, follow_up_of_run_id=None, missing_access=None, state=None, created_at=None, started_at=None, finished_at=None, steps=None, analysis=None, analysis_format=None, rehydrated=False, error=None, last_event_id=0, trace_id=None, local_vars_configuration=None):  # noqa: E501
         """DebugRun - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -93,6 +97,8 @@ class DebugRun(object):
         self._can_cancel = None
         self._capabilities = None
         self._rerun_of_run_id = None
+        self._follow_up_of_run_id = None
+        self._missing_access = None
         self._state = None
         self._created_at = None
         self._started_at = None
@@ -121,6 +127,10 @@ class DebugRun(object):
             self.capabilities = capabilities
         if rerun_of_run_id is not None:
             self.rerun_of_run_id = rerun_of_run_id
+        if follow_up_of_run_id is not None:
+            self.follow_up_of_run_id = follow_up_of_run_id
+        if missing_access is not None:
+            self.missing_access = missing_access
         self.state = state
         self.created_at = created_at
         if started_at is not None:
@@ -356,10 +366,56 @@ class DebugRun(object):
         self._rerun_of_run_id = rerun_of_run_id
 
     @property
+    def follow_up_of_run_id(self):
+        """Gets the follow_up_of_run_id of this DebugRun.  # noqa: E501
+
+        The finished run this one followed up on, if any.  # noqa: E501
+
+        :return: The follow_up_of_run_id of this DebugRun.  # noqa: E501
+        :rtype: str
+        """
+        return self._follow_up_of_run_id
+
+    @follow_up_of_run_id.setter
+    def follow_up_of_run_id(self, follow_up_of_run_id):
+        """Sets the follow_up_of_run_id of this DebugRun.
+
+        The finished run this one followed up on, if any.  # noqa: E501
+
+        :param follow_up_of_run_id: The follow_up_of_run_id of this DebugRun.  # noqa: E501
+        :type: str
+        """
+
+        self._follow_up_of_run_id = follow_up_of_run_id
+
+    @property
+    def missing_access(self):
+        """Gets the missing_access of this DebugRun.  # noqa: E501
+
+        Access the run lacked, so the analysis may be partial. APP_LOGS: the job's driver log was not read for lack of consent. To allow it for one follow-up run, POST /debug_runs with follow_up_of_run_id set to this run and app_log_access: true; only the job's creator or an org admin may (GET /log_access?job_id=... answers can_allow_run). Empty when nothing was blocked, including when the read was not attempted or failed for another reason.  # noqa: E501
+
+        :return: The missing_access of this DebugRun.  # noqa: E501
+        :rtype: list[str]
+        """
+        return self._missing_access
+
+    @missing_access.setter
+    def missing_access(self, missing_access):
+        """Sets the missing_access of this DebugRun.
+
+        Access the run lacked, so the analysis may be partial. APP_LOGS: the job's driver log was not read for lack of consent. To allow it for one follow-up run, POST /debug_runs with follow_up_of_run_id set to this run and app_log_access: true; only the job's creator or an org admin may (GET /log_access?job_id=... answers can_allow_run). Empty when nothing was blocked, including when the read was not attempted or failed for another reason.  # noqa: E501
+
+        :param missing_access: The missing_access of this DebugRun.  # noqa: E501
+        :type: list[str]
+        """
+
+        self._missing_access = missing_access
+
+    @property
     def state(self):
         """Gets the state of this DebugRun.  # noqa: E501
 
-        Run state.  # noqa: E501
+        Run state. QUEUED and RUNNING are active; SUCCEEDED, FAILED and CANCELLED are terminal.  # noqa: E501
 
         :return: The state of this DebugRun.  # noqa: E501
         :rtype: DebugRunState
@@ -370,7 +426,7 @@ class DebugRun(object):
     def state(self, state):
         """Sets the state of this DebugRun.
 
-        Run state.  # noqa: E501
+        Run state. QUEUED and RUNNING are active; SUCCEEDED, FAILED and CANCELLED are terminal.  # noqa: E501
 
         :param state: The state of this DebugRun.  # noqa: E501
         :type: DebugRunState

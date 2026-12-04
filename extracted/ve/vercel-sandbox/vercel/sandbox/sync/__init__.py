@@ -9,9 +9,11 @@ from vercel.drives import (
     DriveMount,
     DriveQuery as _AnyDriveQuery,
     DriveReference,
+    DriveSnapshotHandle,
 )
 from vercel.drives._internal.sync_runtime import (
     SyncDrive,
+    SyncDriveSnapshot,
     delete_drive as _delete_drive,
     fork_drive as _fork_drive,
     get_drive as _get_drive,
@@ -65,8 +67,10 @@ from vercel.sandbox._internal.models import (
     NetworkPolicyRule,
     NetworkPolicySubnets,
     NetworkPolicyTransform,
+    SandboxArchitecture,
     SandboxManagedCredentials,
     SandboxMount,
+    SandboxPersistence,
     SandboxQuery,
     SandboxQueryByCreatedAt,
     SandboxQueryByCurrentSnapshotId,
@@ -134,11 +138,12 @@ def create_sandbox(
     *,
     name: str | None = None,
     image: str | None = None,
+    architecture: SandboxArchitecture | None = None,
     source: SandboxSource | None = None,
     ports: list[int] | None = None,
     execution_time_limit: DurationInput = None,
     resources: SandboxResources | None = None,
-    persistent: bool | None = None,
+    persistent: SandboxPersistence | None = None,
     credentials: SandboxManagedCredentials | None = None,
     network_policy: NetworkPolicy | None = None,
     network_id: str | None = None,
@@ -164,12 +169,15 @@ def create_sandbox(
         name: Requested sandbox name. The service generates one when omitted.
         image: Vercel Container Registry image reference. The backend validates
             and resolves the reference.
+        architecture: CPU architecture of the sandbox. The service chooses one when omitted.
         source: Git, tarball, or snapshot source used to initialize the sandbox.
         ports: Ports to expose from the sandbox.
         execution_time_limit: Maximum session runtime in seconds or as a
             duration.
         resources: Requested CPU and memory resources.
         persistent: Whether the sandbox persists beyond its current session.
+            Pass ``"processes"`` to also preserve running processes across
+            stops (beta).
         credentials: Vercel-managed credentials to inject into the sandbox's
             network policy.
         network_policy: Network access policy sent to the Sandbox API.
@@ -198,6 +206,7 @@ def create_sandbox(
         _service(),
         name=name,
         image=image,
+        architecture=architecture,
         source=source,
         ports=ports,
         execution_time_limit=execution_time_limit,
@@ -227,7 +236,7 @@ def fork_sandbox(
     execution_time_limit: DurationInput = None,
     resources: SandboxResources | None = None,
     image: str | None = None,
-    persistent: bool | None = None,
+    persistent: SandboxPersistence | None = None,
     network_policy: NetworkPolicy | None = None,
     network_id: str | None = None,
     env: Mapping[str, str] | None = None,
@@ -260,7 +269,10 @@ def fork_sandbox(
         execution_time_limit: Maximum session runtime override.
         resources: CPU and memory resource override.
         image: Vercel Container Registry image override.
-        persistent: Persistence override.
+        persistent: Persistence override. Pass ``"processes"`` to preserve
+            running processes across stops (beta). Passing explicit ``True`` or
+            ``False`` disables process preservation instead of inheriting it
+            from the source sandbox.
         network_policy: Network access policy override.
         network_id: Secure Compute network ID override.
         env: Environment variable override.
@@ -313,11 +325,12 @@ def get_or_create_sandbox(
     resume: bool = True,
     include_system_routes: bool | None = None,
     image: str | None = None,
+    architecture: SandboxArchitecture | None = None,
     source: SandboxSource | None = None,
     ports: list[int] | None = None,
     execution_time_limit: DurationInput = None,
     resources: SandboxResources | None = None,
-    persistent: bool | None = None,
+    persistent: SandboxPersistence | None = None,
     credentials: SandboxManagedCredentials | None = None,
     network_policy: NetworkPolicy | None = None,
     network_id: str | None = None,
@@ -344,12 +357,15 @@ def get_or_create_sandbox(
         include_system_routes: Whether to include platform-managed routes.
         image: Vercel Container Registry image reference. The backend validates
             and resolves the reference.
+        architecture: CPU architecture of the sandbox. The service chooses one when omitted.
         source: Git, tarball, or snapshot source used to initialize the sandbox.
         ports: Ports to expose from the sandbox.
         execution_time_limit: Maximum session runtime in seconds or as a
             duration.
         resources: Requested CPU and memory resources.
         persistent: Whether the sandbox persists beyond its current session.
+            Pass ``"processes"`` to also preserve running processes across
+            stops (beta).
         credentials: Vercel-managed credentials used only when creating the
             sandbox.
         network_policy: Network access policy sent to the Sandbox API.
@@ -377,6 +393,7 @@ def get_or_create_sandbox(
         resume=resume,
         include_system_routes=include_system_routes,
         image=image,
+        architecture=architecture,
         source=source,
         ports=ports,
         execution_time_limit=execution_time_limit,
@@ -660,7 +677,9 @@ __all__ = [
     "DriveHandle",
     "DriveMount",
     "DriveReference",
+    "DriveSnapshotHandle",
     "SandboxMount",
+    "SyncDriveSnapshot",
     "DriveQuery",
     "DriveQueryByCreatedAt",
     "DriveQueryByName",
@@ -705,6 +724,7 @@ __all__ = [
     "SandboxQueryByStatusUpdatedAt",
     "SandboxResponseError",
     "SandboxInteractiveError",
+    "SandboxArchitecture",
     "SandboxManagedCredentials",
     "SandboxStdinError",
     "SandboxStreamError",

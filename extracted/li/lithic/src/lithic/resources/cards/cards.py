@@ -140,6 +140,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Create a new virtual or physical card.
 
@@ -188,7 +189,9 @@ class Cards(SyncAPIResource):
 
           exp_month: Two digit (MM) expiry month. If neither `exp_month` nor `exp_year` is provided,
               an expiration date five years in the future will be generated. Five years is the
-              maximum expiration date.
+              maximum expiration date. Cards expire at the end of this month in UTC. A card
+              with expiry month 01 can be used through 23:59:59 UTC on January 31 and is
+              declined from 00:00:00 UTC on February 1.
 
           exp_year: Four digit (yyyy) expiry year. If neither `exp_month` nor `exp_year` is
               provided, an expiration date five years in the future will be generated. Five
@@ -302,6 +305,8 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         return self._post(
             "/v1/cards",
@@ -332,7 +337,11 @@ class Cards(SyncAPIResource):
                 card_create_params.CardCreateParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -404,6 +413,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Update the specified properties of the card.
 
@@ -504,6 +514,8 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -526,7 +538,11 @@ class Cards(SyncAPIResource):
                 card_update_params.CardUpdateParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -623,6 +639,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Convert a virtual card into a physical card and manufacture it.
 
@@ -670,6 +687,8 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -685,7 +704,11 @@ class Cards(SyncAPIResource):
                 card_convert_physical_params.CardConvertPhysicalParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -894,6 +917,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> CardProvisionResponse:
         """
         Allow your cardholders to directly add payment cards to the device's digital
@@ -936,6 +960,8 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -953,7 +979,11 @@ class Cards(SyncAPIResource):
                 card_provision_params.CardProvisionParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=CardProvisionResponse,
         )
@@ -969,6 +999,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Reassigns a card to another account.
 
@@ -987,6 +1018,8 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -996,7 +1029,11 @@ class Cards(SyncAPIResource):
                 {"new_account_token": new_account_token}, card_reassign_account_params.CardReassignAccountParams
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -1018,6 +1055,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Initiate print and shipment of a duplicate physical card (e.g.
 
@@ -1061,6 +1099,8 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -1076,7 +1116,11 @@ class Cards(SyncAPIResource):
                 card_reissue_params.CardReissueParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -1100,6 +1144,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Applies to card types `PHYSICAL` and `VIRTUAL`.
 
@@ -1121,7 +1166,9 @@ class Cards(SyncAPIResource):
 
           exp_month: Two digit (MM) expiry month. If neither `exp_month` nor `exp_year` is provided,
               an expiration date five years in the future will be generated. Five years is the
-              maximum expiration date.
+              maximum expiration date. Cards expire at the end of this month in UTC. A card
+              with expiry month 01 can be used through 23:59:59 UTC on January 31 and is
+              declined from 00:00:00 UTC on February 1.
 
           exp_year: Four digit (yyyy) expiry year. If neither `exp_month` nor `exp_year` is
               provided, an expiration date five years in the future will be generated. Five
@@ -1155,6 +1202,8 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -1172,7 +1221,11 @@ class Cards(SyncAPIResource):
                 card_renew_params.CardRenewParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -1261,6 +1314,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Get card configuration such as spend limit and state.
 
@@ -1280,12 +1334,18 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         return self._post(
             "/v1/cards/search_by_pan",
             body=maybe_transform({"pan": pan}, card_search_by_pan_params.CardSearchByPanParams),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -1304,6 +1364,7 @@ class Cards(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> CardWebProvisionResponse:
         """
         Allow your cardholders to directly add payment cards to the device's digital
@@ -1332,6 +1393,8 @@ class Cards(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -1349,7 +1412,11 @@ class Cards(SyncAPIResource):
                     card_web_provision_params.CardWebProvisionParams,
                 ),
                 options=make_request_options(
-                    extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                    extra_headers=extra_headers,
+                    extra_query=extra_query,
+                    extra_body=extra_body,
+                    timeout=timeout,
+                    idempotency_key=idempotency_key,
                 ),
                 cast_to=cast(
                     Any, CardWebProvisionResponse
@@ -1432,6 +1499,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Create a new virtual or physical card.
 
@@ -1480,7 +1548,9 @@ class AsyncCards(AsyncAPIResource):
 
           exp_month: Two digit (MM) expiry month. If neither `exp_month` nor `exp_year` is provided,
               an expiration date five years in the future will be generated. Five years is the
-              maximum expiration date.
+              maximum expiration date. Cards expire at the end of this month in UTC. A card
+              with expiry month 01 can be used through 23:59:59 UTC on January 31 and is
+              declined from 00:00:00 UTC on February 1.
 
           exp_year: Four digit (yyyy) expiry year. If neither `exp_month` nor `exp_year` is
               provided, an expiration date five years in the future will be generated. Five
@@ -1594,6 +1664,8 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         return await self._post(
             "/v1/cards",
@@ -1624,7 +1696,11 @@ class AsyncCards(AsyncAPIResource):
                 card_create_params.CardCreateParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -1696,6 +1772,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Update the specified properties of the card.
 
@@ -1796,6 +1873,8 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -1818,7 +1897,11 @@ class AsyncCards(AsyncAPIResource):
                 card_update_params.CardUpdateParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -1915,6 +1998,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Convert a virtual card into a physical card and manufacture it.
 
@@ -1962,6 +2046,8 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -1977,7 +2063,11 @@ class AsyncCards(AsyncAPIResource):
                 card_convert_physical_params.CardConvertPhysicalParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -2186,6 +2276,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> CardProvisionResponse:
         """
         Allow your cardholders to directly add payment cards to the device's digital
@@ -2228,6 +2319,8 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -2245,7 +2338,11 @@ class AsyncCards(AsyncAPIResource):
                 card_provision_params.CardProvisionParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=CardProvisionResponse,
         )
@@ -2261,6 +2358,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Reassigns a card to another account.
 
@@ -2279,6 +2377,8 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -2288,7 +2388,11 @@ class AsyncCards(AsyncAPIResource):
                 {"new_account_token": new_account_token}, card_reassign_account_params.CardReassignAccountParams
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -2310,6 +2414,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Initiate print and shipment of a duplicate physical card (e.g.
 
@@ -2353,6 +2458,8 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -2368,7 +2475,11 @@ class AsyncCards(AsyncAPIResource):
                 card_reissue_params.CardReissueParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -2392,6 +2503,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Applies to card types `PHYSICAL` and `VIRTUAL`.
 
@@ -2413,7 +2525,9 @@ class AsyncCards(AsyncAPIResource):
 
           exp_month: Two digit (MM) expiry month. If neither `exp_month` nor `exp_year` is provided,
               an expiration date five years in the future will be generated. Five years is the
-              maximum expiration date.
+              maximum expiration date. Cards expire at the end of this month in UTC. A card
+              with expiry month 01 can be used through 23:59:59 UTC on January 31 and is
+              declined from 00:00:00 UTC on February 1.
 
           exp_year: Four digit (yyyy) expiry year. If neither `exp_month` nor `exp_year` is
               provided, an expiration date five years in the future will be generated. Five
@@ -2447,6 +2561,8 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -2464,7 +2580,11 @@ class AsyncCards(AsyncAPIResource):
                 card_renew_params.CardRenewParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -2553,6 +2673,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> Card:
         """Get card configuration such as spend limit and state.
 
@@ -2572,12 +2693,18 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         return await self._post(
             "/v1/cards/search_by_pan",
             body=await async_maybe_transform({"pan": pan}, card_search_by_pan_params.CardSearchByPanParams),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=Card,
         )
@@ -2596,6 +2723,7 @@ class AsyncCards(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> CardWebProvisionResponse:
         """
         Allow your cardholders to directly add payment cards to the device's digital
@@ -2624,6 +2752,8 @@ class AsyncCards(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not card_token:
             raise ValueError(f"Expected a non-empty value for `card_token` but received {card_token!r}")
@@ -2641,7 +2771,11 @@ class AsyncCards(AsyncAPIResource):
                     card_web_provision_params.CardWebProvisionParams,
                 ),
                 options=make_request_options(
-                    extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                    extra_headers=extra_headers,
+                    extra_query=extra_query,
+                    extra_body=extra_body,
+                    timeout=timeout,
+                    idempotency_key=idempotency_key,
                 ),
                 cast_to=cast(
                     Any, CardWebProvisionResponse

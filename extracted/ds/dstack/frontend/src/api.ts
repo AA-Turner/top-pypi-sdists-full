@@ -93,6 +93,7 @@ export const API = {
 
         // Logs
         LOGS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/logs/poll`,
+        JOB_DETAILS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/jobs/get`,
 
         // Logs
         ARTIFACTS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/artifacts/list`,
@@ -193,6 +194,7 @@ export const API = {
     VOLUME: {
         BASE: () => `${API.BASE()}/volumes`,
         LIST: () => `${API.VOLUME.BASE()}/list`,
+        DETAILS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/volumes/get`,
     },
 
     PRESET: {

@@ -23,7 +23,7 @@ class AllocateInstancePublicConnectionRequest(DaraModel):
         self.babelfish_port = babelfish_port
         # The prefix of the public endpoint. A complete public endpoint is in the following format: `Prefix.Engine name.rds.aliyuncs.com`. Example: `test1234.mysql.rds.aliyuncs.com`.
         # 
-        # > The prefix must be 5 to 40 characters in length and cannot contain Chinese characters or invalid characters (\\~!#%^&*=+|{};:\\"",<>/?). Use letters, digits, and hyphens (-).
+        # > The prefix must be 5 to 40 characters in length and cannot contain Chinese characters or invalid characters (\~!#%^&*=+|{};:\"",<>/?). Use letters, digits, and hyphens (-).
         # 
         # This parameter is required.
         self.connection_string_prefix = connection_string_prefix

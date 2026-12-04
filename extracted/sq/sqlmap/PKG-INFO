@@ -1,12 +1,12 @@
 Metadata-Version: 2.1
 Name: sqlmap
-Version: 1.10.11
+Version: 1.10.12
 Summary: Automatic SQL injection and database takeover tool
 Home-page: https://sqlmap.org
-Author: Bernardo Damele Assumpcao Guimaraes, Miroslav Stampar
-Author-email: bernardo@sqlmap.org, miroslav@sqlmap.org
+Author: Miroslav Stampar, Bernardo Damele Assumpcao Guimaraes
+Author-email: miroslav@sqlmap.org, bernardo@sqlmap.org
 License: GNU General Public License v2 (GPLv2)
-Download-URL: https://github.com/sqlmapproject/sqlmap/archive/1.10.11.zip
+Download-URL: https://github.com/sqlmapproject/sqlmap/archive/1.10.12.zip
 Project-URL: Source, https://github.com/sqlmapproject/sqlmap/
 Project-URL: Documentation, https://github.com/sqlmapproject/sqlmap/wiki
 Project-URL: Tracker, https://github.com/sqlmapproject/sqlmap/issues
@@ -77,6 +77,15 @@ Description: sqlmap
         description of all options and switches, along with examples, you are
         advised to consult the `user's
         manual <https://github.com/sqlmapproject/sqlmap/wiki/Usage>`__.
+        
+        Authors
+        -------
+        
+        -  Miroslav Stampar (`@stamparm <https://github.com/stamparm>`__) — co-author,
+           lead developer and maintainer
+        -  Bernardo Damele Assumpcao Guimaraes
+           (`@inquisb <https://github.com/inquisb>`__) — co-author and early lead
+           developer
         
         Links
         -----

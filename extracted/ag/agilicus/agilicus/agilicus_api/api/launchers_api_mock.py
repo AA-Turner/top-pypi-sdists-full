@@ -8,6 +8,8 @@ class LaunchersApiMock:
         self.mock_get_launcher = MagicMock()
         self.mock_list_launchers = MagicMock()
         self.mock_patch_launcher = MagicMock()
+        self.mock_patch_launcher_merge = MagicMock()
+        self.mock_patch_launcher_json = MagicMock()
         self.mock_replace_launcher = MagicMock()
 
     def create_launcher(self, *args, **kwargs):
@@ -39,6 +41,18 @@ class LaunchersApiMock:
         This method mocks the original api LaunchersApi.patch_launcher with MagicMock.
         """
         return self.mock_patch_launcher(self, *args, **kwargs)
+
+    def patch_launcher_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api LaunchersApi.patch_launcher_merge with MagicMock.
+        """
+        return self.mock_patch_launcher_merge(self, *args, **kwargs)
+
+    def patch_launcher_json(self, *args, **kwargs):
+        """
+        This method mocks the original api LaunchersApi.patch_launcher_json with MagicMock.
+        """
+        return self.mock_patch_launcher_json(self, *args, **kwargs)
 
     def replace_launcher(self, *args, **kwargs):
         """

@@ -276,6 +276,16 @@ def constraint_costs(
     medium level adds "medium_fold" to every entry, a scoped constraint its evaluated
     "units".)"""
 
+def recommend_placements(
+    problem: FacilityLocationProblem, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The best `top` places for a consumer id, best first (optimaru._placements): "value" (a facility
+    id), "score", "score_change" and "constraints". Read-only."""
+
+def explain_placements(problem: FacilityLocationProblem, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Per placed one, the score with the entity moved to its best other value ("alternative"), by
+    constraint; per unplaced one, its best place and "blocked_by". Read-only."""
+
 class ConstraintInfo(NamedTuple):
     """One constraint-catalog row, read off the C++ default assembly."""
 
@@ -290,4 +300,7 @@ def constraint_info() -> list[ConstraintInfo]:
     """The constraint catalog, in list_constraints() order:
     facility_capacity_cost (hard, 1), facility_setup_cost (soft, 2),
     distance_from_facility_cost (soft, 6); all flippable, none a reward, all
-    scored by default (default_enabled)."""
+    scored by default (default_enabled).
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""

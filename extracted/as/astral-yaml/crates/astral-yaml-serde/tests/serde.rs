@@ -5,7 +5,7 @@ use test_case::test_case;
 mod support;
 
 use astral_yaml_serde::{
-    Commented, DeserializationPolicy, Value, from_document_with_policy, from_str,
+    Commented, DeserializationPolicy, ErrorKind, Value, from_document_with_policy, from_str,
     from_str_with_policy, from_stream, to_string,
 };
 use serde::de;
@@ -428,11 +428,13 @@ fn serialization_preserves_text_and_escape_spelling() {
     write!(output, "floats: {}", to_string(&[1.0, -0.0, 1.25]).unwrap()).unwrap();
     insta::assert_snapshot!(output, @r#"
     empty: ""
-    ASCII: "plain ASCII"
-    Unicode: "é — 中 🌍 "
+    ASCII: plain ASCII
+    Unicode: ﻿é — 中 🌍 
     escapes: "é \"quoted\" 🌍\\\n"
     controls: "\u007F\u0085\u2028\u0000"
-    floats: [1.0, -0.0, 1.25]
+    floats: - 1.0
+    - -0.0
+    - 1.25
     "#);
 }
 
@@ -567,20 +569,20 @@ fn zero_document_streams_share_the_work_budget() {
 
 // https://yaml.org/spec/1.2.2/#823-block-nodes
 #[test]
-fn string_deserialization_can_opt_in_to_under_indented_quotes() {
-    let source = "message: 'first\nsecond'\n";
-    let error = from_str::<BTreeMap<String, String>>(source).unwrap_err();
-    assert_eq!(error.message, "invalid continuation of quoted scalar");
+fn string_deserialization_can_opt_in_to_under_indented_flow_nodes() {
+    let source = "messages: [\n'first\nsecond'\n]\n";
+    let error = from_str::<BTreeMap<String, Vec<String>>>(source).unwrap_err();
+    assert_eq!(error.message, "flow continuation must be indented");
 
     let policy = DeserializationPolicy {
         parse_options: ParseOptions {
-            allow_under_indented_quoted_scalars: true,
+            allow_under_indented_flow_nodes: true,
             ..ParseOptions::default()
         },
         ..DeserializationPolicy::default()
     };
-    let fields: BTreeMap<String, String> = from_str_with_policy(source, policy).unwrap();
-    assert_eq!(fields["message"], "first second");
+    let fields: BTreeMap<String, Vec<String>> = from_str_with_policy(source, policy).unwrap();
+    assert_eq!(fields["messages"], ["first second"]);
 }
 
 #[test]
@@ -794,10 +796,9 @@ fn serialization_recursion_limit() {
 
     to_string(&nested).unwrap();
     nested = Value::Sequence(vec![nested]);
-    assert_eq!(
-        to_string(&nested).unwrap_err().message,
-        "serialization nesting limit exceeded"
-    );
+    let error = to_string(&nested).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Serde);
+    assert_eq!(error.message, "serialization nesting limit exceeded");
 }
 
 // https://yaml.org/spec/1.2.2/#3213-node-comparison
@@ -886,6 +887,7 @@ fn mapping_key_uniqueness_uses_core_types() {
         "{!!str true: a, 'true': b}",
     ] {
         let error = from_str::<Value>(source).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Serde);
         assert_eq!(error.message, "duplicate mapping key", "{source}: {error}");
         let ignored_error = from_str::<de::IgnoredAny>(source).unwrap_err();
         assert_eq!(

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ..models.money_amount import MoneyAmount
     from ..models.subscription_arrears import SubscriptionArrears
     from ..models.subscription_entitlements import SubscriptionEntitlements
+    from ..models.subscription_free_months import SubscriptionFreeMonths
     from ..models.subscription_included_domains_locked_item import SubscriptionIncludedDomainsLockedItem
     from ..models.subscription_plan_ref import SubscriptionPlanRef
     from ..models.subscription_sites import SubscriptionSites
@@ -86,6 +87,9 @@ class Subscription:
             sites (SubscriptionSites | Unset): How many sites draw on this plan (every site holding a slot: not failed and
                 not being removed) and the first few of their addresses, ordered by site name (P2-113), so several plans with
                 the same name can be told apart on the plan picker. The list carries at most three; `count` is the full number.
+            free_months (None | SubscriptionFreeMonths | Unset): The free months an automatic offer (STORE3FREE, MOVEIN) put
+                on this package, or `null`. A screen says the package is PAID UP until `free_until`, never "unpaid" or "renews
+                for 0" (G4).
     """
 
     id: UUID
@@ -110,10 +114,12 @@ class Subscription:
     comped: bool | Unset = UNSET
     included_domains_locked: list[SubscriptionIncludedDomainsLockedItem] | Unset = UNSET
     sites: SubscriptionSites | Unset = UNSET
+    free_months: None | SubscriptionFreeMonths | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.subscription_arrears import SubscriptionArrears  # noqa: PLC0415
+        from ..models.subscription_free_months import SubscriptionFreeMonths  # noqa: PLC0415
 
         id = str(self.id)
 
@@ -190,6 +196,14 @@ class Subscription:
         if not isinstance(self.sites, Unset):
             sites = self.sites.to_dict()
 
+        free_months: dict[str, Any] | None | Unset
+        if isinstance(self.free_months, Unset):
+            free_months = UNSET
+        elif isinstance(self.free_months, SubscriptionFreeMonths):
+            free_months = self.free_months.to_dict()
+        else:
+            free_months = self.free_months
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -228,6 +242,8 @@ class Subscription:
             field_dict["included_domains_locked"] = included_domains_locked
         if sites is not UNSET:
             field_dict["sites"] = sites
+        if free_months is not UNSET:
+            field_dict["free_months"] = free_months
 
         return field_dict
 
@@ -236,6 +252,7 @@ class Subscription:
         from ..models.money_amount import MoneyAmount  # noqa: PLC0415
         from ..models.subscription_arrears import SubscriptionArrears  # noqa: PLC0415
         from ..models.subscription_entitlements import SubscriptionEntitlements  # noqa: PLC0415
+        from ..models.subscription_free_months import SubscriptionFreeMonths  # noqa: PLC0415
         from ..models.subscription_included_domains_locked_item import SubscriptionIncludedDomainsLockedItem  # noqa: PLC0415
         from ..models.subscription_plan_ref import SubscriptionPlanRef  # noqa: PLC0415
         from ..models.subscription_sites import SubscriptionSites  # noqa: PLC0415
@@ -359,6 +376,23 @@ class Subscription:
         else:
             sites = SubscriptionSites.from_dict(_sites)
 
+        def _parse_free_months(data: object) -> None | SubscriptionFreeMonths | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                free_months_type_0 = SubscriptionFreeMonths.from_dict(data)
+
+                return free_months_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SubscriptionFreeMonths | Unset, data)
+
+        free_months = _parse_free_months(d.pop("free_months", UNSET))
+
         subscription = cls(
             id=id,
             org_id=org_id,
@@ -382,6 +416,7 @@ class Subscription:
             comped=comped,
             included_domains_locked=included_domains_locked,
             sites=sites,
+            free_months=free_months,
         )
 
         subscription.additional_properties = d

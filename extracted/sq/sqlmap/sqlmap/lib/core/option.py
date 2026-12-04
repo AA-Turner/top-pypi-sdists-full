@@ -1374,7 +1374,8 @@ def _setHTTPHandlers():
 
                 if conf.proxyCred:
                     # Reference: http://stackoverflow.com/questions/34079/how-to-specify-an-authenticated-proxy-for-a-python-http-connection
-                    proxyString = "%s@" % conf.proxyCred
+                    # Note: (raw) credentials have to be URL-encoded, as urllib decodes them (e.g. '%41' would become 'A')
+                    proxyString = "%s@" % ':'.join(_urllib.parse.quote(_, safe="") for _ in conf.proxyCred.split(':', 1))
                 elif match:
                     # Note: credentials from the proxy URL itself (kept URL-encoded, as urllib decodes them on its own)
                     proxyString = "%s:%s@" % (match.group(1), match.group(2))
@@ -1394,7 +1395,8 @@ def _setHTTPHandlers():
         debugMsg = "creating HTTP requests opener object"
         logger.debug(debugMsg)
 
-        handlers = filterNone([multipartPostHandler, proxyHandler if proxyHandler.proxies else None, authHandler, redirectHandler, rangeHandler, chunkedHandler if conf.chunked else None, httpsHandler])
+        # Note: (emptied) proxyHandler is kept in case of --ignore-proxy, as otherwise urllib adds its default one (i.e. using environment proxies)
+        handlers = filterNone([multipartPostHandler, proxyHandler if proxyHandler.proxies or conf.ignoreProxy else None, authHandler, redirectHandler, rangeHandler, chunkedHandler if conf.chunked else None, httpsHandler])
 
         if not conf.dropSetCookie:
             if not conf.loadCookies:
@@ -1639,7 +1641,11 @@ def _setHTTPExtraHeaders():
                 header, value = (_.lstrip() for _ in headerValue.split(":", 1))
 
                 if header and value:
-                    conf.httpHeaders.append((header, value))
+                    # Note: Cookie header provided this way is treated as --cookie (i.e. its parameters become testable)
+                    if header.upper() == HTTP_HEADER.COOKIE.upper() and not conf.cookie:
+                        conf.cookie = value
+                    else:
+                        conf.httpHeaders.append((header, value))
             else:
                 errMsg = "invalid header value: %s. Valid header format is 'name:value'" % repr(headerValue).lstrip('u')
                 raise SqlmapSyntaxException(errMsg)
@@ -2105,6 +2111,9 @@ def _cleanupOptions():
     if conf.string:
         conf.string = decodeStringEscape(conf.string)
 
+    if conf.notString:
+        conf.notString = decodeStringEscape(conf.notString)
+
     if conf.getAll:
         for _ in WIZARD.ALL:
             conf.__setitem__(_, True)
@@ -2118,8 +2127,9 @@ def _cleanupOptions():
     if conf.torType:
         conf.torType = conf.torType.upper()
 
-    if conf.col:
-        conf.col = re.sub(r"\s*,\s*", ',', conf.col)
+    for _ in ("db", "tbl", "col"):
+        if conf.get(_):
+            conf[_] = re.sub(r"\s*,\s*", ',', conf[_])
 
     if conf.exclude:
         regex = False
@@ -2150,7 +2160,7 @@ def _cleanupOptions():
         conf.binaryFields = re.split(PARAMETER_SPLITTING_REGEX, conf.binaryFields)
 
     envProxy = max(os.environ.get(_, "") for _ in PROXY_ENVIRONMENT_VARIABLES)
-    if re.search(r"\A(https?|socks[45])://.+:\d+\Z", envProxy) and conf.proxy is None:
+    if re.search(r"\A(https?|socks[45])://.+:\d+\Z", envProxy) and conf.proxy is None and not conf.ignoreProxy:
         debugMsg = "using environment proxy '%s'" % envProxy
         logger.debug(debugMsg)
 
@@ -2339,9 +2349,12 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.disableHuffman = False
     kb.huffmanProbes = 0
     kb.huffmanEscapes = 0
+    kb.huffmanNullEnd = False
     kb.lowCardCache = {}
     kb.dumpCharset = {}
     kb.dumpCharsetStable = {}
+    kb.dumpLengths = {}
+    kb.dumpMatch = {"history": [], "table": {}, "accuracy": {}}
     kb.litmusCounter = 0
     kb.reliabilityAlarm = False
     kb.httpErrorCodes = {}
@@ -2650,7 +2663,7 @@ def _mergeOptions(inputOptions, overrideOptions):
         inputOptionsItems = inputOptions.__dict__.items()
 
     for key, value in inputOptionsItems:
-        if key not in conf or value not in (None, False) or overrideOptions:
+        if key not in conf or (value is not None and value is not False) or overrideOptions:  # Note: explicit zero (e.g. '--delay 0') has to win over the configuration file
             conf[key] = value
 
     if not conf.api:
@@ -2754,6 +2767,11 @@ def _setProxyList():
     for match in re.finditer(r"(?i)((http[^:\s]*|socks[^:\s]*)://)?(?:([^:@\s/]+:[^@\s/]*)@)?([\w\-.]+):(\d+)", readCachedFileContent(conf.proxyFile)):
         _, type_, cred, address, port = match.groups()
         conf.proxyList.append("%s://%s%s:%s" % (type_ or "http", ("%s@" % cred) if cred else "", address, port))
+
+    # Note: otherwise sqlmap would silently connect directly (i.e. without any proxy)
+    if not conf.proxyList:
+        errMsg = "no usable proxy entries found in proxy list file '%s' (expected format e.g. 'http://127.0.0.1:8080')" % conf.proxyFile
+        raise SqlmapSyntaxException(errMsg)
 
 def _setTorProxySettings():
     if not conf.tor:
@@ -2884,6 +2902,11 @@ def _basicOptionValidation():
 
     if conf.http2 and any((conf.tor, conf.proxy and conf.proxy.lower().startswith("socks"))):
         errMsg = "HTTP/2 support is currently incompatible with SOCKS/Tor proxies"
+        raise SqlmapSyntaxException(errMsg)
+
+    # Note: native HTTP/2 client bypasses urllib's (challenge-response) authentication handlers (only Basic is sent preemptively)
+    if conf.http2 and ((conf.authType or "").lower() not in ("", AUTH_TYPE.BASIC, AUTH_TYPE.BEARER) or conf.authFile):
+        errMsg = "HTTP/2 support is currently incompatible with HTTP authentication type '%s'" % (conf.authType or AUTH_TYPE.PKI)
         raise SqlmapSyntaxException(errMsg)
 
     if conf.uValues and conf.uChar:
@@ -3043,6 +3066,10 @@ def _basicOptionValidation():
 
     if conf.crawlExclude and not conf.crawlDepth:
         errMsg = "option '--crawl-exclude' requires usage of switch '--crawl'"
+        raise SqlmapSyntaxException(errMsg)
+
+    if conf.privEsc and not any((conf.osPwn, conf.osSmb, conf.osBof)):
+        errMsg = "switch '--priv-esc' requires usage of switch '--os-pwn', '--os-smbrelay' or '--os-bof'"
         raise SqlmapSyntaxException(errMsg)
 
     if conf.safePost and not conf.safeUrl:

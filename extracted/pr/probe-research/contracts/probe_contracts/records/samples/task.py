@@ -19,6 +19,7 @@ from pydantic import (
     field_validator,
 )
 
+from ...text import keep_text_end
 from ..records import Record
 from .provenance import Sha256
 
@@ -103,10 +104,9 @@ Scenario = Annotated[dict[str, ScenarioValue], BeforeValidator(validate_scenario
 
 
 def check_inline_text(value: str) -> str:
-    """Text a row holds inline: at most 64 KiB of UTF-8, else the producer sends a blob."""
-    if len(value.encode("utf-8")) > MAX_INLINE_TEXT_BYTES:
-        raise ValueError("text is over 64 KiB: send it as a blob (BlobRef)")
-    return value
+    """Text a row holds inline: at most 64 KiB of UTF-8 (a producer sends longer as a blob). Cut, never refused
+    (D20): its end, where the answer is, as the SDK keeps it when it cannot spill one."""
+    return keep_text_end(value, MAX_INLINE_TEXT_BYTES)
 
 
 InlineText = Annotated[str, AfterValidator(check_inline_text)]

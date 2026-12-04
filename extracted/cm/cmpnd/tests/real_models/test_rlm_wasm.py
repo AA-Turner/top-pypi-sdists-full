@@ -181,7 +181,7 @@ class Portfolio(dspy.Module):
 
     At module scope, and every detail of the shape below is a constraint `cmpnd.Client.deploy_program`
     imposes rather than a preference — a program is deployed as *reconstructed source*
-    (`cmpnd.packaging.generate_program_source`), and for a user-defined `dspy.Module`
+    (`cmpnd.packaging.generate_program_files`), and for a user-defined `dspy.Module`
     that source is `inspect.getsource(cls)` verbatim plus nothing. So:
 
     - **the rates are a class attribute**, not the module-level constant they would

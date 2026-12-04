@@ -35,7 +35,7 @@ import pytest
 from jcodemunch_mcp.parser.context.git_blame import GitBlameProvider
 from jcodemunch_mcp.tools import get_hotspots as hot
 from jcodemunch_mcp.tools import winnow_symbols as win
-from jcodemunch_mcp.tools._git_history import _CACHE as _HISTORY_CACHE
+from jcodemunch_mcp.tools._git_history import GitHistoryQueryError
 from jcodemunch_mcp.tools.get_changed_symbols import get_changed_symbols
 from jcodemunch_mcp.tools.get_delivery_metrics import get_delivery_metrics
 from jcodemunch_mcp.tools.index_folder import index_folder
@@ -72,13 +72,6 @@ def _mono(root: Path, edits: int = 4) -> Path:
         _git(["add", "-A"], root)
         _git(["commit", "-q", "-m", f"edit {i}"], root, when=now - timedelta(days=10 - i))
     return pkg
-
-
-@pytest.fixture(autouse=True)
-def _clear_history_memo():
-    _HISTORY_CACHE.clear()
-    yield
-    _HISTORY_CACHE.clear()
 
 
 @pytest.mark.parametrize("reader", [hot._get_file_churn, win._get_file_churn], ids=["get_hotspots", "winnow_symbols"])
@@ -148,7 +141,8 @@ def test_a_failing_git_is_logged(tmp_path, reader, caplog, monkeypatch):
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     missing = tmp_path / "gone"
     with caplog.at_level(logging.DEBUG):
-        assert reader(str(missing), 90) == {}
+        with pytest.raises(GitHistoryQueryError):
+            reader(str(missing), 90)
     warned = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("churn unavailable" in m for m in warned), [r.getMessage() for r in caplog.records]
 

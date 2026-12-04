@@ -8,10 +8,13 @@ from ..types.rollouts_list_bad_request_response import (
     RolloutsListBadRequestResponse_adapter,
 )
 from ..types import (
+    BadGatewayEncoded,
     BadRequestEncoded,
     CancelTrialRequest,
     ConflictEncoded,
     ForbiddenEncoded,
+    GatewayTimeoutEncoded,
+    GoneEncoded,
     InternalServerErrorEncoded,
     NotFoundEncoded,
     RetryRolloutResponse,
@@ -35,6 +38,8 @@ from ..types import (
     RolloutsListRequestSort,
     RolloutsListRequestTerminal,
     RunState,
+    ServiceUnavailableEncoded,
+    TooManyRequestsEncoded,
     TrialFilterValuesResponse,
     TrialOptionsResponse,
     TrialPage,
@@ -196,7 +201,11 @@ class RolloutsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("GET")
         )
@@ -389,7 +398,11 @@ class RolloutsClient(BaseService):
                     .add_error(401, UnauthorizedEncoded)
                     .add_error(403, ForbiddenEncoded)
                     .add_error(404, NotFoundEncoded)
+                    .add_error(429, TooManyRequestsEncoded)
                     .add_error(500, InternalServerErrorEncoded)
+                    .add_error(502, BadGatewayEncoded)
+                    .add_error(503, ServiceUnavailableEncoded)
+                    .add_error(504, GatewayTimeoutEncoded)
                     .serialize()
                     .set_method("GET")
                 )
@@ -579,7 +592,11 @@ class RolloutsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("GET")
         )
@@ -758,7 +775,11 @@ class RolloutsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("GET")
         )
@@ -814,7 +835,11 @@ class RolloutsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("POST")
         )
@@ -872,7 +897,11 @@ class RolloutsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("POST")
         )
@@ -939,7 +968,11 @@ class RolloutsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("POST")
             .set_body(request_body)
@@ -996,7 +1029,12 @@ class RolloutsClient(BaseService):
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
+            .add_error(410, GoneEncoded)
+            .add_error(429, TooManyRequestsEncoded)
             .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
             .serialize()
             .set_method("POST")
         )

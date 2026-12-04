@@ -395,8 +395,9 @@ class Deployment(Entity):
         """Save this deployment's download and return where it landed.
 
         Unpacks into ``directory`` (default: the deployment id), or writes the ZIP to
-        ``zip``. The download runs with DSPy alone: its source, program.json, main.py,
-        .env.example, requirements.txt and README.md.
+        ``zip``. The download runs outside cmpnd: its source as deployed, program.json,
+        main.py, .env.example, requirements.txt, README.md, and mcp_servers.json for a
+        program with MCP tools.
         """
         return str(commands.top.download_deployment(self._client, self.id, directory, zip))
 

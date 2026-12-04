@@ -33,10 +33,16 @@ from dlthub_sdk.domain.caller import Caller, OrganizationMembership
 from dlthub_sdk.domain.configurations import Configuration, Configurations
 from dlthub_sdk.domain.dataplanes import Dataplane, Dataplanes
 from dlthub_sdk.domain.deployments import Deployment, Deployments
+from dlthub_sdk.domain.external_job_runs import (
+    ExternalJobRun,
+    ExternalJobRuns,
+    ExternalRunEnd,
+)
 from dlthub_sdk.domain.files import FileEntry
 from dlthub_sdk.domain.job_runs import (
     CancelledRun,
     CancelReport,
+    ExternalRunDetails,
     JobResult,
     JobResultTrace,
     JobRun,
@@ -228,6 +234,10 @@ __all__ = [
     "Deployment",
     "Deployments",
     "DlthubError",
+    "ExternalJobRun",
+    "ExternalJobRuns",
+    "ExternalRunDetails",
+    "ExternalRunEnd",
     "FieldError",
     "FileEntry",
     "InvalidResponse",

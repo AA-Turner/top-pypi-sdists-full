@@ -49,6 +49,7 @@ class TestResourceListDataPlane(unittest.TestCase):
                         capabilities = arthur_client.api_bindings.models.data_plane_capabilities.DataPlaneCapabilities(
                             gen_ai_enabled = True, 
                             discovery_source_test = True, 
+                            onboarding_analysis = True, 
                             agent_task_sync = True, ), )
                     ],
                 pagination = arthur_client.api_bindings.models.pagination.Pagination(
@@ -73,6 +74,7 @@ class TestResourceListDataPlane(unittest.TestCase):
                         capabilities = arthur_client.api_bindings.models.data_plane_capabilities.DataPlaneCapabilities(
                             gen_ai_enabled = True, 
                             discovery_source_test = True, 
+                            onboarding_analysis = True, 
                             agent_task_sync = True, ), )
                     ],
                 pagination = arthur_client.api_bindings.models.pagination.Pagination(

@@ -24,6 +24,7 @@ __all__ = [
     'TwingateKubernetesResourceAccessGroup',
     'TwingateKubernetesResourceAccessGroupAccessPolicy',
     'TwingateKubernetesResourceAccessPolicy',
+    'TwingateKubernetesResourceAccessService',
     'TwingateResourceAccessGroup',
     'TwingateResourceAccessGroupAccessPolicy',
     'TwingateResourceAccessPolicy',
@@ -34,11 +35,13 @@ __all__ = [
     'TwingateSSHResourceAccessGroup',
     'TwingateSSHResourceAccessGroupAccessPolicy',
     'TwingateSSHResourceAccessPolicy',
+    'TwingateSSHResourceAccessService',
     'TwingateSSHResourceDownstream',
     'TwingateSSHResourceUpstream',
     'TwingateWebAppResourceAccessGroup',
     'TwingateWebAppResourceAccessGroupAccessPolicy',
     'TwingateWebAppResourceAccessPolicy',
+    'TwingateWebAppResourceAccessService',
     'TwingateWebAppResourceDownstream',
     'TwingateWebAppResourceUpstream',
     'GetTwingateConnectorsConnectorResult',
@@ -702,6 +705,42 @@ class TwingateKubernetesResourceAccessPolicy(dict):
 
 
 @pulumi.output_type
+class TwingateKubernetesResourceAccessService(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "serviceAccountId":
+            suggest = "service_account_id"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in TwingateKubernetesResourceAccessService. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        TwingateKubernetesResourceAccessService.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        TwingateKubernetesResourceAccessService.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 service_account_id: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str service_account_id: The ID of the service account that should have access to this Resource.
+        """
+        if service_account_id is not None:
+            pulumi.set(__self__, "service_account_id", service_account_id)
+
+    @_builtins.property
+    @pulumi.getter(name="serviceAccountId")
+    def service_account_id(self) -> Optional[_builtins.str]:
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+        return pulumi.get(self, "service_account_id")
+
+
+@pulumi.output_type
 class TwingateResourceAccessGroup(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -1220,6 +1259,42 @@ class TwingateSSHResourceAccessPolicy(dict):
 
 
 @pulumi.output_type
+class TwingateSSHResourceAccessService(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "serviceAccountId":
+            suggest = "service_account_id"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in TwingateSSHResourceAccessService. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        TwingateSSHResourceAccessService.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        TwingateSSHResourceAccessService.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 service_account_id: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str service_account_id: The ID of the service account that should have access to this Resource.
+        """
+        if service_account_id is not None:
+            pulumi.set(__self__, "service_account_id", service_account_id)
+
+    @_builtins.property
+    @pulumi.getter(name="serviceAccountId")
+    def service_account_id(self) -> Optional[_builtins.str]:
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+        return pulumi.get(self, "service_account_id")
+
+
+@pulumi.output_type
 class TwingateSSHResourceDownstream(dict):
     def __init__(__self__, *,
                  port: Optional[_builtins.int] = None):
@@ -1442,6 +1517,42 @@ class TwingateWebAppResourceAccessPolicy(dict):
 
 
 @pulumi.output_type
+class TwingateWebAppResourceAccessService(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "serviceAccountId":
+            suggest = "service_account_id"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in TwingateWebAppResourceAccessService. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        TwingateWebAppResourceAccessService.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        TwingateWebAppResourceAccessService.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 service_account_id: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str service_account_id: The ID of the service account that should have access to this Resource.
+        """
+        if service_account_id is not None:
+            pulumi.set(__self__, "service_account_id", service_account_id)
+
+    @_builtins.property
+    @pulumi.getter(name="serviceAccountId")
+    def service_account_id(self) -> Optional[_builtins.str]:
+        """
+        The ID of the service account that should have access to this Resource.
+        """
+        return pulumi.get(self, "service_account_id")
+
+
+@pulumi.output_type
 class TwingateWebAppResourceDownstream(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -1512,7 +1623,7 @@ class TwingateWebAppResourceUpstream(dict):
                  tls_mode: Optional[_builtins.str] = None):
         """
         :param _builtins.int port: The port number. Must be between 1 and 65535 inclusive.
-        :param _builtins.str tls_mode: How the Gateway verifies TLS on the upstream connection. One of "VERIFY*FULL", "VERIFY*CA", "INSECURE" or "NONE". Defaults to "NONE".
+        :param _builtins.str tls_mode: How the Gateway verifies TLS on the upstream connection. One of "VERIFY_FULL", "VERIFY_CA", "INSECURE" or "NONE". Defaults to "NONE".
         """
         pulumi.set(__self__, "port", port)
         if tls_mode is not None:
@@ -1530,7 +1641,7 @@ class TwingateWebAppResourceUpstream(dict):
     @pulumi.getter(name="tlsMode")
     def tls_mode(self) -> Optional[_builtins.str]:
         """
-        How the Gateway verifies TLS on the upstream connection. One of "VERIFY*FULL", "VERIFY*CA", "INSECURE" or "NONE". Defaults to "NONE".
+        How the Gateway verifies TLS on the upstream connection. One of "VERIFY_FULL", "VERIFY_CA", "INSECURE" or "NONE". Defaults to "NONE".
         """
         return pulumi.get(self, "tls_mode")
 
@@ -1989,7 +2100,7 @@ class GetTwingateRemoteNetworksRemoteNetworkResult(dict):
                  name: Optional[_builtins.str] = None):
         """
         :param _builtins.str id: The ID of the Remote Network.
-        :param _builtins.str location: The location of the Remote Network. Must be one of the following: AWS, AZURE, GOOGLE*CLOUD, ON*PREMISE, OTHER.
+        :param _builtins.str location: The location of the Remote Network. Must be one of the following: AWS, AZURE, GOOGLE_CLOUD, ON_PREMISE, OTHER.
         :param _builtins.str type: The type of the Remote Network. Must be one of the following: REGULAR, EXIT.
         :param _builtins.str name: The name of the Remote Network.
         """
@@ -2011,7 +2122,7 @@ class GetTwingateRemoteNetworksRemoteNetworkResult(dict):
     @pulumi.getter
     def location(self) -> _builtins.str:
         """
-        The location of the Remote Network. Must be one of the following: AWS, AZURE, GOOGLE*CLOUD, ON*PREMISE, OTHER.
+        The location of the Remote Network. Must be one of the following: AWS, AZURE, GOOGLE_CLOUD, ON_PREMISE, OTHER.
         """
         return pulumi.get(self, "location")
 
@@ -2336,7 +2447,7 @@ class GetTwingateServiceAccountsServiceAccountResult(dict):
                  resource_ids: Sequence[_builtins.str]):
         """
         :param _builtins.str id: ID of the Service Account resource
-        :param Sequence[_builtins.str] key_ids: List of twingate*service*account_key IDs that are assigned to the Service Account.
+        :param Sequence[_builtins.str] key_ids: List of twingate_service_account_key IDs that are assigned to the Service Account.
         :param _builtins.str name: Name of the Service Account
         :param Sequence[_builtins.str] resource_ids: List of TwingateResource IDs that the Service Account is assigned to.
         """
@@ -2357,7 +2468,7 @@ class GetTwingateServiceAccountsServiceAccountResult(dict):
     @pulumi.getter(name="keyIds")
     def key_ids(self) -> Sequence[_builtins.str]:
         """
-        List of twingate*service*account_key IDs that are assigned to the Service Account.
+        List of twingate_service_account_key IDs that are assigned to the Service Account.
         """
         return pulumi.get(self, "key_ids")
 

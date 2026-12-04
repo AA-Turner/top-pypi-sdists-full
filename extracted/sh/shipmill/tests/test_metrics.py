@@ -694,7 +694,7 @@ def test_s066_6_comments_are_paged_only_until_the_first_agent_comment(mx: Module
 
 def test_s066_6_metrics_reads_nothing_but_github_through_gh(mx: ModuleType) -> None:
     source = SCRIPT.read_text()
-    assert source.count("subprocess.run(") == 1
+    assert source.count("subprocess.run(") == 0 and source.count("gh_call.run(") == 1  # gh_call.py runs it (#2117)
     assert 'cmd = ["gh", "api", "graphql"' in source
     for other in ("open(", "os.environ", "getenv", "urllib", "http.client", "socket", "pathlib", "read_text"):
         assert other not in source, other
@@ -1196,6 +1196,39 @@ def test_s109_6_people_counts_each_deciders_prs_and_only_the_json_names_them(mx:
     assert "Carol-z" in mx.render("o/r", 30, w, found, "json")
 
 
+def test_s109_pulls_lists_each_decided_merge_by_number_with_its_sha_and_both_reads(mx: ModuleType) -> None:
+    """#1875: the JSON names the decided merges it counted, so a checker can compare them with GitHub"""
+    bob = (approved("bob"),)
+    no_sha = pull(4, day(1))
+    no_sha["mergeCommit"] = None
+    d = data(
+        mx,
+        pulls=[pull(9, day(1), merge="c9"), no_sha, pull(7, day(1), merge="c7"), pull(2, day(1), merge="c2")],
+        decisions={
+            9: decision(mx, bob, merge=merge_commit("bob", "bob", message=f"Fix\n\n{BOT_TRAILER}")),  # both
+            4: decision(mx, bob, merge=merge_commit("alice", "bob")),  # credited, no merge commit read
+            7: decision(mx),  # no decider: not listed
+            2: decision(mx, bob, merge=merge_commit("alice", "alice")),  # neither
+        },
+    )
+    w = window(mx)
+    found = mx.measures(d, w)
+    pulls = [
+        {"number": 2, "sha": "c2", "credited": False, "written_as_decider": False},
+        {"number": 4, "sha": None, "credited": True, "written_as_decider": False},
+        {"number": 9, "sha": "c9", "credited": True, "written_as_decider": True},
+    ]
+    measured = {m["measure"]: m for m in json.loads(mx.render("o/r", 30, w, found, "json"))["measures"]}
+    for name in DECIDED:
+        assert measured[name]["pulls"] == pulls, name
+        assert (measured[name]["merges"], measured[name]["decided"]) == (4, 3), name
+    for form in ("table", "markdown"):
+        text = mx.render("o/r", 30, w, found, form)
+        assert "pulls" not in text and "c9" not in text, form
+    empty = json.loads(mx.render("o/r", 30, w, mx.measures(decided_data(mx, decision(mx)), w), "json"))
+    assert [m["pulls"] for m in empty["measures"] if m["measure"] in DECIDED] == [[], []]
+
+
 def test_s109_7_the_records_are_read_only_for_prs_merged_in_the_window(mx: ModuleType) -> None:
     gh = DecidedForge(mx)
     mx.fetch("o/r", window(mx), frozenset(), "incident", "release-blocker", run=gh, decided=True)
@@ -1220,7 +1253,7 @@ def test_s109_7_the_records_are_read_only_for_prs_merged_in_the_window(mx: Modul
 # proves: S-109-7
 def test_metrics_reads_github_only_through_gh_and_its_run_reads_the_deciders(mx: ModuleType) -> None:
     source = SCRIPT.read_text()
-    assert source.count("subprocess.run(") == 1
+    assert source.count("subprocess.run(") == 0 and source.count("gh_call.run(") == 1  # gh_call.py runs it (#2117)
     assert 'cmd = ["gh", "api", "graphql"' in source
     assert source.count("decided=True)") == 1  # main's fetch
 

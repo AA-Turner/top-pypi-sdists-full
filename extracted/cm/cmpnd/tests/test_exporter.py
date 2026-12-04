@@ -1036,6 +1036,43 @@ def test_data_send_does_not_retry_permanent_error(status: int):
         assert exporter._dropped_count == 0
 
 
+def test_data_send_resends_a_body_the_connection_cut_short():
+    """Serve answers a body the connection cut short with 400 body_incomplete and
+    the retry signal, so the exporter sends it again."""
+    cut_short = (
+        400,
+        {"error": "unexpected EOF", "error_code": "body_incomplete", "retryable": True, "retry_after": 1},
+        {"Retry-After": "1"},
+    )
+    capture = ContractCapture([cut_short, _OK_ANSWER])
+    exporter = _make_seq_exporter(capture)
+    waited = _stub_retry_wait(exporter)
+
+    exporter._flush_batch([_item("trace", _make_trace())])
+
+    assert len(capture.requests) == 2
+    assert waited == [1.0]
+    assert exporter._error_count == 0
+    assert exporter._dropped_count == 0
+
+
+@pytest.mark.parametrize(
+    "status,code",
+    [(413, "body_too_large"), (400, "body_undecodable"), (400, "body_incomplete")],
+)
+def test_data_send_rejects_a_body_refusal_without_the_signal(status: int, code: str):
+    """A body over the limit, one that does not decode, and one serve could not
+    read for another reason send no retry signal, so each is a rejection."""
+    capture = ContractCapture([(status, {"error": "refused", "error_code": code}, {})])
+    exporter = _make_seq_exporter(capture)
+
+    exporter._flush_batch([_item("trace", _make_trace())])
+
+    assert len(capture.requests) == 1
+    assert exporter.health().dropped_by_reason == {"rejected": 1}
+    assert exporter._error_count == 0
+
+
 def test_data_send_does_not_retry_429_still_dropped():
     """A 429 is backpressure — recorded as dropped, once, not retried."""
     capture = SequenceCapture([429])

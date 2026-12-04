@@ -11,6 +11,9 @@ class GroupsApiMock:
         self.mock_delete_group_member = MagicMock()
         self.mock_get_group = MagicMock()
         self.mock_list_groups = MagicMock()
+        self.mock_patch_group = MagicMock()
+        self.mock_patch_group_merge = MagicMock()
+        self.mock_patch_group_json = MagicMock()
         self.mock_replace_group = MagicMock()
 
     def add_group_member(self, *args, **kwargs):
@@ -60,6 +63,24 @@ class GroupsApiMock:
         This method mocks the original api GroupsApi.list_groups with MagicMock.
         """
         return self.mock_list_groups(self, *args, **kwargs)
+
+    def patch_group(self, *args, **kwargs):
+        """
+        This method mocks the original api GroupsApi.patch_group with MagicMock.
+        """
+        return self.mock_patch_group(self, *args, **kwargs)
+
+    def patch_group_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api GroupsApi.patch_group_merge with MagicMock.
+        """
+        return self.mock_patch_group_merge(self, *args, **kwargs)
+
+    def patch_group_json(self, *args, **kwargs):
+        """
+        This method mocks the original api GroupsApi.patch_group_json with MagicMock.
+        """
+        return self.mock_patch_group_json(self, *args, **kwargs)
 
     def replace_group(self, *args, **kwargs):
         """

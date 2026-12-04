@@ -36,8 +36,8 @@ from dreamscale.robot import RobotObservation
 
 from .yam_end_effector import (
     I2rtKinematics,
+    JointExecutionPolicy,
     YamEndEffectorAdapter,
-    _JointExecutionPolicy,
     pose_from_6d,
     pose_to_6d,
 )
@@ -176,7 +176,7 @@ class VerneYamObservation(RobotObservation):
         }))
 
 
-class _VerneJointPolicy(_JointExecutionPolicy):
+class _VerneJointPolicy(JointExecutionPolicy):
     """The YAM pose executor's session wrapper: Verne's 21-value rows (rotation rows, then
     progress) become the executor's 20-value rows (rotation columns) before IK."""
 
@@ -304,7 +304,7 @@ class VerneYamAdapter:
             wrapped.bind_limits()
         return wrapped
 
-    # The executor's own hooks the joint policy calls through (``_JointExecutionPolicy``).
+    # The executor's own hooks the joint policy calls through (``JointExecutionPolicy``).
     def __getattr__(self, name):
         return getattr(self.pose, name)
 

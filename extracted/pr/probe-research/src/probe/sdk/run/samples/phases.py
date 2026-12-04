@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from ...routes import WriteOp, path_for
+
 #: The span type phases are stored as.
 PHASE_SPAN_TYPE = "phase"
 #: Spans per POST: the server's cap (`MAX_SPANS_PER_REQUEST`).
@@ -74,3 +76,15 @@ def build_phase_spans(
             }
         )
     return spans
+
+
+def send_phase_spans(run: Any, step: int, phases: list) -> None:
+    """POST ``step``'s phases as `phase` spans, `SPANS_MAX` per request, without waiting."""
+    from ..metrics.spans import _span_id_for
+
+    spans = build_phase_spans(
+        step, phases, epoch=run.write_epoch or 1, make_id=lambda key: _span_id_for(run.id, "phase", key)
+    )
+    for start in range(0, len(spans), SPANS_MAX):
+        body = run._stamp_writer({"spans": spans[start:start + SPANS_MAX]})
+        run._client.write("POST", path_for(WriteOp.SPANS, run.id), body, strict=False, blocking=False)

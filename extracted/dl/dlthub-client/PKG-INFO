@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: dlthub-client
-Version: 0.33.1
+Version: 0.33.2
 Summary: dltHub Runtime client: the dlthub CLI commands, MCP tools and the dlthub_sdk Python SDK
 Project-URL: Homepage, https://dlthub.com
 Project-URL: Documentation, https://dlthub.com/docs/hub/introduction

@@ -63,6 +63,18 @@ def _close_reserve(timeout: float) -> float:
     return min(_CLOSE_RESERVE_SECONDS, 0.25 * timeout)
 
 
+#: D28: the longest a close waits for the worker when its outbox is on a throwaway disk and no limit of
+#: the caller's own caps the wait (an explicit `flush_timeout` or `PROBE_FINISH_TIMEOUT_SEC` wins). The
+#: wait still ends sooner once nothing moves (the waiter's outage and stall rules); then the close is
+#: sent directly, marking what goes with the machine (`_close_preempted_directly`).
+THROWAWAY_WAIT_SECONDS = 1800.0
+
+#: The most a throwaway disk's direct close (`_settle_wait`) may take outside a SIGTERM: its own sync write.
+_DIRECT_CLOSE_SECONDS = 30.0
+#: ...after a limit already spent (`flush_timeout=0`: a Ray trial's close, SIGKILLed 200 ms after Ray's SIGTERM, whose
+#: exit kick waits for this close): what is left of that 200 ms. A close cut off here stays queued and is counted lost.
+_SPENT_LIMIT_DIRECT_CLOSE_SECONDS = 0.15
+
 #: The one read after a waited close: the run row (bounded, never part of the wait).
 _ROW_READ_SECONDS = 10.0
 
@@ -258,26 +270,38 @@ class CloseDrainMixin:
             self._client.journal.run_ops(self.id).get_refused()
             + self._client.journal.run_ops_elsewhere(self.id).get_refused(),
             set_aside=queued.set_aside,
+            deadline=deadline,
         )
         # Best-effort writes count while in line (the exit span lands before the close): waited for,
         # never a reason to raise (one that fails is set aside at once). Refused, set-aside or held
         # writes send the close through the waiter too, so the outcome says what is missing.
         left = queued.pending + queued.held + queued.best_effort + len(stuck)
+        # A limit already spent (`flush_timeout=0`: a Ray trial's close, killed 200 ms later) only queues; on a
+        # throwaway disk its direct close gets a sliver (`_SPENT_LIMIT_DIRECT_CLOSE_SECONDS`), so the queued close
+        # skips its draining beat too. Not a SIGTERM's: its wait ends at the drain deadline, and the close's reserve
+        # past it is kept for that direct close (plan D9).
+        from ..launch import preempt
+
+        queue_only = preempt.ending() is None and wait_limit is not None and wait_limit <= time.monotonic()
+        lost_with = self._get_lost_with_machine() if wait else None
         if not verdict_sent and not (left or queued.failed or queued.set_aside):
             row = self._close_now(status, summary, accounting, should_warn, deadline)
             if row is not None:
                 return row
         elif not verdict_sent:
-            unrecorded = self._queue_close(status, summary, accounting, left, deferred=not wait)
+            sliver = queue_only and left and lost_with
+            unrecorded = self._queue_close(status, summary, accounting, left, deferred=not wait, should_beat=not sliver)
             if unrecorded is not None:
                 return self._close_unrecorded(unrecorded, wait=wait)
         if not wait:
             return self._hand_close_to_worker(left)
+        if wait_limit is None and lost_with is not None:
+            wait_limit = time.monotonic() + THROWAWAY_WAIT_SECONDS  # D28: the queue dies with this machine
         # Plan D21: the key passed in code goes to the service again, before the wait needs it.
         self._client._hand_key_to_service()
         return self._settle_wait(
             self._wait_for_worker(wait_limit), status, summary, accounting, should_warn, verdict_sent,
-            wait_limit=wait_limit,
+            wait_limit=wait_limit, queue_only=queue_only,
         )
 
     def _close_now(self, status, summary, accounting, should_warn, deadline):
@@ -313,9 +337,9 @@ class CloseDrainMixin:
                 self._check_stored_data(fresh)
         return result
 
-    def _queue_close(self, status, summary, accounting, left: int, *, deferred: bool):
+    def _queue_close(self, status, summary, accounting, left: int, *, deferred: bool, should_beat: bool = True):
         """The close, queued behind the run's writes (FIFO). Returns a report only when the
-        outbox could not take it."""
+        outbox could not take it. ``should_beat=False``: no draining beat after it (a spent limit's sliver)."""
         from ..launch import daemon_channel
 
         if not getattr(self, "_sends_terminal_status", True) and not self._leased():
@@ -323,7 +347,7 @@ class CloseDrainMixin:
             return None
         daemon_channel.run_ended(self.id, status)
         report = self._queue_terminal_op(
-            status, summary, left, _now(), None, accounting=accounting, deferred=deferred
+            status, summary, left, _now(), None, accounting=accounting, deferred=deferred, should_beat=should_beat
         )
         return report if report.get("close_unrecorded") else None
 
@@ -359,9 +383,15 @@ class CloseDrainMixin:
             min_epoch=self.write_epoch,
         ).wait()
 
-    def _settle_wait(self, result, status, summary, accounting, should_warn, verdict_sent, *, wait_limit=None):
-        """The outcomes table: the row, a queued report (stopped waiting), or `DeliveryIncomplete`."""
+    def _settle_wait(
+        self, result, status, summary, accounting, should_warn, verdict_sent, *, wait_limit=None, queue_only=False,
+    ):
+        """The outcomes table: the row, a queued report (stopped waiting), or `DeliveryIncomplete`. Writes still
+        queued on a throwaway disk, whatever ended the wait, go with the machine: the close is sent directly,
+        marking them (D28); within a sliver when the caller's limit left no time at all (``queue_only``)."""
         from ...delivery.outbox.waiter import DeliveryIncomplete, WaitOutcome, get_recovery_server
+        from ...delivery.transport.deadlines import deadline_scope
+        from ..launch import preempt
 
         self.stop_heartbeat()  # R6: the beat ends with the wait
         if result.is_delivered:
@@ -370,7 +400,9 @@ class CloseDrainMixin:
                 self._warn_if_capture_incomplete()
             self._warn_unrecoverable(accounting, recorded=True)
             return self._check_stored_data(self._read_row_after_delivery(), wait_limit=wait_limit)
-        if self._leased():
+        left = result.pending + result.held
+        lost_with = None if verdict_sent or not left else self._get_lost_with_machine()
+        if self._leased() and not (queue_only and lost_with):  # a spent limit's sliver goes to the close itself
             self._draining_beat()  # the worker keeps sending: the lease stays live meanwhile
         self._release_run_lock()
         if result.outcome == WaitOutcome.NO_SENDER and not self._client._was_key_handed():
@@ -378,15 +410,21 @@ class CloseDrainMixin:
             result.outcome = WaitOutcome.KEY_NOT_HANDED
             result.outbox = str(self._client.journal.outbox_root)
             result.server = get_recovery_server(self._client.settings.base_url)
+        if lost_with is not None:
+            # The queued close (a lease's release) is one of them: what is lost is the rest, the run's data.
+            terminal = self._latest_terminal_patch()
+            lost = max(0, left - int(terminal is not None and terminal[0] == "pending"))
+            ending = preempt.ending()
+            # Bounded like any close's terminal write: past an explicit limit it may not hold the job for minutes, and
+            # past a spent one only for what is left of Ray's kill (PR16: it only queued, and died with the disk).
+            budget = _SPENT_LIMIT_DIRECT_CLOSE_SECONDS if queue_only else _DIRECT_CLOSE_SECONDS
+            with deadline_scope(ending.deadline if ending is not None else time.monotonic() + budget):
+                return self._close_preempted_directly(status, summary, lost, result.delivered, accounting, lost_with)
         if result.is_still_sending:
-            lost_with = None if verdict_sent else self._preempted_outbox_goes_with_machine()
-            if lost_with is not None:
-                return self._close_preempted_directly(
-                    status, summary, result.pending, result.delivered, accounting, lost_with
-                )
             _diagnostics.warn(
                 f"probe: run {self.id}: stopped waiting with {result.pending} write(s) still queued; "
-                "the background worker keeps sending them, then the run closes. See `probe outbox status`.",
+                "the background worker keeps sending them, then the run closes; where no Probe service runs, "
+                "`probe outbox drain` sends them. See `probe outbox status`.",
                 stacklevel=5,
             )
             return {"finish_queued": True, "delivered": result.delivered, "remaining": result.pending}

@@ -21,7 +21,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["Padding", "Span", "compute_cuts", "edited_ms", "kept_ranges", "map_to_output", "padding_from"]
+__all__ = ["Padding", "Span", "compute_cuts", "edited_ms", "kept_ranges", "map_to_output", "padding_from",
+           "sequence_spans"]
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,41 @@ def kept_ranges(cuts: list[Span], duration_ms: int) -> list[Span]:
         pos = max(pos, span.end_ms)
     if pos < duration_ms:
         out.append(Span(pos, int(duration_ms)))
+    return out
+
+
+def sequence_spans(kept: list[Span], sequence: list[list[int]] | None, words: list[dict[str, Any]],
+                   duration_ms: int) -> list[Span]:
+    """The kept ranges in OUTPUT order (VID1-15 spec 4).
+
+    ``kept`` is in recording order. With no ``sequence`` it is returned as it
+    is. Otherwise each passage ``[a, b]`` becomes a stretch of the recording,
+    from the start of word ``a`` (0 for the first word) to the start of word
+    ``b + 1`` (the end for the last word), each edge placed in the MIDDLE of
+    the pause between the two words, so no passage starts or ends inside a
+    word even after the render rounds to whole frames; the kept ranges are cut at those stretch edges and listed passage
+    by passage. Every mapping that walks the list in order (``to_output``,
+    ``map_to_output``, the captions) then gives output times in the new order.
+    """
+    if not sequence or not words:
+        return list(kept)
+    n = len(words)
+
+    def edge(i: int) -> int:
+        if i <= 0:
+            return 0
+        if i >= n:
+            return int(duration_ms)
+        gap_start, gap_end = int(words[i - 1]["end_ms"]), int(words[i]["start_ms"])
+        return (gap_start + gap_end) // 2 if gap_end > gap_start else gap_end
+
+    out: list[Span] = []
+    for a, b in sequence:
+        lo, hi = edge(int(a)), edge(int(b) + 1)
+        for span in kept:
+            s, e = max(span.start_ms, lo), min(span.end_ms, hi)
+            if e > s:
+                out.append(Span(s, e, span.cut_ids))
     return out
 
 

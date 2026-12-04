@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-balancer
-Version: 0.7.13
+Version: 0.7.14
 Summary: Utilities for tracking hosts and ports and load balancing DAGs
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-balancer
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-balancer
@@ -27,7 +27,7 @@ Requires-Dist: apache-airflow<3,>=2.8; extra == 'airflow'
 Provides-Extra: airflow3
 Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow3'
 Requires-Dist: apache-airflow-providers-standard; extra == 'airflow3'
-Requires-Dist: apache-airflow<3.4,>=3; extra == 'airflow3'
+Requires-Dist: apache-airflow<3.5,>=3; extra == 'airflow3'
 Provides-Extra: develop
 Requires-Dist: build; extra == 'develop'
 Requires-Dist: bump-my-version; extra == 'develop'

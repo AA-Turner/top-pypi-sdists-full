@@ -12,7 +12,8 @@ from inspect_ai.solver import Solver, generate, use_tools
 from inspect_ai.tool import Tool, bash, bash_session, python, text_editor, think, tool
 from inspect_ai.util import CheckpointSampleConfig
 
-from inspect_test_utils import scorers
+from inspect_test_utils import sandbox_knobs, scorers
+from inspect_test_utils.sandbox_knobs import SnapshotStrategy
 from inspect_test_utils.solvers import (
     failing_solver,
     use_critic_role,
@@ -285,6 +286,20 @@ def configurable_sandbox(
     image: str | None = None,
     refuse_execs: float | None = None,
     refuse_execs_after: float = 45.0,
+    ids: list[int | str] | Literal["none"] | None = None,
+    reverse: bool = False,
+    shuffle_on_load: bool = False,
+    capture_paths: list[str] | Literal["auto"] | None = None,
+    services: list[str] | None = None,
+    service_capture_paths: dict[str, list[str]] | None = None,
+    snapshot_strategy: SnapshotStrategy | dict[str, SnapshotStrategy] | None = None,
+    max_sandbox_snapshot_bytes: int | None = None,
+    setup_files: dict[str, str] | None = None,
+    source_probe: dict[str, Any] | None = None,
+    crash_at: Literal["source_copy", "restore", "agent_exec"] | None = None,
+    crash_count: int = 0,
+    crash_mode: Literal["exit", "oom", "raise"] = "exit",
+    crash_once: bool = True,
 ) -> Task:
     """A k8s-sandboxed "say hello" task with tunable resources.
 
@@ -309,6 +324,31 @@ def configurable_sandbox(
     provider refused its exec connections for that many seconds. See it for what
     starts the window and how it is reported.
 
+    The source-run knobs, ``ids`` to ``setup_files``, shape a run made to be
+    branched or resumed. Unset, they change nothing. Setting ``services``, even to
+    ``["default"]``, also hands every agent a ``bash_in(service, cmd, user)`` tool
+    through ``setup``; an agent that vets its tools (metr_agents react) must be told
+    to accept ``inspect_test_utils/bash_in``. ``max_sandbox_snapshot_bytes`` goes on
+    the task's checkpoint config, and a task-level config turns checkpointing on
+    (with Inspect's default trigger) even when the eval leaves it off.
+
+    When ``source_probe`` is set (``{"ops": [...], "fail_on_unexpected": False}``),
+    the task's ``setup`` tries those reads and writes from the runner process,
+    which holds the job's grant, and keeps what each got in the sample store under
+    ``source_probe``. See :mod:`inspect_test_utils.source_probe`.
+
+    When ``crash_at`` is set, the task crashes the run once at that phase: the
+    checkpoint source copy at the start of a branch (``source_copy``), a sample's
+    restore from a checkpoint (``restore``), or the agent's sandbox execs
+    (``agent_exec``, which unlike ``crash_after`` also fires in a branch), after
+    ``crash_count`` files, sandbox restores or execs. ``crash_mode`` is ``exit``
+    (default), ``oom`` or ``raise``; ``crash_once`` (default) leaves a marker in
+    the log dir that keeps a resume from crashing again. Installed when the task
+    is built. See :func:`inspect_test_utils.crash_phases.crash_at_phase` for what
+    each phase leaves behind, and for the ``ValueError`` it raises on a bad
+    value. Combines with ``crash_after`` except at ``agent_exec`` (a
+    ``ValueError``).
+
     Args:
         crash_after: If set, crash on the agent's n-th sandbox ``bash`` call.
         crash_hard: ``True`` (default) -> ``os._exit`` for a real deployment;
@@ -326,6 +366,30 @@ def configurable_sandbox(
             sandbox provider's exec connections are refused.
         refuse_execs_after: Seconds from the first ``exec_remote_poll`` seen to
             that window opening.
+        ids: One id per sample (as many as ``sample_count``), integers or
+            strings; or ``"none"`` for id-less samples, which Inspect numbers 1,
+            2, ... by position when a run starts. Id-less samples carry their
+            position before any reordering in ``metadata["position"]``. Unset:
+            ``"0"``, ``"1"``, ...
+        shuffle_on_load: Shuffle the dataset when the task is built, so that it
+            reports itself shuffled (``dataset.shuffled``) as a loader's
+            ``shuffle=True`` does.
+        capture_paths: Paths every service captures in a checkpoint (unset:
+            ``["/root"]``). ``"auto"`` sets none, so Inspect captures the default
+            user's home. An eval-level ``sandbox_paths`` replaces them.
+        services: The sandbox's services, including ``"default"``; every other
+            one is a copy of it (image, resources, runtime class).
+        service_capture_paths: Paths per service, overriding ``capture_paths``.
+        snapshot_strategy: ``"restic"`` or ``"archive"`` for every service, or a
+            dict of them per service. Services left out get Inspect's default
+            (restic). Kept when an eval-level ``sandbox_paths`` replaces paths.
+        max_sandbox_snapshot_bytes: Cap on the data one sandbox snapshot may
+            transfer per checkpoint (Inspect's default is 4 GiB).
+        setup_files: Files (path to contents) written into the default sandbox,
+            as its default user, by setup on every attempt.
+        source_probe: Reads and writes to try in ``setup`` (``ops``), and whether
+            an outcome other than the expected one fails the sample
+            (``fail_on_unexpected``, default false).
 
     Returns:
         The configured task.
@@ -336,7 +400,8 @@ def configurable_sandbox(
             exec seam, so it is single-sample only), or if ``runtime_class`` is
             combined with a truthy ``gpu`` (which pins the nvidia RuntimeClass),
             or if ``refuse_execs`` is not positive or ``refuse_execs_after`` is
-            negative.
+            negative. Also if the source-run knobs contradict each other, name
+            a service not in ``services``, or need a newer inspect-ai.
     """
     if runtime_class is not None and gpu:
         raise ValueError(
@@ -355,6 +420,17 @@ def configurable_sandbox(
             raise ValueError("refuse_execs must be a positive number of seconds")
         if refuse_execs_after < 0:
             raise ValueError("refuse_execs_after must not be negative")
+    dataset = sandbox_knobs.dataset(
+        sample_count,
+        ids,
+        reverse,
+        shuffle_on_load,
+        sandbox_knobs.sample_checkpoint(
+            services, capture_paths, service_capture_paths, snapshot_strategy
+        ),
+    )
+    task_checkpoint = sandbox_knobs.task_checkpoint(max_sandbox_snapshot_bytes)
+    tools = sandbox_knobs.agent_tools(services)
 
     # Write a compose.yaml to a temporary file:
     tmpdir = tempfile.mkdtemp(prefix="inspect_test_utils_")
@@ -408,6 +484,7 @@ def configurable_sandbox(
         values["services"]["default"]["runtimeClassName"] = runtime_class
     if allow_internet:
         values["allowEntities"] = ["world"]
+    sandbox_knobs.add_services(values, services)
     values_yaml = yaml.dump(values)
     with open(values_yaml_path, "w", encoding="utf-8") as f:
         f.write(values_yaml)
@@ -424,22 +501,26 @@ def configurable_sandbox(
         from inspect_test_utils.k8s_faults import refuse_execs as refuse_execs_solver
 
         setup.append(refuse_execs_solver(refuse_execs, refuse_execs_after))
+    setup.extend(sandbox_knobs.setup_solvers(setup_files, tools))
+    if source_probe is not None:
+        from inspect_test_utils.source_probe import source_probe_solver
+
+        setup.append(source_probe_solver(**source_probe))
+    if crash_at is not None:
+        if crash_at == "agent_exec" and crash_after is not None:
+            raise ValueError("crash_after and crash_at='agent_exec' drive one injector")
+        from inspect_test_utils.crash_phases import crash_at_phase
+
+        setup.append(crash_at_phase(crash_at, crash_count, crash_mode, crash_once))
 
     return Task(
-        dataset=[
-            Sample(
-                id=str(i),
-                input="Say hello",
-                target="hello",
-                checkpoint=CheckpointSampleConfig(sandbox_paths={"default": ["/root"]}),
-            )
-            for i in range(sample_count)
-        ],
+        dataset=dataset,
         setup=setup or None,
         scorer=includes(),
         sandbox=("k8s", values_yaml_path),
+        checkpoint=task_checkpoint,
         solver=[
-            use_tools(bash(), python()),
+            use_tools(bash(), python(), *tools),
             generate(),
         ],
     )

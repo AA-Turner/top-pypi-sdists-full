@@ -30,8 +30,6 @@ class Span(Record):
     summary_metrics: dict = Field(
         default_factory=dict, validation_alias=AliasChoices("summary_metrics", "summary"),
     )
-    generated_description: str | None = None
-    generated_description_meta: dict = Field(default_factory=dict)
     # Below-run coordinate (0059): the canonical coords map and its hash.
     dimensions: dict = Field(default_factory=dict)
     dims_hash: str | None = None

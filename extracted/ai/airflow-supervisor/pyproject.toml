@@ -12,7 +12,7 @@ authors = [
 description = "Supervisor operators and configuration for long-running tasks"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-version = "1.13.2"
+version = "1.13.3"
 requires-python = ">=3.11"
 keywords = []
 
@@ -67,7 +67,7 @@ airflow = [
     "apache-airflow-providers-standard",
 ]
 airflow3 = [
-    "apache-airflow>=3,<3.4",
+    "apache-airflow>=3,<3.5",
     "apache-airflow-providers-ssh",
     "apache-airflow-providers-standard",
     # SQLAlchemy 2.1 removes ScalarAttributeImpl, used by sqlalchemy-utils.
@@ -84,7 +84,7 @@ Repository = "https://github.com/airflow-laminar/airflow-supervisor"
 Homepage = "https://github.com/airflow-laminar/airflow-supervisor"
 
 [tool.bumpversion]
-current_version = "1.13.2"
+current_version = "1.13.3"
 commit = true
 tag = true
 commit_args = "-s"

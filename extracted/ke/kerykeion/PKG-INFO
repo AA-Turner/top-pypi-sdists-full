@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: kerykeion
-Version: 6.1.0
+Version: 6.1.1
 Summary: A Python library for astrological calculations, including natal charts, houses, planetary aspects, and SVG chart generation.
 Project-URL: Homepage, https://www.kerykeion.net/
 Project-URL: Repository, https://github.com/g-battaglia/kerykeion
@@ -32,7 +32,7 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
 Requires-Python: >=3.12
 Requires-Dist: certifi>=2026.10.18
-Requires-Dist: libephemeris==4.0.0
+Requires-Dist: libephemeris==4.1.0
 Requires-Dist: pydantic>=2.5
 Requires-Dist: requests-cache>=1.2.1
 Requires-Dist: requests>=2.33.0

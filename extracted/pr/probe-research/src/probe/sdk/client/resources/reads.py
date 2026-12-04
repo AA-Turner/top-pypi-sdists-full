@@ -1,5 +1,5 @@
 """ReadsResource (client.reads, typed reads) and ReadsMixin, Client's methods: series, compare,
-search, browse, web, docs, ingest, SQL, events
+search, browse, papers, docs, ingest, SQL, events
 (twins: app/knowledge/search, app/projects/browse, app/knowledge/websearch)."""
 
 from __future__ import annotations
@@ -7,9 +7,7 @@ from ....generated.models import (
     BrowseResponse,
     DocsOut,
     PaperSearchResponse,
-    ReadPageResponse,
     SearchResponse,
-    WebSearchResponse,
 )
 from ..resource import Resource
 from typing import Any
@@ -276,71 +274,39 @@ class ReadsMixin:
         params.update({k: v for k, v in optional.items() if v is not None})
         return self.transport.get("/v1/browse", params=params or None)
 
-    # -- the open web (app/websearch) ---------------------------------------
+    # -- the research literature (app/knowledge/websearch) --------------------
     #
-    # THE ONE FAMILY HERE THAT READS TEXT THIS LAB DID NOT WRITE. Everything
-    # else on this client returns the tenant's own record; these three return
-    # whatever a stranger published on a page they control. The narrowing that
-    # matters happens at the backend boundary (app/websearch/service.py drops
-    # raw HTML, caps page text, and spells `recency` itself rather than passing
-    # a model's string into the upstream query) -- so these methods are thin ON
-    # PURPOSE and must stay that way. A convenience here that widened what may
-    # be sent would be re-opening a door somebody deliberately narrowed.
+    # THE ONE READ HERE OF TEXT THIS LAB DID NOT WRITE. Everything else on this
+    # client returns the tenant's own record; `find_papers` returns abstracts and
+    # passages strangers published. Web search and page reads are NOT here: they
+    # answer only the dashboard assistant (2026-12-03). The narrowing that
+    # matters happens at the backend boundary (app/knowledge/websearch drops
+    # raw HTML and caps passage text) -- so this method is thin ON PURPOSE and
+    # must stay that way. A convenience here that widened what may be sent
+    # would be re-opening a door somebody deliberately narrowed.
     #
     # NOT `idempotent=True`, unlike `search` above, and this is the one place
-    # these three differ from every other POST-for-read on this client. HTTP
+    # it differs from every other POST-for-read on this client. HTTP
     # idempotent is not the same as FREE. `transport._RETRYABLE` is
-    # {502, 503, 504}, which is exactly what `app/websearch/router.py` maps a
+    # {502, 503, 504}, which is exactly what `app/knowledge/websearch/router.py` maps a
     # provider failure onto, so the retry would fire on precisely the wrong
     # cases: a 503 IS "over quota or rate limited, try later" (retrying 200ms
     # later is the one response guaranteed not to help), and a 502 or 504 can
     # follow a Firecrawl call that already completed and was already billed --
     # so the retry buys a second charge for an answer nobody reads. Marking
-    # them idempotent additionally re-enables ReadTimeout retry, which the
+    # it idempotent additionally re-enables ReadTimeout retry, which the
     # transport excludes by default precisely because the request already
     # landed.
     #
     # Connect errors still retry (see `replayable` in transport.py): those never
     # reached the server, so they cost nothing and lose nothing.
     #
-    # Only the arguments the caller SET are sent. The three request models are
-    # `extra="forbid"` but their defaults are the backend's business, and a
+    # Only the arguments the caller SET are sent. The request model is
+    # `extra="forbid"` but its defaults are the backend's business, and a
     # client that echoed its own copy of `limit=5` would pin a value the
     # deployment is entitled to move. The MCP tool layer honours this too --
     # its `limit`/`expand` parameters default to None, not to a mirror of the
     # backend's current default.
-
-    def search_web(
-        self,
-        query: str,
-        *,
-        limit: int | None = None,
-        category: str | None = None,
-        recency: str | None = None,
-        include_domains: list[str] | None = None,
-        exclude_domains: list[str] | None = None,
-        include_content: bool | None = None,
-    ) -> dict:
-        """``POST /v1/web/search`` — web search, via the backend's Firecrawl key.
-
-        Returns ``{query, state, results:[{title,url,snippet,text?}],
-        credits_used}``. ``state`` is ``"empty"`` when the provider answered
-        with nothing, which is an ANSWER and not a failure.
-
-        ``include_domains`` and ``exclude_domains`` are mutually exclusive and
-        the backend 422s on the pair rather than silently dropping one.
-        """
-        body: dict[str, Any] = {"query": query}
-        optional = {
-            "limit": limit,
-            "category": category,
-            "recency": recency,
-            "include_domains": include_domains,
-            "exclude_domains": exclude_domains,
-            "include_content": include_content,
-        }
-        body.update({k: v for k, v in optional.items() if v is not None})
-        return self.transport.post("/v1/web/search", body)
 
     def find_papers(
         self,
@@ -398,15 +364,6 @@ class ReadsMixin:
         if limit is not None:
             params["limit"] = limit
         return self.transport.get("/public/v1/docs", params=params)
-
-    def read_page(self, url: str) -> dict:
-        """``POST /v1/web/read`` — one page as text.
-
-        Returns ``{url, state, title, text, truncated}``. ``truncated`` is
-        load-bearing: long pages are cut to the deployment's per-page ceiling,
-        and a caller that ignores the flag presents a fragment as the document.
-        """
-        return self.transport.post("/v1/web/read", {"url": url})
 
     # -- passive / batch push ----------------------------------------------
     def ingest(
@@ -482,21 +439,6 @@ class ReadsResource(Resource):
             ),
         )
 
-    def search_web(
-        self, query: str, *, limit: int | None = None, category: str | None = None,
-        recency: str | None = None, include_domains: list[str] | None = None,
-        exclude_domains: list[str] | None = None, include_content: bool | None = None,
-    ) -> WebSearchResponse:
-        """`Client.search_web` as a `WebSearchResponse`."""
-        return self._to_model(
-            WebSearchResponse,
-            self._client.search_web(
-                query, limit=limit, category=category, recency=recency,
-                include_domains=include_domains, exclude_domains=exclude_domains,
-                include_content=include_content,
-            ),
-        )
-
     def find_papers(
         self, mode: str, *, query: str | None = None, paper_id: str | None = None,
         limit: int | None = None, authors: str | None = None, categories: str | None = None,
@@ -512,10 +454,6 @@ class ReadsResource(Resource):
                 expand=expand,
             ),
         )
-
-    def read_page(self, url: str) -> ReadPageResponse:
-        """`Client.read_page` as a `ReadPageResponse`."""
-        return self._to_model(ReadPageResponse, self._client.read_page(url))
 
     def get_tree(
         self, *, scope: str | None = None, depth: int | None = None, status: str | None = None,

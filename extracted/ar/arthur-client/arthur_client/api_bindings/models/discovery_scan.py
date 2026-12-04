@@ -34,7 +34,7 @@ class DiscoveryScan(BaseModel):
     engine_id: StrictStr = Field(description="Engine (data plane) the scan was run on.")
     state: DiscoveryScanState = Field(description="Whether every leg of the scan, and every fetch those legs chained, has finished. Completed means what the scan found is in the Platform's agents.")
     triggered_at: datetime = Field(description="When the scan was triggered.")
-    source_statuses: List[DiscoveryScanSourceStatus] = Field(description="One entry per config the scan dispatched, including configs that returned nothing. A config is reported whatever its outcome: two sources contributing nothing is the coverage story, not an error to hide.")
+    source_statuses: List[DiscoveryScanSourceStatus] = Field(description="One entry per config the scan dispatched, including configs that returned nothing. A config is reported whatever its outcome: two sources contributing nothing is the coverage story, not an error to hide. Empty when the engine has no active discovery source, in which case the scan only brings in the agents the engine knows from traces.")
     fetch_statuses: Optional[List[DiscoveryScanFetchStatus]] = Field(default=None, description="One entry per fetch the scan's legs chained so far. Empty while no leg has finished, and always empty for scans run on engines that do not yet tag their fetches with the scan.")
     __properties: ClassVar[List[str]] = ["id", "engine_id", "state", "triggered_at", "source_statuses", "fetch_statuses"]
 

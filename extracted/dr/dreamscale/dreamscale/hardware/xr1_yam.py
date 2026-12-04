@@ -43,8 +43,8 @@ from dreamscale.robot import RobotObservation
 
 from .yam_end_effector import (
     I2rtKinematics,
+    JointExecutionPolicy,
     YamEndEffectorAdapter,
-    _JointExecutionPolicy,
     builtin_end_effector_profile,
 )
 
@@ -145,7 +145,7 @@ class Xr1YamObservation(RobotObservation):
         }))
 
 
-class _Xr1JointPolicy(_JointExecutionPolicy):
+class _Xr1JointPolicy(JointExecutionPolicy):
     """The YAM pose executor's session wrapper, with trained RTC: the committed rows the run
     loop sends are the server's own absolute rows (each chunk keeps its raw
     ``reference_actions``), never the executed joints."""

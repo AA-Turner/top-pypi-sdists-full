@@ -68,18 +68,23 @@ UNITS = {
     "mg": {"one": "Milligramm", "other": "Milligramm", "gender": "neuter"},
     "km": {"one": "Kilometer", "other": "Kilometer", "gender": "masculine"},
     "m": {"one": "Meter", "other": "Meter", "gender": "masculine"},
+    "m²": {"one": "Quadratmeter", "other": "Quadratmeter", "gender": "masculine"},
     "cm": {"one": "Zentimeter", "other": "Zentimeter", "gender": "masculine"},
     "mm": {"one": "Millimeter", "other": "Millimeter", "gender": "masculine"},
     "km/h": {"one": "Kilometer pro Stunde", "other": "Kilometer pro Stunde", "gender": "masculine"},
     "m/s": {"one": "Meter pro Sekunde", "other": "Meter pro Sekunde", "gender": "masculine"},
     "l": {"one": "Liter", "other": "Liter", "gender": "masculine"},
     "ml": {"one": "Milliliter", "other": "Milliliter", "gender": "masculine"},
+    "cl": {"one": "Zentiliter", "other": "Zentiliter", "gender": "masculine"},
+    "dl": {"one": "Deziliter", "other": "Deziliter", "gender": "masculine"},
+    "mg/ml": {"one": "Milligramm pro Milliliter", "other": "Milligramm pro Milliliter", "gender": "neuter"},
     "°C": {"one": "Grad Celsius", "other": "Grad Celsius", "gender": "neuter"},
     "°F": {"one": "Grad Fahrenheit", "other": "Grad Fahrenheit", "gender": "neuter"},
     "MB": {"one": "Megabyte", "other": "Megabyte", "gender": "neuter"},
 }
 """Regelwerk § 102 (1.1): `km/h (= Kilometer pro Stunde)`. Duden, "Grad": "20 Grad Celsius (20 °C)", and the noun
-stays unchanged after a number."""
+stays unchanged after a number. CLDR 49 de units, `area-square-meter`: "{0} Quadratmeter" in both plural
+categories, gender masculine."""
 
 DATA = freeze({
     # The default of `decimal_mark` in "defaults" selects the entry, so a dropped default reads the first one.
@@ -392,6 +397,18 @@ def speak_ordinal(span: Span, context: SpanContext) -> str:
     return SPELLER.ordinal(span.fields["digits"], _ordinal_features(context, gender), context.request)
 
 
+_PAIR_LINKS = frozenset({"und", "oder", "bis"})
+
+
+def _first_of_pair(context: SpanContext) -> SpanContext:
+    """The context of the first day in `am 5. und 6. März` and `vom 3. bis 5. Juni`. The weak adjective ending
+    after the article carries to every coordinated attribute, so the second day takes the case of the first."""
+    before = context.before
+    if len(before) > 2 and before[-1].lower() in _PAIR_LINKS and before[-2].isdigit():
+        return replace(context, before=before[:-2])
+    return context
+
+
 def speak_date(span: Span, context: SpanContext) -> str:
     """The day is an ordinal that agrees with the masculine "Tag": "der siebzehnte Oktober" (Regelwerk § 36
     (1.6)), "am dritten Mai", and "zwölfter März" with no article. A determiner of another gender belongs to
@@ -402,6 +419,7 @@ def speak_date(span: Span, context: SpanContext) -> str:
     year = SPELLER.year(str(fields["year"]), Features(), request) if fields["year"] is not None else None
     if fields["day"] is None:
         return f"{month} {year}"
+    context = _first_of_pair(context)
     determiner = _determiner(context)
     if determiner is not None and determiner.get("gender", "masculine") != "masculine":
         features = Features(gender=M)

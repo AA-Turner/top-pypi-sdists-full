@@ -252,3 +252,25 @@ class SnapshotCreationMethod(object):
     AUTO = 'AUTO'
     MIGRATION = 'MIGRATION'
     UNKNOWN = 'UNKNOWN'
+
+
+class ElasticityAssuranceMatchCriteria(object):
+    """
+    This class define how an instance consumes the elasticity assurance capacity
+    when it is created.
+    """
+    NONE = 'None'
+    OPEN = 'Open'
+
+
+class ElasticityAssuranceStatus(object):
+    """
+    This class define the status of an elasticity assurance.
+
+    Attention: these are the values accepted by the DescribeElasticityAssurances
+    filter. The server may also return other internal statuses (such as EXECUTORY
+    or DELETED), so the status is passed through without validation.
+    """
+    CREATING = 'CREATING'
+    ACTIVE = 'ACTIVE'
+    EXPIRED = 'EXPIRED'

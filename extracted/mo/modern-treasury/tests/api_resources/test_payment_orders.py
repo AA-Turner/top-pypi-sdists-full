@@ -59,6 +59,7 @@ class TestPaymentOrders:
                 }
             ],
             effective_date=parse_date("2019-12-27"),
+            end_to_end_id="end_to_end_id",
             expires_at=parse_datetime("2019-12-27T18:11:19.117Z"),
             external_id="external_id",
             fallback_type="ach",
@@ -143,6 +144,7 @@ class TestPaymentOrders:
                         "contact_identifier_type": "email",
                     }
                 ],
+                "counterparty_id": "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
                 "external_id": "external_id",
                 "ledger_account": {
                     "currency": "currency",
@@ -305,6 +307,7 @@ class TestPaymentOrders:
             description="description",
             direction="credit",
             effective_date=parse_date("2019-12-27"),
+            end_to_end_id="end_to_end_id",
             expires_at=parse_datetime("2019-12-27T18:11:19.117Z"),
             external_id="external_id",
             fallback_type="ach",
@@ -522,6 +525,7 @@ class TestPaymentOrders:
             currency="AED",
             description="description",
             effective_date=parse_date("2019-12-27"),
+            end_to_end_id="end_to_end_id",
             expires_at=parse_datetime("2019-12-27T18:11:19.117Z"),
             external_id="external_id",
             fallback_type="ach",
@@ -747,6 +751,7 @@ class TestAsyncPaymentOrders:
                 }
             ],
             effective_date=parse_date("2019-12-27"),
+            end_to_end_id="end_to_end_id",
             expires_at=parse_datetime("2019-12-27T18:11:19.117Z"),
             external_id="external_id",
             fallback_type="ach",
@@ -831,6 +836,7 @@ class TestAsyncPaymentOrders:
                         "contact_identifier_type": "email",
                     }
                 ],
+                "counterparty_id": "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
                 "external_id": "external_id",
                 "ledger_account": {
                     "currency": "currency",
@@ -993,6 +999,7 @@ class TestAsyncPaymentOrders:
             description="description",
             direction="credit",
             effective_date=parse_date("2019-12-27"),
+            end_to_end_id="end_to_end_id",
             expires_at=parse_datetime("2019-12-27T18:11:19.117Z"),
             external_id="external_id",
             fallback_type="ach",
@@ -1210,6 +1217,7 @@ class TestAsyncPaymentOrders:
             currency="AED",
             description="description",
             effective_date=parse_date("2019-12-27"),
+            end_to_end_id="end_to_end_id",
             expires_at=parse_datetime("2019-12-27T18:11:19.117Z"),
             external_id="external_id",
             fallback_type="ach",

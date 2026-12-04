@@ -148,13 +148,15 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
 
     download = sub.add_parser(
         "download",
-        help="Download a deployment as a program that runs with DSPy alone",
+        help="Download a deployment as files that run outside cmpnd",
         description=(
-            "Download a deployment as a directory you can run in production: its source "
-            "rewritten to run outside cmpnd, program.json (the version's state, its optimized "
-            "candidate included), a main.py that configures the model as cmpnd runs it, "
-            ".env.example naming every variable to set, requirements.txt and README.md. "
-            "No address or key is included."
+            "Download a deployment as a directory you can run in production: its source files "
+            "exactly as deployed, program.json (the version's state, its optimized candidate "
+            "included), a main.py that configures the model as cmpnd runs it and loads "
+            "program.json, .env.example naming every variable to set, requirements.txt, "
+            "README.md, and mcp_servers.json for a program with MCP tools. A source file named "
+            "like one of these keeps its bytes, and the generated file takes the cmpnd_ prefix. "
+            "No address, key or other credential is included."
         ),
     )
     download.add_argument("id", help="Deployment id (any unambiguous prefix)")
@@ -610,7 +612,7 @@ def handle_runs_cancel(client: api_client.ApiClient, args: Any) -> Any:
 
 
 def handle_download(client: api_client.ApiClient, args: Any) -> dict[str, str]:
-    """Download a deployment as a program that runs with DSPy alone, and say where it landed."""
+    """Download a deployment as files that run outside cmpnd, and say where they landed."""
     from . import top
 
     target = top.download_deployment(client, args.id, args.dir, args.zip)

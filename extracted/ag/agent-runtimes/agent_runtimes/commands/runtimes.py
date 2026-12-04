@@ -542,13 +542,13 @@ def create(
         None,
         "--agent",
         "-a",
-        help="The agentspec the runtime's agent is made from; your default agentspec unsaid (`agent specs default`).",
+        help="The agentspec the runtime's agent is made from; your default agentspec unsaid (`agent agentspecs get-default`).",
     ),
     name: Optional[str] = typer.Option(
         None, "--name", help="The runtime's given name."
     ),
     environment: str = typer.Option(
-        DEFAULT_ENVIRONMENT, "--environment", "-e", help="The environment it runs in."
+        DEFAULT_ENVIRONMENT, "--env", "-e", help="The environment it runs in."
     ),
     minutes: int = typer.Option(
         DEFAULT_MINUTES, "--minutes", "-m", min=1, help="How long it is reserved for."

@@ -32,7 +32,13 @@ class JobClient(AIHCBaseClient):
         orderBy=None,
         order=None,
         pageNumber=1,
-        pageSize=10
+        pageSize=10,
+        jobIDs=None,
+        name=None,
+        userName=None,
+        username=None,
+        tags=None,
+        enableTag=False,
     ):
         """
         查询训练任务列表。
@@ -44,11 +50,17 @@ class JobClient(AIHCBaseClient):
             queue: 训练任务所属队列，通用资源池须填入队列名称，不填时返回所有。托管资源池须填入队列Id（可选，Body参数）
             status: 基于状态筛选任务（可选，Body参数）
             keywordType: 筛选关键字类型（可选，Body参数）
-            keyword: 关键字值，当前仅支持name/queueName（可选，Body参数）
+            keyword: 关键字值，当前支持name、k8sName、queueName、username、jobIDs五种（可选，Body参数）
             orderBy: 排序字段，支持createdAt，finishedAt，默认为createdAt（可选，Body参数）
             order: 排序方式，可选 [asc, desc]，asc为升序，desc为降序，默认desc（可选，Body参数）
             pageNumber: 请求分页参数，表示第几页（可选，Body参数）
             pageSize: 单页结果数，默认值为10（可选，Body参数）
+            jobIDs: 任务 ID 列表搜索，最多 500 个（可选，Body参数）
+            name: 任务名称（可选，Body参数）
+            userName: 创建任务用户（可选，Body参数）
+            username: 创建任务用户（可选，Body参数），兼容旧命名，即将准备废弃，建议使用userName
+            tags: 标签筛选条件，字符串，格式为 "key:value,key2:value2"，最多支持4条（可选，Body参数）
+            enableTag: 是否启用标签筛选服务，bool（仅接受 True/False，传字符串会抛 TypeError），默认值为 False，不传时后端按 False 处理（可选，Body参数）
 
         Returns:
             baidubce.bce_response.BceResponse: 返回训练任务列表
@@ -57,13 +69,17 @@ class JobClient(AIHCBaseClient):
             ValueError: 当必填参数为空时
             TypeError: 当参数类型不匹配时
         """
+        if not isinstance(enableTag, bool):
+            raise TypeError('enableTag must be a bool')
         path = b'/'
         params = {
             'action': 'DescribeJobs',
             'resourcePoolId': resourcePoolId,
         }
 
-        body = {}
+        body = {
+            'enableTag': enableTag,
+        }
         if queue is not None:
             body['queue'] = queue
         if status is not None:
@@ -80,6 +96,16 @@ class JobClient(AIHCBaseClient):
             body['pageNumber'] = pageNumber
         if pageSize is not None:
             body['pageSize'] = pageSize
+        if jobIDs is not None:
+            body['jobIDs'] = jobIDs
+        if name is not None:
+            body['name'] = name
+        if userName is not None:
+            body['userName'] = userName
+        if username is not None:
+            body['username'] = username
+        if tags is not None:
+            body['tags'] = tags
 
         return self._send_job_request(
             http_methods.POST,
@@ -93,7 +119,8 @@ class JobClient(AIHCBaseClient):
         resourcePoolId,
         queueID,
         jobId,
-        needDetail=None
+        needDetail=None,
+        enableTag = False,
     ):
         """
         查询训练任务详情。
@@ -105,6 +132,7 @@ class JobClient(AIHCBaseClient):
             queueID: 训练任务所属队列，自运维资源池须填入队列名称，托管资源池须填入队列Id（必填，Query参数）
             jobId: 任务ID（必填，Body参数）
             needDetail: 是否需要详细信息（可选）
+            enableTag: 是否启用标签筛选服务，bool（仅接受 True/False，传字符串会抛 TypeError），默认值为 False，不传时后端按 False 处理（可选，Body参数）
 
         Returns:
             baidubce.bce_response.BceResponse: 返回训练任务详情
@@ -113,6 +141,8 @@ class JobClient(AIHCBaseClient):
             ValueError: 当必填参数为空时
             TypeError: 当参数类型不匹配时
         """
+        if not isinstance(enableTag, bool):
+            raise TypeError('enableTag must be a bool')
         path = b'/'
         params = {
             'action': 'DescribeJob',
@@ -121,6 +151,7 @@ class JobClient(AIHCBaseClient):
         }
         body = {
             'jobId': jobId,
+            'enableTag': enableTag,
         }
         if needDetail is not None:
             body['needDetail'] = needDetail
@@ -155,7 +186,7 @@ class JobClient(AIHCBaseClient):
         }
         return self._send_job_request(http_methods.POST, path, body=json.dumps(body), params=params)
 
-    def ModifyJob(self, resourcePoolId, queueID, jobId, priority):
+    def ModifyJob(self, resourcePoolId, queueID, jobId, priority=None, tags=None):
         """
         更新训练任务。
 
@@ -165,7 +196,8 @@ class JobClient(AIHCBaseClient):
             resourcePoolId: 注意区分资源池类型，自运维资源池传递资源池唯一标识（示例：cce-1uji3ib5），托管资源池固定传递 aihc-serverless（必填）
             queueID: 训练任务所属队列，自运维资源池须填入队列名称，托管资源池须填入队列Id（必填，Query参数）
             jobId: 训练任务ID（必填，Body参数）
-            priority: 优先级（必填，Body参数），如 "normal"
+            priority: 优先级（可选，Body参数），如 "normal"
+            tags: 标签列表（可选，Body参数）
 
         Returns:
             baidubce.bce_response.BceResponse: 更新任务结果
@@ -182,8 +214,11 @@ class JobClient(AIHCBaseClient):
         }
         body = {
             'jobId': jobId,
-            'priority': priority,
         }
+        if priority is not None:
+            body['priority'] = priority
+        if tags is not None:
+            body['tags'] = tags
         return self._send_job_request(http_methods.POST, path, body=json.dumps(body), params=params)
 
     def DescribeJobEvents(
@@ -203,8 +238,8 @@ class JobClient(AIHCBaseClient):
             resourcePoolId: 注意区分资源池类型，自运维资源池传递资源池唯一标识（示例：cce-1uji3ib5），托管资源池固定传递 aihc-serverless（必填）
             queueID: 训练任务所属队列，自运维资源池须填入队列名称，托管资源池须填入队列Id（必填，Query参数）
             jobId: 训练任务ID（必填，Body参数）
-            startTime: 获取任务事件的起始时间（可选，Body参数）
-            endTime: 获取任务事件的结束时间（可选，Body参数）
+            startTime: 获取任务事件的起始时间，Unix时间戳格式（可选，Body参数）
+            endTime: 获取任务事件的结束时间，Unix时间戳格式（可选，Body参数）
 
         Returns:
             baidubce.bce_response.BceResponse: 训练任务事件结果
@@ -223,9 +258,9 @@ class JobClient(AIHCBaseClient):
             'jobId': jobId,
         }
         if startTime is not None:
-            body['startTime'] = startTime
+            body['startTime'] = str(int(startTime))
         if endTime is not None:
-            body['endTime'] = endTime
+            body['endTime'] = str(int(endTime))
         return self._send_job_request(http_methods.POST, path, body=json.dumps(body), params=params)
 
     def DescribeJobLogs(
@@ -252,9 +287,9 @@ class JobClient(AIHCBaseClient):
             jobId: 训练任务ID（必填，Body参数）
             podName: Pod名称（必填，Body参数）
             keywords: 日志查询关键字（可选，Body参数）
-            startTime: 日志起始时间，Unix时间格式（可选，Body参数）
-            endTime: 日志结束时间，Unix时间格式（可选，Body参数）
-            maxLines：日志的最大行数（可选，Body参数）
+            startTime: 日志起始时间，Unix时间戳格式（可选，Body参数）
+            endTime: 日志结束时间，Unix时间戳格式（可选，Body参数）
+            maxLines: 日志的最大行数（可选，Body参数）
             chunkSize: 日志聚合条数，默认1（可选，Body参数）
             marker: 日志查询标识符（可选，Body参数）
 
@@ -279,9 +314,9 @@ class JobClient(AIHCBaseClient):
         if keywords is not None:
             body['keywords'] = keywords
         if startTime is not None:
-            body['startTime'] = startTime
+            body['startTime'] = str(int(startTime))
         if endTime is not None:
-            body['endTime'] = endTime
+            body['endTime'] = str(int(endTime))
         if maxLines is not None:
             body['maxLines'] = maxLines
         if chunkSize is not None:
@@ -315,8 +350,8 @@ class JobClient(AIHCBaseClient):
             queueID: 训练任务所属队列，自运维资源池须填入队列名称，托管资源池须填入队列Id（必填，Query参数）
             jobId: 训练任务ID（必填，Body参数）
             podName: 训练任务节点名称（必填，Body参数）
-            startTime: 事件起始时间，Unix时间格式（可选，Body参数）
-            endTime: 事件结束时间，Unix时间格式（可选，Body参数）
+            startTime: 事件起始时间，Unix时间戳格式（可选，Body参数）
+            endTime: 事件结束时间，Unix时间戳格式（可选，Body参数）
 
         Returns:
             baidubce.bce_response.BceResponse: Pod事件查询结果
@@ -336,9 +371,9 @@ class JobClient(AIHCBaseClient):
             'podName': podName,
         }
         if startTime is not None:
-            body['startTime'] = startTime
+            body['startTime'] = str(int(startTime))
         if endTime is not None:
-            body['endTime'] = endTime
+            body['endTime'] = str(int(endTime))
 
         return self._send_job_request(
             http_methods.POST,
@@ -434,8 +469,8 @@ class JobClient(AIHCBaseClient):
             queueID: 训练任务所属队列，自运维资源池须填入队列名称，托管资源池须填入队列Id（必填，Query参数）
             jobId: 训练任务ID（必填，Body参数）
             podName: 训练任务节点名称（必填，Body参数）
-            handshakeTimeoutSecond: 连接超时参数，单位秒（可选，Body参数）
-            pingTimeoutSecond: 心跳超时参数，单位秒（可选，Body参数）
+            handshakeTimeoutSecond: 连接超时参数，单位秒（纯数字字符串）（可选，Body参数）
+            pingTimeoutSecond: 心跳超时参数，单位秒（纯数字字符串）且要求 pingTimeoutSecond >= 180（可选，Body参数）
 
         Returns:
             baidubce.bce_response.BceResponse: WebTerminal地址
@@ -465,6 +500,45 @@ class JobClient(AIHCBaseClient):
             params=params
         )
 
+    def BatchStopJobs(
+        self,
+        resourcePoolId,
+        queueID,
+        jobList,
+    ):
+        """
+        批量停止训练任务。
+
+        参考文档：https://cloud.baidu.com/doc/AIHC/s/Kmimk5f2e
+
+        Args:
+            resourcePoolId: 自运维资源池传递资源池唯一标识（示例：cce-1uji3ib5），托管资源池传递 aihc-serverless（必填，Query参数）
+            queueID: 训练任务所属队列，自运维资源池须填入队列名称，托管资源池须填入队列Id（必填）
+            jobList: 需要停止的训练任务列表，每个元素为任务对象，包含 jobId 字段，上限为20个任务（必填，Body参数）
+
+        Returns:
+            baidubce.bce_response.BceResponse: 批量停止任务结果
+
+        Raises:
+            ValueError: 当必填参数为空时
+            TypeError: 当参数类型不匹配时
+        """
+        path = b'/'
+        params = {
+            'action': 'BatchStopJobs',
+            'resourcePoolId': resourcePoolId,
+            'queueID': queueID,
+        }
+        body = {
+            'jobList': jobList,
+        }
+        return self._send_job_request(
+            http_methods.POST,
+            path,
+            body=json.dumps(body),
+            params=params
+        )
+
     def CreateJob(
             self,
             resourcePoolId,
@@ -482,6 +556,12 @@ class JobClient(AIHCBaseClient):
             tensorboardConfig=None,
             alertConfig=None,
             retentionPeriod=None,
+            preInitCommand=None,
+            advancedSettings=None,
+            visibleScope=None,
+            portConfigs=None,
+            idleTask=None,
+            tags=None,
     ):
         """
         创建训练任务。
@@ -494,7 +574,7 @@ class JobClient(AIHCBaseClient):
             name: 训练任务名称（必填，Body参数）
             command: 启动命令（必填，Body参数）
             jobSpec: 训练任务配置（必填，Body参数）
-            jobType: 分布式框架，只支持 PyTorchJob（可选，Body参数，默认："PyTorchJob"）
+            jobType: 分布式框架类型，支持 PyTorchJob、TFJob、MPIJob、RayJob，默认 PyTorchJob（可选，Body参数）
             labels: 训练任务标签（可选，Body参数）
             priority: 调度优先级，支持高（high）、中（normal）、低（low）（可选，Body参数，默认："normal"）
             dataSources: 数据源配置，当前支持PFS（可选，Body参数）
@@ -504,6 +584,12 @@ class JobClient(AIHCBaseClient):
             tensorboardConfig: tensorboard相关配置（可选，Body参数）
             alertConfig: 告警相关配置（可选，Body参数）
             retentionPeriod: 任务保留时间，格式1m、1h、1d，分别代表一分钟、一小时、一天（可选，Body参数）
+            preInitCommand: ray前置执行命令，仅ray框架可用（可选，Body参数）
+            advancedSettings: Ray 任务高级参数配置（可选，Body参数）
+            visibleScope: 训练任务可见范围，参数为1代表队列内可见，为0代表创建人可见，默认队列内可见（可选，Body参数）
+            portConfigs: 自定义监控监听端口配置，当前仅支持 usage=Metrics，且仅允许配置 1 组端口。instanceId、agentId 由服务端自动查询集群绑定的监控实例并填充，无需传入（传入也会被忽略）。要求集群/队列已绑定监控实例，bhcmp 集群不支持该配置（可选，Body参数）
+            idleTask: 是否提交闲时任务，借用其他队列的闲置资源运行，资源可能被回收，默认 false。仅全托管资源池支持，且队列需开启闲时提交、cce-aibox 版本需 ≥ 1.6.39。开启后任务优先级固定为 lowest（无需也不可再指定 priority）（可选，Body参数）
+            tags: 标签列表，每项包含 tagKey 和 tagValue（可选，Body参数）
 
         Returns:
             baidubce.bce_response.BceResponse: 创建任务结果
@@ -541,6 +627,18 @@ class JobClient(AIHCBaseClient):
             body['alertConfig'] = alertConfig
         if retentionPeriod is not None:
             body['retentionPeriod'] = retentionPeriod
+        if preInitCommand is not None:
+            body['preInitCommand'] = preInitCommand
+        if advancedSettings is not None:
+            body['advancedSettings'] = advancedSettings
+        if visibleScope is not None:
+            body['visibleScope'] = visibleScope
+        if portConfigs is not None:
+            body['portConfigs'] = portConfigs
+        if idleTask is not None:
+            body['idleTask'] = idleTask
+        if tags is not None:
+            body['tags'] = tags
         return self._send_job_request(
             http_methods.POST,
             path,
@@ -562,15 +660,15 @@ class JobClient(AIHCBaseClient):
         """
         查询训练任务监控。
 
-        参考文档：https://cloud.baidu.com/doc/AIHC/s/fmayvjaeq
+        参考文档：https://cloud.baidu.com/doc/AIHC/s/4mayvot8u
 
         Args:
             resourcePoolId: 注意区分资源池类型，自运维资源池传递资源池唯一标识（示例：cce-1uji3ib5），托管资源池固定传递 aihc-serverless（必填）
             queueID: 任务所属队列，通用资源池须填入队列名称，托管资源池须填入队列Id（必填，Query参数）
             jobId: 任务ID（必填，Body参数）
             metricType: 查询监控数据的指标类型（必填，Body参数）
-            startTime: 开始时间，Unix时间格式（可选，Body参数）
-            endTime: 结束时间，Unix时间格式（可选，Body参数）
+            startTime: 开始时间，Unix时间戳格式（可选，Body参数）
+            endTime: 结束时间，Unix时间戳格式（可选，Body参数）
             timeStep: 返回监控数据的时间间隔（可选，Body参数）
             rateInterval: 指标变化周期频率，默认为5分钟（可选，Body参数）
 
@@ -592,13 +690,13 @@ class JobClient(AIHCBaseClient):
             'jobId': jobId,
             'metricType': metricType,
         }
-        optional_boy_params = {
-            'startTime': startTime,
-            'endTime': endTime,
+        optional_body_params = {
+            'startTime': str(int(startTime)) if startTime is not None else None,
+            'endTime': str(int(endTime)) if endTime is not None else None,
             'timeStep': timeStep,
             'rateInterval': rateInterval
         }
-        body.update({k: v for k, v in optional_boy_params.items() if v is not None})
+        body.update({k: v for k, v in optional_body_params.items() if v is not None})
         return self._send_job_request(
             http_methods.POST,
             path,

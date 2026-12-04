@@ -1083,6 +1083,9 @@ class Heartbeat:
             # Email drafts that learn, A4 (2026-11-21) — the same edit in
             # several drafts → a style-rule proposal. Cadence in email-learning.
             ("_email_style_rule_detector", "Email-style-rule"),
+            # VID1-05 — the same video correction in two projects → a
+            # style-rule proposal. Cadence in the video-edit YAML.
+            ("_video_style_rule_detector", "Video-style-rule"),
             # Rule 21 duplicate audit (2026-09-01) — unresolved duplicate
             # transaction groups → one summary card; self-retires at zero.
             ("_finance_duplicate_detector", "Finance-duplicate"),

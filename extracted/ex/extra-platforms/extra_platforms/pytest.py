@@ -299,6 +299,7 @@ if TYPE_CHECKING:
     skip_nobara: MarkDecorator
     skip_nushell: MarkDecorator
     skip_nutyx: MarkDecorator
+    skip_omarchy: MarkDecorator
     skip_openbsd: MarkDecorator
     skip_opensuse: MarkDecorator
     skip_openwrt: MarkDecorator
@@ -360,6 +361,7 @@ if TYPE_CHECKING:
     skip_wasm64: MarkDecorator
     skip_web_terminals: MarkDecorator
     skip_webassembly: MarkDecorator
+    skip_webos: MarkDecorator
     skip_wezterm: MarkDecorator
     skip_windows: MarkDecorator
     skip_windows_shells: MarkDecorator
@@ -491,6 +493,7 @@ if TYPE_CHECKING:
     unless_nobara: MarkDecorator
     unless_nushell: MarkDecorator
     unless_nutyx: MarkDecorator
+    unless_omarchy: MarkDecorator
     unless_openbsd: MarkDecorator
     unless_opensuse: MarkDecorator
     unless_openwrt: MarkDecorator
@@ -552,6 +555,7 @@ if TYPE_CHECKING:
     unless_wasm64: MarkDecorator
     unless_web_terminals: MarkDecorator
     unless_webassembly: MarkDecorator
+    unless_webos: MarkDecorator
     unless_wezterm: MarkDecorator
     unless_windows: MarkDecorator
     unless_windows_shells: MarkDecorator

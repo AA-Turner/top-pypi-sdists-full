@@ -23,13 +23,18 @@ class PipelineRunTableResponse:
         bytes_loaded (int | None | Unset): Bytes that dlt prepared for loading for this table (size of the normalized
             files), once its load job completed. `null` when the load job failed or never ran.
         file_format (None | str | Unset): Format of the file dlt loaded, for example `parquet`.
+        is_row_count_unknown (bool | Unset): True when the table was loaded without a row count: the run's normalize
+            step reported none, or a SQL model loaded it, which dlt counts as one item rather than rows. `rows_loaded` then
+            does not count its rows. Default: False.
         load_duration_ms (int | None | Unset): Duration of the table's load job in milliseconds; `null` when the table
             was not loaded.
         load_job_state (LoadJobMetricState | None | str | Unset): `completed` or `failed`; `null` when the table was not
             loaded.
-        rows_extracted (int | None | Unset): Rows the extract step wrote for this table; `null` when not extracted.
+        rows_extracted (int | None | Unset): Rows the extract step wrote for this table; `null` when not extracted or a
+            SQL model.
         rows_loaded (int | None | Unset): Rows that dlt prepared for loading for this table (normalized rows), once its
-            load job completed. dlt does not report per-row load counts; `null` when the load job failed or never ran.
+            load job completed. dlt does not report per-row load counts; `null` when the load job failed or never ran, and
+            when it completed without a row count.
         schema_name (str | Unset): dlt schema of the table's load package; empty when not reported. Default: ''.
         write_disposition (None | str | Unset | WriteDisposition): From the resource hints; `null` when the extract step
             reported none.
@@ -39,6 +44,7 @@ class PipelineRunTableResponse:
     bytes_extracted: int | None | Unset = UNSET
     bytes_loaded: int | None | Unset = UNSET
     file_format: None | str | Unset = UNSET
+    is_row_count_unknown: bool | Unset = False
     load_duration_ms: int | None | Unset = UNSET
     load_job_state: LoadJobMetricState | None | str | Unset = UNSET
     rows_extracted: int | None | Unset = UNSET
@@ -67,6 +73,8 @@ class PipelineRunTableResponse:
             file_format = UNSET
         else:
             file_format = self.file_format
+
+        is_row_count_unknown = self.is_row_count_unknown
 
         load_duration_ms: int | None | Unset
         if isinstance(self.load_duration_ms, Unset):
@@ -117,6 +125,8 @@ class PipelineRunTableResponse:
             field_dict["bytes_loaded"] = bytes_loaded
         if file_format is not UNSET:
             field_dict["file_format"] = file_format
+        if is_row_count_unknown is not UNSET:
+            field_dict["is_row_count_unknown"] = is_row_count_unknown
         if load_duration_ms is not UNSET:
             field_dict["load_duration_ms"] = load_duration_ms
         if load_job_state is not UNSET:
@@ -163,6 +173,8 @@ class PipelineRunTableResponse:
             return cast(None | str | Unset, data)
 
         file_format = _parse_file_format(d.pop("file_format", UNSET))
+
+        is_row_count_unknown = d.pop("is_row_count_unknown", UNSET)
 
         def _parse_load_duration_ms(data: object) -> int | None | Unset:
             if data is None:
@@ -236,6 +248,7 @@ class PipelineRunTableResponse:
             bytes_extracted=bytes_extracted,
             bytes_loaded=bytes_loaded,
             file_format=file_format,
+            is_row_count_unknown=is_row_count_unknown,
             load_duration_ms=load_duration_ms,
             load_job_state=load_job_state,
             rows_extracted=rows_extracted,

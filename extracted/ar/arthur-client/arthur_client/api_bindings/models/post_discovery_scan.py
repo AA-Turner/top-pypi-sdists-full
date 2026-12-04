@@ -26,7 +26,7 @@ class PostDiscoveryScan(BaseModel):
     """
     PostDiscoveryScan
     """ # noqa: E501
-    engine_id: StrictStr = Field(description="Engine (data plane) to scan. Every enabled config assigned to this engine is dispatched, one job each.")
+    engine_id: StrictStr = Field(description="Engine (data plane) to scan. Every enabled config assigned to this engine is dispatched, one job each. A GenAI engine with none is scanned for the agents it knows on its own, if it is recent enough to fetch them and has checked in within five minutes.")
     __properties: ClassVar[List[str]] = ["engine_id"]
 
     model_config = ConfigDict(

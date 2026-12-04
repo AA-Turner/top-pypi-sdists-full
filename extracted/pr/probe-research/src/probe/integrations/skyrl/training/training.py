@@ -19,6 +19,7 @@ from probe.sdk.run.samples.points import (
     MicroBatchCapture, PointsSender, TrainingGuard, UpdateLog, UpdatePlace, get_optimizer_step, to_float, watch_import,
 )
 
+from ..._rl_owner import flush_worker_points
 from .loss import ROW_FIELD, SCALE_FIELD, WORKER_MODULE, ReductionWatch, summarize_micro_call
 from .plan import MEGATRON_REASON, get_loss_reason, get_unsupported_keys
 
@@ -229,6 +230,7 @@ class SkyrlTraining:
             optimizer_step=optimizer_step, reported_loss=to_float(metrics.get("final_loss")),
         )  # fmt: skip
         self.sender.send(log.place.step, log.place.update, rows, records)
+        flush_worker_points(self.sender)  # on disk before Ray can stop this worker (D30)
 
     def _warn_once(self, reason: str, message: str) -> None:
         if reason not in self._warned:

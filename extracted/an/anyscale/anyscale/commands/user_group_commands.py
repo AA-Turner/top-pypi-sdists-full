@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime
 import json
 from typing import Optional
@@ -240,7 +241,8 @@ def list_memberships(
     """
     List all user groups with their members.
 
-    Shows each user group and which users are members of that group.
+    Shows each user group and which users are members of that group. A group
+    whose name another group shares is listed under its name followed by its ID.
 
     Output is JSON. Use --output to save to a file.
     """
@@ -251,11 +253,21 @@ def list_memberships(
         result = response.get("result", response)
 
         groups = result.get("groups", [])
+        names = [group.get("group_name", group.get("group_id", "unknown")) for group in groups]
+        shared = {name for name, count in Counter(names).items() if count > 1}
+        taken = {name for name in names if name not in shared}
         simple_output = {}
-        for group in groups:
-            group_name = group.get("group_name", group.get("group_id", "unknown"))
+        for name, group in zip(names, groups):
+            key = name
+            if name in shared:
+                key = base = f"{name} ({group.get('group_id', 'unknown')})"
+                count = 1
+                while key in taken:
+                    count += 1
+                    key = f"{base} [{count}]"
+                taken.add(key)
             members = group.get("members", [])
-            simple_output[group_name] = sorted(
+            simple_output[key] = sorted(
                 m.get("user_email", "") for m in members if m.get("user_email")
             )
 

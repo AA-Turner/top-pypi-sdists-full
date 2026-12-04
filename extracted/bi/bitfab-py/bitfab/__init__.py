@@ -138,6 +138,7 @@ from bitfab.replay import (
     ReplayProgress,
     ReplayResult,
     ReseedResult,
+    SkippedScenario,
     report_replay_progress,
     serialize_replay_result,
 )
@@ -151,8 +152,10 @@ from bitfab.replay_registry import (
     ReplayRegistration,
     ReplayRegistry,
     ReplayRegistryContext,
+    ScenarioRegistry,
     reseed_from_registry,
     seed_from_registry,
+    seed_scenarios_from_registry,
 )
 from bitfab.sandbox import (
     RecordedSpan,
@@ -172,6 +175,7 @@ from bitfab.sandbox_modes import (
 from bitfab.sandbox_stores import (
     SandboxStore,
     SandboxStoresClient,
+    ScenarioSandboxStore,
 )
 from bitfab.selective_replay import ReplayNodeIdentity, SelectiveReplayOptions
 from bitfab.spans import (
@@ -407,9 +411,12 @@ __all__ = [
     "ScenarioHistoryEntry",
     "ScenarioRecord",
     "ScenarioRecordInput",
+    "ScenarioRegistry",
+    "ScenarioSandboxStore",
     "ScenarioSource",
     "ScenarioTrigger",
     "SelectiveReplayOptions",
+    "SkippedScenario",
     "SpanListField",
     "SpanListResult",
     "SpanListType",
@@ -460,6 +467,7 @@ __all__ = [
     "sandbox_now",
     "sandbox_state",
     "seed_from_registry",
+    "seed_scenarios_from_registry",
     "serialize_replay_result",
     "slack_sandbox",
     "without_sandbox",

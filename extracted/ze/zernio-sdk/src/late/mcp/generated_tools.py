@@ -282,6 +282,65 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
+            title="Get a Facebook Page's profile picture and cover",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def account_settings_get_facebook_page_images(account_id: str) -> str:
+        """Get a Facebook Page's profile picture and cover
+
+        Returns the profile picture and cover photo of the Page selected on a `facebook`
+        account, as Meta returns them from the Page node. Image URLs are temporary
+        Facebook CDN links.
+
+        Args:
+            account_id: The ID of a connected Facebook account. (required)"""
+        client = _get_client()
+        try:
+            response = client.account_settings.get_facebook_page_images(
+                account_id=account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Set a Facebook Page's profile picture or cover",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def account_settings_update_facebook_page_images(
+        account_id: str, picture_url: str | None = None, cover_url: str | None = None
+    ) -> str:
+        """Set a Facebook Page's profile picture or cover
+
+        Sets the profile picture, the cover photo, or both, of the Page selected on a
+        `facebook` account from public image URLs that Meta downloads. The cover is
+        uploaded as an unpublished Page photo, then set as the cover.
+
+        Returns the images read back from Meta. The picture is set first, so a refused
+        cover leaves the new picture in place. Meta refusals come back as `platform_api_error`.
+
+        Args:
+            account_id: The ID of a connected Facebook account. (required)
+            picture_url: Public http(s) URL of the new profile picture. Square images of at least 180x180 work best.
+            cover_url: Public http(s) URL of the new cover photo. Facebook recommends 851x315 or larger."""
+        client = _get_client()
+        try:
+            response = client.account_settings.update_facebook_page_images(
+                account_id=account_id, picture_url=picture_url, cover_url=cover_url
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
             title="List a Facebook Page's photo albums",
             readOnlyHint=True,
             destructiveHint=False,
@@ -1262,6 +1321,7 @@ def register_generated_tools(mcp, _get_client):
             "klaviyo",
             "attentive",
             "mailchimp",
+            "customendpoint",
             "impact",
             "awin",
             "hubspot",
@@ -3245,6 +3305,337 @@ def register_generated_tools(mcp, _get_client):
             raise ToolError(f"Error: {e}") from e
 
     # AD_ACCOUNTS
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Open an ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_create_zernio_managed_ad_account(
+        platform: Literal["metaads", "googleads"],
+        profile_id: str,
+        time_zone: str,
+        customer_legal_name: str,
+        name: str | None = None,
+        end_advertiser_id: str | None = None,
+        dsa_payor: str | None = None,
+        alert_email: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> str:
+        """Open an ad account by Zernio
+
+        \"Create an ad account with Zernio\": opens a Meta or Google ad account that Zernio owns and pays for, in the profile, funded from your balance. USD only. Every call opens another account: send an `Idempotency-Key` to retry one safely.
+
+        - 201 `state: open`: the account is open. `account.accountId` is the ads account id to use with the other ads endpoints.
+        - 202 `state: requested`: it opens on its own. `waitingFor` says why: `enrollment` (the workspace's application, `POST /v1/ads/managed/enrollment`, is not approved yet), `capacity` (the network has no room yet) or `provisioning` (being created, usually minutes). Follow it with `GET /v1/ads/budget` until its `state` is `open`.
+
+        On Meta, ads run as one of your Facebook Pages shared with Zernio's portfolio: `account.pageConnection` is that step (see `POST /v1/connect/metaads/zernio-managed/{managedAdAccountId}/page`).
+
+        ### Errors
+
+        - 404: the profile is not found, or the network is not offered.
+        - 409 `usage_billing_required`: the ...
+
+        Platforms (the platform parameter takes): metaads, googleads
+
+        Args:
+            platform: (required)
+            profile_id: The profile to open the account in. (required)
+            time_zone: IANA time zone of the account, for example `Europe/Madrid`. Days of spend are counted in it. (required)
+            customer_legal_name: The legal name of the business the ads are for. (required)
+            name: The account's name.
+            end_advertiser_id: Meta: the numeric id of your Facebook Page the ads are for.
+            dsa_payor: Meta: who pays for the ads, as the EU Digital Services Act asks.
+            alert_email: Where account alerts are emailed.
+            idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.create_zernio_managed_ad_account(
+                platform=platform,
+                profile_id=profile_id,
+                time_zone=time_zone,
+                customer_legal_name=customer_legal_name,
+                name=name,
+                end_advertiser_id=end_advertiser_id,
+                dsa_payor=dsa_payor,
+                alert_email=alert_email,
+                idempotency_key=idempotency_key,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get the Page step of a Meta ad account by Zernio",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_get_managed_ad_account_page(
+        platform: Literal["metaads"], managed_ad_account_id: str
+    ) -> str:
+        """Get the Page step of a Meta ad account by Zernio
+
+        The Facebook Page step of a Meta ad account by Zernio: where it stands (`pageConnection`), the Pages connected in the profile it may run as (`candidates`), and the one Zernio would pick (`suggestedPageId`).
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace, and for an account you cannot reach. Needs an owner or billing admin of that workspace with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms (the platform parameter takes): metaads
+
+        Args:
+            platform: (required)
+            managed_ad_account_id: The ad account by Zernio's id (`account.id` of the open call). (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.get_managed_ad_account_page(
+                platform=platform, managed_ad_account_id=managed_ad_account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Connect a Page to a Meta ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_connect_managed_ad_account_page(
+        platform: Literal["metaads"],
+        managed_ad_account_id: str,
+        page_id: str | None = None,
+    ) -> str:
+        """Connect a Page to a Meta ad account by Zernio
+
+        Shares your Facebook Page with Zernio's business portfolio through your own Facebook connection, so the account's ads can run as it.
+
+        `approved` at once when Meta allows it; otherwise `pending` with the one step left in `nextAction`. Zernio re-checks a pending share every 15 minutes. `pageId` defaults to the profile's only connected Page.
+
+        ### Errors
+
+        - 400 `missing_required_field` on `pageId`: more than one Page is connected; name one.
+        - 409 `invalid_resource_state`: the account is still opening or no longer delivers, it already runs ads as another Page or was opened for one (`endAdvertiserId`), or Zernio asked for another Page less than a day ago.
+        - 422 `linked_account_required`: the Page is not connected (Facebook, or Instagram through Facebook Login) on the account's profile. `details.candidates` lists the Pages that are.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace, and for an account you cannot reach. Needs an owner or billing admin of that ...
+
+        Platforms (the platform parameter takes): metaads
+
+        Args:
+            platform: (required)
+            managed_ad_account_id: The ad account by Zernio's id. (required)
+            page_id: The numeric id of the Facebook Page. Defaults to the profile's only connected Page."""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.connect_managed_ad_account_page(
+                platform=platform,
+                managed_ad_account_id=managed_ad_account_id,
+                page_id=page_id,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Re-check the Page step now",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_check_managed_ad_account_page(
+        platform: Literal["metaads"], managed_ad_account_id: str
+    ) -> str:
+        """Re-check the Page step now
+
+        Runs a pending Page share again now, after a Facebook reconnect or an approval in Business Settings, instead of waiting for the 15-minute re-check.
+
+        - 429 `rate_limited`: Zernio checked this Page a moment ago. Try again in a minute.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace, and for an account you cannot reach. Needs an owner or billing admin of that workspace with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms (the platform parameter takes): metaads
+
+        Args:
+            platform: (required)
+            managed_ad_account_id: The ad account by Zernio's id. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.check_managed_ad_account_page(
+                platform=platform, managed_ad_account_id=managed_ad_account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Create a business portfolio for the Page",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_create_managed_ad_account_page_portfolio(
+        platform: Literal["metaads"],
+        managed_ad_account_id: str,
+        consent: bool,
+        name: str | None = None,
+    ) -> str:
+        """Create a business portfolio for the Page
+
+        For a Page outside any business portfolio (`nextAction.type: create_business_portfolio`): Zernio creates a portfolio with your own Facebook connection, named after the Page unless `name` says otherwise, adds the Page to it and shares it. Meta keeps the portfolio permanently, so send `consent: true` only after the person agreed to `nextAction.consent`.
+
+        - 409 `invalid_resource_state`: the Page is not waiting for a business portfolio, your Facebook connection lacks the `business_management` permission (reconnect it), or you do not have full control of the Page.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace, and for an account you cannot reach. Needs an owner or billing admin of that workspace with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms (the platform parameter takes): metaads
+
+        Args:
+            platform: (required)
+            managed_ad_account_id: The ad account by Zernio's id. (required)
+            consent: Must be true: the person agreed that Meta keeps the portfolio permanently. (required)
+            name: The portfolio's name. Defaults to the Page's name."""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.create_managed_ad_account_page_portfolio(
+                platform=platform,
+                managed_ad_account_id=managed_ad_account_id,
+                consent=consent,
+                name=name,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get the Merchant Center of a Google ad account by Zernio",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_get_managed_merchant_center(
+        platform: Literal["googleads"], managed_ad_account_id: str
+    ) -> str:
+        """Get the Merchant Center of a Google ad account by Zernio
+
+        The Merchant Center Zernio set up for a Google ad account by Zernio: what is left to do (verify the website) and where its products come from. `merchantCenter` is null until it is started.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace, and for an account you cannot reach. Needs an owner or billing admin of that workspace with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms (the platform parameter takes): googleads
+
+        Args:
+            platform: (required)
+            managed_ad_account_id: The ad account by Zernio's id. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.get_managed_merchant_center(
+                platform=platform, managed_ad_account_id=managed_ad_account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Set up Merchant Center for a Google ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_start_managed_merchant_center(
+        platform: Literal["googleads"],
+        managed_ad_account_id: str,
+        website_url: str,
+        target_countries: list[str] | None,
+        store_account_id: str | None = None,
+        feed_url: str | None = None,
+        content_language: str = "en",
+    ) -> str:
+        """Set up Merchant Center for a Google ad account by Zernio
+
+        Opens the account's Merchant Center under Zernio's, fed by a connected Shopify or WooCommerce store (Zernio serves its feed) or by a product feed URL, and answers the meta tag and the DNS record that prove the website is yours.
+
+        Add one, then call `POST .../merchant-center/check`; Zernio also re-checks every 15 minutes. Send `storeAccountId` or `feedUrl`, not both. Repeating it for the same website answers the Merchant Center as it stands.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `storeAccountId`: not a Shopify or WooCommerce store connected in the account's workspace.
+        - 409 `invalid_resource_state`: the account is not open, it is set up for another website, or another ad account by Zernio holds this website.
+        - 503 `temporarily_unavailable`: Merchant Center is not available yet.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace, and for an account you cannot reach. Needs an owner or billing admin of that workspace with access to every profile, ...
+
+        Platforms (the platform parameter takes): googleads
+
+        Args:
+            platform: (required)
+            managed_ad_account_id: The ad account by Zernio's id. (required)
+            website_url: Your store's website. (required)
+            store_account_id: A Shopify or WooCommerce store connected in the account's workspace.
+            feed_url: A product feed URL.
+            content_language: Two-letter ISO 639-1 language of the products.
+            target_countries: Two-letter countries the products are sold in. The first is the feed label. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.start_managed_merchant_center(
+                platform=platform,
+                managed_ad_account_id=managed_ad_account_id,
+                website_url=website_url,
+                store_account_id=store_account_id,
+                feed_url=feed_url,
+                content_language=content_language,
+                target_countries=target_countries,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Check the Merchant Center website now",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_check_managed_merchant_center(
+        platform: Literal["googleads"], managed_ad_account_id: str
+    ) -> str:
+        """Check the Merchant Center website now
+
+        Checks the website now, after you added the meta tag or the DNS record, and finishes the Merchant Center setup as far as it can: verify, claim, product source, link to the ad account. `lastError` says what stopped it.
+
+        - 404 `resource_not_found`: the Merchant Center was not started yet.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace, and for an account you cannot reach. Needs an owner or billing admin of that workspace with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms (the platform parameter takes): googleads
+
+        Args:
+            platform: (required)
+            managed_ad_account_id: The ad account by Zernio's id. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.check_managed_merchant_center(
+                platform=platform, managed_ad_account_id=managed_ad_account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -6598,6 +6989,777 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
+            title="Get the application for ad accounts by Zernio",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_get_managed_ads_enrollment() -> str:
+        """Get the application for ad accounts by Zernio
+
+        The workspace's application for ad accounts by Zernio (Zernio-managed ad accounts, paid from your balance), what Google's advertiser verification still asks for on its Google accounts, and the billing address to suggest as the registered address.
+
+        - `enrollment`: null until the workspace applies (`POST /v1/ads/managed/enrollment`).
+        - `googleVerifications`: one entry per Google ad account by Zernio. `display: documents_needed` lists the documents to upload (`needs`) before `deadline`; upload them with `POST /v1/ads/managed/enrollment/document`, then attach them with `PATCH /v1/ads/managed/enrollment`.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs a full-access key or a signed-in session (a profile-scoped key answers 403), and a role that manages the workspace's billing.
+
+        Platforms: meta, google"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.get_managed_ads_enrollment()
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Apply for ad accounts by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_create_managed_ads_enrollment(
+        legal_name: str,
+        website: str,
+        industry: Literal[
+            "ecommerce",
+            "software",
+            "agency",
+            "professional_services",
+            "education",
+            "hospitality",
+            "local_services",
+            "media",
+            "real_estate",
+            "nonprofit",
+            "other",
+            "crypto",
+            "gambling",
+            "finance",
+            "health",
+            "weight_loss",
+            "political",
+            "dating",
+            "adult",
+            "weapons",
+            "tobacco",
+        ],
+        vat_id: str,
+        country: str,
+        contact_name: str,
+        contact_email: str,
+        accept_fee: bool,
+        currency: Literal["USD"] | None = None,
+        contact_phone: str | None = None,
+        registered_address: str | None = None,
+        switch_billing: bool | None = None,
+    ) -> str:
+        """Apply for ad accounts by Zernio
+
+        Applies for ad accounts by Zernio: Meta and Google ad accounts Zernio opens and pays for, funded from your balance, with a fee on media spend (`feeBps`). One live application per workspace.
+
+        Unless the contact email is your own verified login, a 6-digit code is emailed to `contactEmail` and the application waits (`status: awaiting_email_verification`) until you send it to `POST /v1/ads/managed/enrollment/verify-email`.
+
+        The contact email must be on the website's domain to approve automatically. A clean application (tax id confirmed, contact email proven, unrestricted industry) is approved at once; any other waits for Zernio's review (`pending`).
+
+        Ad accounts by Zernio are paid from the usage balance, so the workspace must be on usage-based billing. Send `switchBilling: true` to switch a per-seat workspace in the same request, with the rules and permission of `POST /v1/billing/upgrade-to-metronome`.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `industry`: a restricted industry (crypto, ...
+
+        Platforms: meta, google
+
+        Args:
+            legal_name: The business's registered name. (required)
+            website: The business's website (http or https). (required)
+            industry: The business's industry. `crypto`, `gambling`, `finance`, `health`, `weight_loss`, `political`, `dating`, `adult`, `weapons` and `tobacco` are refused (400): Meta and Google restrict them. (required)
+            vat_id: An EU VAT number (checked with VIES), or the business's tax id elsewhere. (required)
+            country: Two-letter country code of the business. (required)
+            currency: Only USD for now (the default).
+            contact_name: (required)
+            contact_email: An address on the website's domain. A code to confirm it is emailed to it. (required)
+            contact_phone
+            registered_address: The registered address. Defaults to the workspace's billing address.
+            accept_fee: Must be true: accepts the Zernio fee on media spend. (required)
+            switch_billing: True to switch a per-seat workspace to usage-based billing in the same request."""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.create_managed_ads_enrollment(
+                legal_name=legal_name,
+                website=website,
+                industry=industry,
+                vat_id=vat_id,
+                country=country,
+                currency=currency,
+                contact_name=contact_name,
+                contact_email=contact_email,
+                contact_phone=contact_phone,
+                registered_address=registered_address,
+                accept_fee=accept_fee,
+                switch_billing=switch_billing,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Add verification details to the application",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_update_managed_ads_enrollment(
+        registered_address: str | None = None,
+        registration_document_key: str | None = None,
+        representative_id_document_key: str | None = None,
+    ) -> str:
+        """Add verification details to the application
+
+        Adds what Google's advertiser verification asked for to the workspace's live application: the registered address, the company registration document, or the photo ID of the business's authorized representative. Send at least one.
+
+        Upload a document first with `POST /v1/ads/managed/enrollment/document`, then send its `documentKey` here.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on a document key: not this workspace's upload, not uploaded yet, or not a PDF, JPEG or PNG of at most 10 MB.
+        - 409 `invalid_resource_state`: the workspace has no live application.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs an owner or billing admin with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms: google
+
+        Args:
+            registered_address
+            registration_document_key: The `documentKey` of an uploaded company registration document.
+            representative_id_document_key: The `documentKey` of an uploaded photo ID (passport, ID card or driving licence) of the authorized representative."""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.update_managed_ads_enrollment(
+                registered_address=registered_address,
+                registration_document_key=registration_document_key,
+                representative_id_document_key=representative_id_document_key,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Confirm the application's contact email",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_verify_managed_ads_contact_email(code: str) -> str:
+        """Confirm the application's contact email
+
+        Confirms the application's contact email with the 6-digit code emailed to it. A clean application is approved in the same call; otherwise it waits for Zernio's review (`pending`).
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `code`: the code is wrong or expired. Ask for a new one with `POST /v1/ads/managed/enrollment/resend-verification`.
+        - 409 `invalid_resource_state`: no contact email is waiting to be confirmed.
+        - 429 `too_many_attempts`: too many wrong codes. Ask for a new one.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs an owner or billing admin with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms: meta, google
+
+        Args:
+            code: The 6 digits from the confirmation email. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.verify_managed_ads_contact_email(code=code)
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Resend the contact email code",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_resend_managed_ads_verification() -> str:
+        """Resend the contact email code
+
+        Sends a new confirmation code to the application's contact email. The previous code stops working.
+
+        ### Errors
+
+        - 409 `invalid_resource_state`: no contact email is waiting to be confirmed.
+        - 429 `rate_limited`: once a minute, and at most 5 emails per application (then contact support).
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs an owner or billing admin with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms: meta, google"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.resend_managed_ads_verification()
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Change the application's contact email",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_change_managed_ads_contact_email(contact_email: str) -> str:
+        """Change the application's contact email
+
+        Changes the contact email of an application still waiting for its email to be confirmed, and sends a new code to it.
+
+        The new email must be on the website's domain, or be your own verified login (which confirms it at once). Shares the resend limit: once a minute, 5 emails per application.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `contactEmail`: not on the website's domain, or already the contact email (ask for a new code instead).
+        - 409 `invalid_resource_state`: the application is not waiting for its email to be confirmed.
+        - 429 `rate_limited`: wait a minute, or the 5 emails are used up.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs an owner or billing admin with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms: meta, google
+
+        Args:
+            contact_email: (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.change_managed_ads_contact_email(
+                contact_email=contact_email
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Look up the business in a public registry",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_prefill_managed_ads_enrollment(
+        country: str, vat_id: str | None = None, company_number: str | None = None
+    ) -> str:
+        """Look up the business in a public registry
+
+        The legal name and registered address a public registry holds, to fill in the application: VIES for an EU VAT number, Companies House for a UK company number. Send `vatId` or `companyNumber`. Every field is null when no registry answered (Spain and Germany never disclose them through VIES).
+
+        - 429 `rate_limited`: 10 lookups a minute per workspace.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs an owner or billing admin with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms: meta, google
+
+        Args:
+            country: Two-letter country code. (required)
+            vat_id: An EU VAT number.
+            company_number: UK only: the Companies House company number."""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.prefill_managed_ads_enrollment(
+                country=country, vat_id=vat_id, company_number=company_number
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get an upload link for a verification document",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_create_managed_ads_document_upload(
+        content_type: Literal["application/pdf", "image/jpeg", "image/png"],
+    ) -> str:
+        """Get an upload link for a verification document
+
+        A 15-minute upload link for a document Google's advertiser verification asks for (a `googleVerifications` entry is `documents_needed`): the representative's photo ID or the company registration document, as a PDF, JPEG or PNG of up to 10 MB.
+
+        PUT the file to `uploadUrl` with exactly `contentType`, then send `documentKey` as `representativeIdDocumentKey` or `registrationDocumentKey` to `PATCH /v1/ads/managed/enrollment`. Only Zernio staff can read the file. An upload never attached expires after 7 days.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs an owner or billing admin with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms: google
+
+        Args:
+            content_type: (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.create_managed_ads_document_upload(
+                content_type=content_type
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Ask an owner to finish the application",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_ask_managed_ads_owner() -> str:
+        """Ask an owner to finish the application
+
+        Emails the workspace's owner and billing admins a link to finish the application for ad accounts by Zernio, which needs someone who manages billing. Any member may ask (not with a profile-scoped key). `asked` is the number of emails sent; a person asked in the last day is skipped.
+
+        ### Errors
+
+        - 409 `invalid_resource_state`: the application is already submitted or approved, or nobody else could be asked (you manage billing, so finish it yourself).
+        - 429 `rate_limited`: once an hour per workspace.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace.
+
+        Platforms: meta, google"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.ask_managed_ads_owner()
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="What ad accounts by Zernio cannot run",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_get_managed_ads_capabilities() -> str:
+        """What ad accounts by Zernio cannot run
+
+        What an ad account by Zernio refuses before anything is sent, so an ad builder can grey it out.
+
+        It covers the special ad categories that need the advertiser's own verification (credit, financial products, gambling, social issues, elections, politics), targeting Singapore or Taiwan (or a region that includes them, such as Asia), reservation buying, and Merchant Center through your own account. Each comes with the sentence to show.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace.
+
+        Platforms: meta, google"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.get_managed_ads_capabilities()
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Check a Meta app's authorization of an ad account by Zernio",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_get_managed_app_authorization(account_id: str, app_id: str) -> str:
+        """Check a Meta app's authorization of an ad account by Zernio
+
+        Whether your Meta app lists this ad account by Zernio under \"Authorized ad account IDs\", which Meta requires before the app's ads can run from it.
+
+        When `ready` is false, `steps` and `settingsUrl` say how to add it: only an admin of the app can, in Meta for Developers (Meta has no API for it). A yes is kept for 10 minutes.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `accountId`: not an ad account by Zernio. Your own ad accounts are authorized in your app as usual.
+        - 503 `temporarily_unavailable`: Meta did not answer. Try again in a minute.
+
+        Needs the Ads add-on.
+
+        Platforms: meta
+
+        Args:
+            account_id: The ads account id of the Meta ad account by Zernio. (required)
+            app_id: The numeric Meta app id. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.get_managed_app_authorization(
+                account_id=account_id, app_id=app_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="List the Zernio check of ads",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_list_managed_ad_reviews(limit: int = 50) -> str:
+        """List the Zernio check of ads
+
+        The Zernio check of each ad on the workspace's ad accounts by Zernio, newest first: where it stands (`stage`), the sentence to show (`message`) and, for an edit of a live ad, the edit's own check (`pendingChange`).
+
+        An ad that did not pass or was paused does not deliver and spends nothing.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs a full-access key or a signed-in session (a profile-scoped key answers 403), and a role that manages the workspace's billing.
+
+        Platforms: meta, google
+
+        Args:
+            limit"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.list_managed_ad_reviews(limit=limit)
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Ask a person to review an ad",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_dispute_managed_ad_review(
+        ad_id: str, note: str | None = None
+    ) -> str:
+        """Ask a person to review an ad
+
+        \"Ask a person to review\": once per ad that did not pass the Zernio check. Zernio checks it again, usually within 24 hours (`stage: staff_review`, `expectedBy`). Repeating it answers the review as it stands.
+
+        ### Errors
+
+        - 404 `resource_not_found`: no review of this ad in your workspace.
+        - 409 `invalid_resource_state`: only an ad that did not pass (`status: rejected`) can be reviewed again.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace and Zernio's reviewers are on. Needs a full-access key or a signed-in session (a profile-scoped key answers 403), and a role that manages the workspace's billing.
+
+        Platforms: meta, google
+
+        Args:
+            ad_id: The Zernio ad id. (required)
+            note: What the reviewer should know."""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.dispute_managed_ad_review(
+                ad_id=ad_id, note=note
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Ask for a recheck of a paused ad",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_recheck_managed_ad_review(ad_id: str) -> str:
+        """Ask for a recheck of a paused ad
+
+        \"Ask for a recheck\" on an ad Zernio paused, once what the pause named is fixed: the Zernio check runs again. A pass (`passed: true`) does not switch the ad on here: Zernio decides it on its next run (about 10 minutes) and the ad stays paused until then.
+
+        ### Errors
+
+        - 404 `resource_not_found`: no review of this ad in your workspace.
+        - 409 `invalid_resource_state`: the ad is not paused by Zernio, or it already passed its recheck.
+        - 429 `rate_limited`: once every 15 minutes per ad, and once a day after Zernio kept it paused.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace and Zernio's reviewers are on. Needs a full-access key or a signed-in session (a profile-scoped key answers 403), and a role that manages the workspace's billing.
+
+        Platforms: meta, google
+
+        Args:
+            ad_id: The Zernio ad id. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.recheck_managed_ad_review(ad_id=ad_id)
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get the ad budget of ad accounts by Zernio",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_get_ad_budget() -> str:
+        """Get the ad budget of ad accounts by Zernio
+
+        Your balance seen from ads: what ad accounts by Zernio spent today and this month, the Zernio fee, the days of spend the balance still covers, and each account with where it stands.
+
+        This is how to follow an account you opened with `POST /v1/connect/{platform}/zernio-managed`: poll it until the account's `state` is `open` (its `accountId` is then set), reading `waitingFor` and `message` while it is `requested`.
+
+        `accounts` lists only accounts in profiles you can see; the totals are the workspace's.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs a full-access key or a signed-in session (a profile-scoped key answers 403), and a role that manages the workspace's billing.
+
+        Platforms: meta, google"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.get_ad_budget()
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get the ad spend statement",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_get_ad_spend_statement(
+        from_: str, to: str, currency: Literal["usd", "eur"] = "usd"
+    ) -> str:
+        """Get the ad spend statement
+
+        What ad accounts by Zernio charged to your balance over `[from, to)`, media spend and the Zernio fee itemized apart, per account and per day.
+
+        A day is `final` once the networks' late reporting is in; until then a true-up may still adjust it. Not a tax invoice: VAT was invoiced on the top-ups that funded the balance.
+
+        With `currency: usd`, `owedCents` and `owedExplanation` say what the balance owes now.
+
+        Answers 404 unless ad accounts by Zernio are enabled for your workspace. Needs usage-based billing (403 `feature_not_available` otherwise), and a full-access key or a signed-in session (a profile-scoped key answers 403) with a role that manages the workspace's billing.
+
+        Platforms: meta, google
+
+        Args:
+            from_: Start, included (ISO 8601). (required)
+            to: End, excluded (ISO 8601). After `from`. (required)
+            currency"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.get_ad_spend_statement(
+                from_=from_, to=to, currency=currency
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Set the monthly cap of an ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_set_managed_ad_account_monthly_cap(
+        account_id: str, monthly_cap_cents: int
+    ) -> str:
+        """Set the monthly cap of an ad account by Zernio
+
+        Sets, or removes with null, your own monthly spend cap on an ad account by Zernio, in USD cents. Zernio pauses the account before it passes the cap and switches it back on on the 1st of the month, or once the cap is raised.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `accountId`: not an ad account by Zernio.
+        - 409 `invalid_resource_state`: the account is closed.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace. Needs an owner or billing admin of that workspace with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms: meta, google
+
+        Args:
+            account_id: The ads account id of the ad account by Zernio. (required)
+            monthly_cap_cents: The cap in USD cents ($1 to $1,000,000), or null to remove it. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.set_managed_ad_account_monthly_cap(
+                account_id=account_id, monthly_cap_cents=monthly_cap_cents
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Pause an ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_pause_managed_ad_account(account_id: str) -> str:
+        """Pause an ad account by Zernio
+
+        Pauses a whole ad account by Zernio: every running campaign stops now and comes back on when you resume it (`POST /v1/ads/accounts/{accountId}/resume`). A paused account spends nothing.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `accountId`: not an ad account by Zernio.
+        - 409 `invalid_resource_state`: the account is not delivering or budget-paused.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace. Needs the Ads add-on.
+
+        Platforms: meta, google
+
+        Args:
+            account_id: The ads account id of the ad account by Zernio. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.pause_managed_ad_account(
+                account_id=account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Resume an ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_resume_managed_ad_account(account_id: str) -> str:
+        """Resume an ad account by Zernio
+
+        Ends your pause of an ad account by Zernio: its campaigns switch back on within about 30 minutes, once the balance allows.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `accountId`: not an ad account by Zernio.
+        - 409 `invalid_resource_state`: the account is not paused by you.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace. Needs the Ads add-on.
+
+        Platforms: meta, google
+
+        Args:
+            account_id: The ads account id of the ad account by Zernio. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.resume_managed_ad_account(
+                account_id=account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Stop all ad spend on an ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_stop_managed_ad_account_spend(account_id: str) -> str:
+        """Stop all ad spend on an ad account by Zernio
+
+        \"Stop all ad spend\": pauses every running campaign of an ad account by Zernio and leaves the account open. Switch campaigns back on one by one. To pause and later resume the whole account, use `POST /v1/ads/accounts/{accountId}/pause`.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `accountId`: not an ad account by Zernio.
+        - 409 `invalid_resource_state`: the account is not open.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace. Needs the Ads add-on.
+
+        Platforms: meta, google
+
+        Args:
+            account_id: The ads account id of the ad account by Zernio. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.stop_managed_ad_account_spend(
+                account_id=account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Keep an unused ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_keep_managed_ad_account(account_id: str) -> str:
+        """Keep an unused ad account by Zernio
+
+        \"Keep this account\": stops Zernio closing an ad account by Zernio that had no campaigns and no spend, after it warned (`closesUnusedAt`, `canKeep`). Works once per account.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `accountId`: not an ad account by Zernio.
+        - 409 `invalid_resource_state`: the account was not warned, was kept before, or is closing.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace. Needs the Ads add-on.
+
+        Platforms: meta, google
+
+        Args:
+            account_id: The ads account id of the ad account by Zernio. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.keep_managed_ad_account(account_id=account_id)
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Close an ad account by Zernio",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_close_managed_ad_account(account_id: str) -> str:
+        """Close an ad account by Zernio
+
+        Closes an ad account by Zernio: ads stop now, spend the network reports late is charged for about 72 hours (`state: settling`, `settlesAt`), then the account closes. Unspent money stays in your balance. Repeating it answers the account as it stands.
+
+        ### Errors
+
+        - 400 `invalid_field_value` on `accountId`: not an ad account by Zernio.
+        - 409 `invalid_resource_state`: the account is still being created. Close it once it is open.
+
+        Answers 404 unless ad accounts by Zernio are enabled for the account's workspace. Needs an owner or billing admin of that workspace with access to every profile, through a full-access key or a signed-in session.
+
+        Platforms: meta, google
+
+        Args:
+            account_id: The ads account id of the ad account by Zernio. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.close_managed_ad_account(
+                account_id=account_id
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
             title="Get ad account DSA defaults",
             readOnlyHint=True,
             destructiveHint=False,
@@ -6873,6 +8035,7 @@ def register_generated_tools(mcp, _get_client):
             "xads",
             "redditads",
             "snapchatads",
+            "microsoftads",
         ]
         | None = None,
         type: Literal[
@@ -6891,12 +8054,12 @@ def register_generated_tools(mcp, _get_client):
 
         Lists the custom audiences in an ad account so you can reuse them for targeting.
 
-        Supports Meta, Google, TikTok, Pinterest, LinkedIn, X, and Reddit.
+        Supports Meta, Google, TikTok, Pinterest, LinkedIn, X, Reddit, Snapchat and Microsoft Ads.
 
         On Reddit, `size` is the lower bound of Reddit's matched-users range, and `status` is `too_small`
         while the list has matched fewer than 1,000 people.
 
-        Platforms (the platform parameter takes): facebook, instagram, googleads, tiktok, tiktokads, pinterest, linkedin, linkedinads, twitter, xads, redditads, snapchatads
+        Platforms (the platform parameter takes): facebook, instagram, googleads, tiktok, tiktokads, pinterest, linkedin, linkedinads, twitter, xads, redditads, snapchatads, microsoftads
 
         Args:
             account_id: Account ID (required)
@@ -6930,8 +8093,8 @@ def register_generated_tools(mcp, _get_client):
 
         ### Audience types by platform
 
-        - `customer_list`: Meta, Google, X, LinkedIn, TikTok, Pinterest, and Reddit.
-        - `website` (pixel/tag visitors): Meta, TikTok, Pinterest, Google, and Reddit.
+        - `customer_list`: Meta, Google, X, LinkedIn, TikTok, Pinterest, Reddit, Snapchat and Microsoft Ads.
+        - `website` (pixel/tag visitors): Meta, TikTok, Pinterest, Google, Reddit and Microsoft Ads.
         - `lookalike`: Meta, TikTok, Pinterest and Google (Reddit's API cannot create one).
         - `meta_engagement`: Meta-only.
         - `tiktok_engagement`: TikTok-only.
@@ -6943,9 +8106,9 @@ def register_generated_tools(mcp, _get_client):
         ### Per-platform rules for `website`
 
         - Meta: `pixelId` required, `retentionDays` 1-180, optional `urlContains` or raw `rule`. `event` is not accepted.
-        - TikTok: `pixelId` required, `retentionDays` one of 7, 14, 30, 60, 90, 180. `event` is a TikTok pixel event (see below), optional ...
+        - TikTok: `pixelId` required, `retentionDays` one of 7, 14, 30, 60, 90, 180. `event` is a ...
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat, microsoft
 
         Args:
             body: Full request body as documented in the API reference. (required)"""
@@ -6971,7 +8134,7 @@ def register_generated_tools(mcp, _get_client):
 
         Returns the local audience record and fresh data from Meta (if available).
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat, microsoft
 
         Args:
             audience_id: The Zernio audience id (the id field of GET /v1/ads/audiences), not the platform segment id. (required)"""
@@ -7053,7 +8216,7 @@ def register_generated_tools(mcp, _get_client):
 
         ### By platform
 
-        - Deleted: Meta, Google, TikTok, LinkedIn list and engagement segments, X, and Reddit.
+        - Deleted: Meta, Google, TikTok, LinkedIn list and engagement segments, X, Reddit, Snapchat and Microsoft Ads.
         - Archived (how those platforms remove them): Pinterest audiences and LinkedIn `website_retargeting` segments.
         - Local only: `saved_targeting` audiences exist only on Zernio, so only the local record is removed.
 
@@ -7063,7 +8226,7 @@ def register_generated_tools(mcp, _get_client):
 
         If the platform refuses, the error is returned and the Zernio record is kept, so a retry is safe. An audience the platform no longer has counts as removed.
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat, microsoft
 
         Args:
             stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later.
@@ -7105,7 +8268,7 @@ def register_generated_tools(mcp, _get_client):
         | Meta | every key except `xHandle` |
         | Google | `email`, `phone`, and the address (`firstName`, ...
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat, microsoft
 
         Args:
             audience_id: The Zernio audience id (the id field of GET /v1/ads/audiences), not the platform segment id. (required)
@@ -7132,7 +8295,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Remove users from audience
 
-        Removes people from a customer list audience on Meta, Google Ads, TikTok, LinkedIn, Pinterest, X, Reddit or Snapchat. Same body as
+        Removes people from a customer list audience on Meta, Google Ads, TikTok, LinkedIn, Pinterest, X, Reddit, Snapchat or Microsoft Ads. Same body as
         `POST /v1/ads/audiences/{audienceId}/users`: plaintext keys are normalized and SHA-256 hashed
         exactly like an upload and hashed keys are sent as is, so a row removes the person it added.
 
@@ -7140,9 +8303,9 @@ def register_generated_tools(mcp, _get_client):
         - Max 10,000 users per request. The platform applies the removal asynchronously, so the audience size does not drop immediately.
         - TikTok, LinkedIn, Pinterest and Reddit match on email only: a row without an email counts in `invalid`, and a request with no email at all returns 400. X matches on email and `xHandle`, Google on email, phone and name with address, and Snapchat on email and phone, like the upload.
         - TikTok refuses a removal that would leave the audience under 1,000 people.
-        - LinkedIn removes them right away. On ...
+        - LinkedIn removes them ...
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat, microsoft
 
         Args:
             audience_id: The Zernio audience id (the id field of GET /v1/ads/audiences), not the platform segment id. (required)
@@ -7546,7 +8709,7 @@ def register_generated_tools(mcp, _get_client):
     def ad_campaign_results_list_campaign_result_metrics() -> str:
         """List your result metrics
 
-        The metric keys your team has sent, with their label and kind, then the formulas: your own and the built-in ones (`cac_percent`, `cost_per_sale`, `cost_per_qualified_lead`, `lead_to_sale`, `qualified_rate`, `zernio_roas`).
+        The metric keys your team has sent, with their label and kind, then the formulas: your own and the built-in ones (`cac_percent`, `cost_per_sale`, `cost_per_lead`, `cost_per_qualified_lead`, `lead_to_sale`, `qualified_rate`, `zernio_roas`).
 
         Once you set a margin with `PUT /v1/ads/campaign-results/profit`, the built-ins add `profit`, `poas` and `profit_after_ads`. A new key appears as a `count` labelled from the key; name it, or define a formula, with `PUT /v1/ads/campaign-results/metrics/{key}`.
 
@@ -7705,6 +8868,7 @@ def register_generated_tools(mcp, _get_client):
         from_date: str | None = None,
         to_date: str | None = None,
         view: Literal["full", "summary"] = "summary",
+        include_metrics: bool = True,
     ) -> str:
         """List ads
 
@@ -7742,7 +8906,7 @@ def register_generated_tools(mcp, _get_client):
                 profile_id: Profile ID
                 campaign_id: Platform campaign ID (filter ads within a campaign)
                 ad_set_id: Platform ad set ID (filter ads within an ad set, the /{adset_id}/ads read of an adset-centric dashboard).
-                platform_ad_id: Meta ad ID. Returns the ad with this platform-side ad ID.
+                platform_ad_id: Platform ad ID, or up to 100 comma-separated (`?platformAdId=120,121`). Returns the ads with these platform-side ad IDs.
                 effective_object_story_id: Facebook `{pageId}_{postId}` of the post the ad's engagement lives on (Meta `effective_object_story_id`). Use to map a Business-Manager-visible post back to the Zernio ad.
                 effective_instagram_media_id: Instagram media ID of the boosted post (Meta `effective_instagram_media_id`). Use to map a Business-Manager-visible IG post back to the Zernio ad. For a boosted reel it can differ from the media ID you boosted (`platformPostId`), so filter by the ID shown on the ad, not the original reel ID.
                 from_date: Start of metrics date range (YYYY-MM-DD). Defaults to 90 days ago.
@@ -7755,7 +8919,8 @@ def register_generated_tools(mcp, _get_client):
         - `creative` with only `headline`, `body` (cut to 200 characters), `linkUrl`, `callToAction` and `effectiveObjectStoryId`.
         - `metrics` without `costPerAction` and without any metric that is 0: an absent metric means 0.
 
-        Read one ad with `platformAdId` and `view=full` for the rest. Defaults to summary here; pass full for everything."""
+        Read one ad with `platformAdId` and `view=full` for the rest. Defaults to summary here; pass full for everything.
+                include_metrics: Set `false` to read the ads without metrics: no `metrics` field, no metrics read and no metrics backfill, so a call that only needs names and ids is cheap."""
         client = _get_client()
         try:
             response = client.ad_campaigns.list_ads(
@@ -7776,6 +8941,7 @@ def register_generated_tools(mcp, _get_client):
                 from_date=from_date,
                 to_date=to_date,
                 view=view,
+                include_metrics=include_metrics,
             )
             return _format_response(response)
         except Exception as e:
@@ -8444,6 +9610,7 @@ def register_generated_tools(mcp, _get_client):
         to_date: str | None = None,
         has_delivery: bool | None = None,
         min_spend: float | None = None,
+        include_metrics: bool = True,
         live: bool = False,
     ) -> str:
         """List campaigns
@@ -8465,18 +9632,22 @@ def register_generated_tools(mcp, _get_client):
             Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat
 
             Args:
-                include_empty: Meta only. Set true to also list campaigns with ZERO ads, with `adCount: 0` and zeroed metrics.
+                include_empty: Set true to also list campaigns with ZERO ads, on every ads network, with `adCount: 0` and zeroed metrics. They come from the campaigns each network's sync stores and those created through Zernio.
 
-        Campaign reads aggregate over ad documents, so such campaigns are normally invisible. The two-step create (campaign, then ads via `existingCampaignId`) leaves one behind whenever Meta rejects the ad step.
+        Campaign reads aggregate over ads, so such campaigns are normally invisible. The two-step create (campaign, then ads via `existingCampaignId`) leaves one behind whenever the network rejects the ad step.
 
-        Requires `accountId` and `adAccountId`, since an empty campaign has no ad row to resolve a token or ad account from.
+        At most 500 campaigns with zero ads are added: the newest by the platform's creation date first, then those without one (most Google, Microsoft Ads and OpenAI campaigns), newest stored in Zernio first.
+
+        In the answer they sort with the others by spend, so they come after every campaign that spent in the range.
+
+        `pageId` matches none of them, since a campaign with no ads has no Page. With a delivery filter (`hasDelivery=true`, or `minSpend` above 0), only campaigns that delivered in the range stay.
                 page: Page number (1-based)
                 limit
                 source: `all` (default) returns both Zernio-created ads and those discovered from the platform's ad manager. Matches the web UI's default view. Pass `zernio` to restrict to isExternal=false only. Status is NOT filtered by default; use the `status` param for that.
                 platform
                 status: Filter by derived campaign status (post-aggregation). `not_deleted` keeps every status except `cancelled`.
                 ad_account_id: Platform ad account ID (e.g. act_123 for Meta)
-                campaign_id: Platform campaign ID (the `platformCampaignId` on each returned campaign). Returns only that campaign, or an empty list when it is not visible to the caller. Mirrors the same filter on /v1/ads and /v1/ads/tree.
+                campaign_id: Platform campaign ID (the `platformCampaignId` on each returned campaign), or up to 100 comma-separated (`?campaignId=123,456`). Returns only those campaigns, or an empty list when none is visible to the caller. Same list format as on /v1/ads/tree.
                 page_id: Meta only: Facebook Page ID. Campaigns have no Page of their own, so this keeps campaigns having at least one ad backed by this Page, with adCount and metrics computed over those ads only. Mirrors the same filter on /v1/ads and /v1/ads/tree.
                 account_id: Account ID
                 profile_id: Profile ID
@@ -8486,6 +9657,7 @@ def register_generated_tools(mcp, _get_client):
 
         Unlike `status`, which reads a campaign's CURRENT state, this filters on what happened inside the window. It filters the campaign set itself, so `pagination.total` counts only matching campaigns. Mirrors the same filter on /v1/ads/tree.
                 min_spend: Return only campaigns whose spend between `fromDate` and `toDate` reaches this amount, in each campaign's OWN currency (the `currency` field on the campaign). Implies `hasDelivery`; `minSpend=0` applies no filter. Mirrors the same filter on /v1/ads/tree.
+                include_metrics: Set `false` to skip metrics: no `metrics` field, no metrics read, no reach overlay. Campaigns then sort by their newest ad's creation date, newest first; one with no ads (`includeEmpty`) by its own platform creation date, undated last. A delivery filter (`hasDelivery=true`, or `minSpend` above 0) answers 400.
                 live: Read the on/off switches live from the platform instead of returning synced values. See "Status freshness" in the operation description.
 
         - The fresh values are stored (later reads return them too), and the response carries `statusReadAt`, the time of the read.
@@ -8516,6 +9688,7 @@ def register_generated_tools(mcp, _get_client):
                 to_date=to_date,
                 has_delivery=has_delivery,
                 min_spend=min_spend,
+                include_metrics=include_metrics,
                 live=live,
             )
             return _format_response(response)
@@ -8622,7 +9795,7 @@ def register_generated_tools(mcp, _get_client):
                 validate_only: Meta and ChatGPT (OpenAI). Runs campaign validation without creating or persisting a campaign; Idempotency-Key storage is bypassed. Returns HTTP 200 with validateOnly true and status VALIDATED.
 
         OpenAI has no dry-run, so Zernio checks the budget, goal and conversion event itself. `true` on any other platform returns 501 `feature_not_available` (same as POST /v1/ads/create); `false` is ignored.
-                special_ad_categories
+                special_ad_categories: Meta and Reddit only (400 elsewhere). Reddit takes HOUSING, EMPLOYMENT and CREDIT, sent as `special_ad_categories: [HOUSING_EMPLOYMENT_CREDIT]`; other values return 400.
                 budget_amount: Campaign-level (CBO) budget in WHOLE currency units (USD: 50 = $50.00), NOT cents. Meta's own Marketing API takes this same number in minor units, so it is an easy and expensive mix-up. Requires budgetType.
                 budget_type
                 status
@@ -9648,7 +10821,7 @@ def register_generated_tools(mcp, _get_client):
                 account_id: Account ID
                 ad_account_id: Platform ad account id (Meta act_<n>). Lists every synced ad set of that ad account; no campaignId needed.
                 campaign_id: Platform campaign ID
-                ad_set_id: Platform ad set ID
+                ad_set_id: Platform ad set ID, or up to 100 comma-separated (`?adSetId=123,456`).
                 platform
                 status: Filter by the ad set's stored `status`, the value each row returns. A live read does not change it. Rows whose `status` is null match no filter.
                 page
@@ -10810,7 +11983,7 @@ def register_generated_tools(mcp, _get_client):
                 status
                 budget: Object with keys: amount (number) - Minimum varies by platform: TikTok=$20, Pinterest=$5, others=$1; type (one of: daily, lifetime) - OpenAI Ads accepts both and sets the campaign's single spend cap, replacing the previous daily or lifetime cap. A daily cap cannot go back to lifetime (422).
                 targeting: Targeting update. - Meta + TikTok: demographics/interests. - Google: keyword and device bid adjustment edits only. - LinkedIn: locations, B2B facets, interests, behaviors, age, gender, languages, audiences. `interests` and `behaviors` take `{ id }` or a bare id; a malformed entry is a 400. - Pinterest / X: return 501. **Partial update** on Meta, TikTok and LinkedIn: every targeting setting you do not send is preserved. - Meta: Advantage+ audience, placements, custom audiences, exclusions, interests, languages. - TikTok: languages, interest keywords, devices, behaviours. - LinkedIn: skills, member traits, interface locales, and any facet set in Campaign Manager. A field you send replaces its platform counterpart, and an empty or null value (for example `audienceInclude: []`, `industries: []` or `gender: "all"`) clears only that field. Any location field (countries, regions, cities, zips, ...) replaces the whole included location set; an update with no location keeps the current locations. Object with keys: keywords (list of any) - Google only. The FULL desired set of positive keywords for the entire ad group. Omit to leave positives unchanged; [] removes all positives. Negatives are ...; negativeKeywords (list of any) - Google only. The FULL desired set of negative keywords for the entire ad group, independent of positives. - Omit to leave negatives unchanged; [] removes all ...; devices (list of any) - Google only. The FULL new set of device bid modifiers for the campaign. Entries are a device name alone (targeted, bid modifier reset to 1) or { device, ...; ageMin (integer); ageMax (integer); countries (list of string) - ISO 3166-1 alpha-2 codes. On Google this is the FULL new country set for the campaign (same contract as `locations`); on LinkedIn it replaces the campaign's ...; locations (any) - Google and LinkedIn. The FULL new location set for the campaign. Bare country-code array, or an object with countries/regions/cities/zips/metros key lists ...; languages (list of string) - Google only. The FULL new language set for the campaign, as Google language codes (ISO 639-1, plus variants such as `zh_CN`). An unknown code returns 400.; interests (list of any) - Interests from GET /v1/ads/targeting/search, as `{ id, name? }` or a bare id. Empty or null clears them. A malformed entry returns 400.; behaviors (list of any) - Behaviors from GET /v1/ads/targeting/search, as `{ id, name? }` or a bare id. Empty or null clears them. A malformed entry returns 400.; advantage_audience (any) - Meta only. Omit to preserve the existing setting on update. 0 or false = disabled, 1 or true = enabled (booleans are sent to Meta as 1/0). Also accepted as ...
-                creative: Replace or patch the ad's creative. Meta, TikTok, and LinkedIn. **Meta**: patch-style. - Pass any subset: omitted fields are preserved from the live creative, including media (`image_hash`/`video_id` reused, no re-upload) and `url_tags`. Sending the full set (`headline`, `body`, `callToAction`, `linkUrl`, `imageUrl`) rebuilds the creative from scratch. - On lead ads, the instant form is kept through every edit, and `linkUrl` is ignored: Meta requires a lead ad's links to stay on its instant-form link. An edit that changes only `linkUrl` leaves the ad's creative as it is. - Partial patching reads the live `object_story_spec`, which Meta strips on SHARE / page-post / dark post creatives; those return 422 asking for the full set. A `videoUrl`/`videoId` on an image creative is a type change and also needs the full set. - Creatives with an `asset_feed_spec` (several text options, placement or language rules) take text, link, tracking and enhancement edits in place. The new creative is built from the live asset feed with the edited text, and every video, image, label and rule is kept. - On those, `body`, `headline` and `description` replace the one option of that kind. When the feed has several, send `bodies`, `headlines` or `descriptions` with one text per option, in order. `linkUrl` replaces the feed's only destination link. - Image, video and call-to-action changes on asset_feed creatives apply to the story spec (Multiple Text Options creatives). They return 422 when the feed itself holds the images, videos or call-to-action options. - The live creative's deprecated `standard_enhancements` setting (Meta subcode 3858504) is never sent back; every other enhancement setting is kept. - `existingCreativeId` repoints the ad at a creative from GET /v1/ads/creatives and ignores every other field. - `leadGenFormId` moves a lead ad to another instant form. `caption` sets the display link of a link ad. - In a dynamic creative ad set (`is_dynamic_creative`), only asset feed creatives run: a full rebuild, or `existingCreativeId` pointing at a creative without an asset feed, returns 422. Text edits update the feed. - Meta creatives are immutable: any change creates a new creative and repoints the ad. The old creative stays on the ad account for historical reporting. - `creativeFeatures` is Meta-only. Omitted settings are preserved from the live creative, including on full rebuilds; a supplied creativeFeatures map overrides individual existing keys. - A `creative` object with no recognised field (`promotion` alone does not count) is a 400 `missing_required_field` when it is the only update, and is ignored (no creative rebuild) next to another updatable field. **TikTok**: patch-style. Pass any subset. - `headline` is ignored (no headline slot). - `body` becomes the in-feed `ad_text`; `linkUrl` becomes `landing_page_url`; `videoUrl` triggers a fresh upload. - `description`, `videoId` and `existingCreativeId` are Meta-only and return 400. **LinkedIn**: requires new media (image via `imageUrl` or video via `videoUrl`); a text-only update returns 400. - Uploads the media, creates a new inline media creative on the same campaign, and removes the old creative. `platformAdId` and `creative.creativeId` move to the new one. - The new creative keeps the old one's state. A `DRAFT` or `PAUSED` creative is re-created `DRAFT`, because LinkedIn refuses `PAUSED` before review is `APPROVED`. - If the old creative cannot be removed, the new one is deleted and the LinkedIn error is returned. - `videoId` and `existingCreativeId` are Meta-only and return 400. Object with keys: promotion (object) - Not supported. Send null or omit the field, and set the Promotion on the ad in Ads Manager. Any object is rejected with 400 invalid_field_value. Meta ...; creativeFeatures (object); messageExtensions (list of objects with keys type) - Meta only. Rebuilds the creative with this messaging add-on and repoints the ad at it. A rebuild that does not send it keeps the add-on the creative already ...; catalogFormat (one of: single_image, carousel_images_multi_items, carousel_images_single_item, carousel_slideshows) - Meta catalog template ads only. Rebuilds the creative with this `template_data.format_option` (same mapping as on create) and repoints the ad at the new ...; headline (string) - Meta and LinkedIn (TikTok has no headline slot); longHeadline (string) - Google Display only. Replaces the responsive display ad's long headline.; businessName (string) - Google Display only. Replaces the responsive display ad's business name.; squareImageUrl (string) - Google Display only. Uploaded as a new square (1:1) marketing image asset that replaces the current one.; body (string) - Primary text. On a Meta asset_feed creative it replaces the feed's only body option and the story text (422 when it has several: send `bodies`). Sent with ...; bodies (list of string) - Meta only. The primary text options of an asset_feed creative, one text per option in the order GET /v1/ads/{adId} returns them. Each replaces the option in ...; headlines (list of string) - Meta only. Same as `bodies`, for the headline options (Meta `asset_feed_spec.titles`). Add `headline` to set the story's fallback title. Not the top-level ...; description (string) - Link description slot (Meta `link_data.description` / `video_data.link_description`, LinkedIn creative description).; descriptions (list of string) - Meta only. Same as `bodies`, for the description options. Add `description` to set the story's fallback description. Not the top-level Google `descriptions`.; callToAction (string); linkUrl (string); imageUrl (string); videoUrl (string); videoId (string) - Meta only. Reuse an already-uploaded ad video (from POST /v1/ads/videos or GET /v1/ads/videos) instead of re-uploading via videoUrl.; existingCreativeId (string) - Meta only. Repoint the ad at an existing library creative (from GET /v1/ads/creatives); all other creative fields are ignored.; leadGenFormId (string) - Meta only. Moves a lead ad to another instant form (from GET /v1/ads/lead-forms), keeping the rest of the creative. Returns 422 on an ad that does not open an ...; caption (string) - Meta only. The display link shown on link (image) ads, Meta link_data.caption. Returns 422 on video creatives and on asset feeds without a link.; callToActionLink (string) - Meta only. The map location the `GET_DIRECTIONS` button opens, while the ad link stays as it is. Send it with `callToAction: GET_DIRECTIONS`. - 400 with any ...
+                creative: Replace or patch the ad's creative. Meta, TikTok, and LinkedIn. **Meta**: patch-style. - Pass any subset: omitted fields are preserved from the live creative, including media (`image_hash`/`video_id` reused, no re-upload) and `url_tags`. Sending the full set (`headline`, `body`, `callToAction`, `linkUrl`, `imageUrl`) rebuilds the creative from scratch. - On lead ads, the instant form is kept through every edit, and `linkUrl` is ignored: Meta requires a lead ad's links to stay on its instant-form link. An edit that changes only `linkUrl` leaves the ad's creative as it is. - Partial patching reads the live `object_story_spec`, which Meta strips on SHARE / page-post / dark post creatives; those return 422 asking for the full set. A `videoUrl`/`videoId` on an image creative is a type change and also needs the full set. - Creatives with an `asset_feed_spec` (several text options, placement or language rules) take text, link, tracking and enhancement edits in place. The new creative is built from the live asset feed with the edited text, and every video, image, label and rule is kept. - On those, `body`, `headline` and `description` replace the one option of that kind. When the feed has several, send `bodies`, `headlines` or `descriptions` with one text per option, in order. `linkUrl` replaces the feed's only destination link. - Image, video and call-to-action changes on asset_feed creatives apply to the story spec (Multiple Text Options creatives). They return 422 when the feed itself holds the images, videos or call-to-action options. - The live creative's deprecated `standard_enhancements` setting (Meta subcode 3858504) is never sent back; every other enhancement setting is kept. - `existingCreativeId` repoints the ad at a creative from GET /v1/ads/creatives and ignores every other field. - `leadGenFormId` moves a lead ad to another instant form. `caption` sets the display link of a link ad. - In a dynamic creative ad set (`is_dynamic_creative`), only asset feed creatives run: a full rebuild, or `existingCreativeId` pointing at a creative without an asset feed, returns 422. Text edits update the feed. - Meta creatives are immutable: any change creates a new creative and repoints the ad. The old creative stays on the ad account for historical reporting. - `creativeFeatures` is Meta-only. Omitted settings are preserved from the live creative, including on full rebuilds; a supplied creativeFeatures map overrides individual existing keys. - A `creative` object with no recognised field (`promotion` alone does not count) is a 400 `missing_required_field` when it is the only update, and is ignored (no creative rebuild) next to another updatable field. **TikTok**: patch-style. Pass any subset. - `headline` is ignored (no headline slot). - `body` becomes the in-feed `ad_text`; `videoUrl` triggers a fresh upload; `platformPostId` swaps the Spark post. - `callToAction`, `linkUrl` and `sparkAuthCode` return 400 `invalid_field_value`: TikTok's update cannot change them on an existing ad, so create a new ad in the same ad group instead. - `description`, `videoId` and `existingCreativeId` are Meta-only and return 400. **LinkedIn**: requires new media (image via `imageUrl` or video via `videoUrl`); a text-only update returns 400. - Uploads the media, creates a new inline media creative on the same campaign, and removes the old creative. `platformAdId` and `creative.creativeId` move to the new one. - The new creative keeps the old one's state. A `DRAFT` or `PAUSED` creative is re-created `DRAFT`, because LinkedIn refuses `PAUSED` before review is `APPROVED`. - If the old creative cannot be removed, the new one is deleted and the LinkedIn error is returned. - `videoId` and `existingCreativeId` are Meta-only and return 400. Object with keys: promotion (object) - Not supported. Send null or omit the field, and set the Promotion on the ad in Ads Manager. Any object is rejected with 400 invalid_field_value. Meta ...; creativeFeatures (object); messageExtensions (list of objects with keys type) - Meta only. Rebuilds the creative with this messaging add-on and repoints the ad at it. A rebuild that does not send it keeps the add-on the creative already ...; catalogFormat (one of: single_image, carousel_images_multi_items, carousel_images_single_item, carousel_slideshows) - Meta catalog template ads only. Rebuilds the creative with this `template_data.format_option` (same mapping as on create) and repoints the ad at the new ...; headline (string) - Meta and LinkedIn (TikTok has no headline slot); longHeadline (string) - Google Display only. Replaces the responsive display ad's long headline.; businessName (string) - Google Display only. Replaces the responsive display ad's business name.; squareImageUrl (string) - Google Display only. Uploaded as a new square (1:1) marketing image asset that replaces the current one.; body (string) - Primary text. On a Meta asset_feed creative it replaces the feed's only body option and the story text (422 when it has several: send `bodies`). Sent with ...; bodies (list of string) - Meta only. The primary text options of an asset_feed creative, one text per option in the order GET /v1/ads/{adId} returns them. Each replaces the option in ...; headlines (list of string) - Meta only. Same as `bodies`, for the headline options (Meta `asset_feed_spec.titles`). Add `headline` to set the story's fallback title. Not the top-level ...; description (string) - Link description slot (Meta `link_data.description` / `video_data.link_description`, LinkedIn creative description).; descriptions (list of string) - Meta only. Same as `bodies`, for the description options. Add `description` to set the story's fallback description. Not the top-level Google `descriptions`.; callToAction (string); linkUrl (string); imageUrl (string); videoUrl (string); videoId (string) - Meta only. Reuse an already-uploaded ad video (from POST /v1/ads/videos or GET /v1/ads/videos) instead of re-uploading via videoUrl.; existingCreativeId (string) - Meta only. Repoint the ad at an existing library creative (from GET /v1/ads/creatives); all other creative fields are ignored.; leadGenFormId (string) - Meta only. Moves a lead ad to another instant form (from GET /v1/ads/lead-forms), keeping the rest of the creative. Returns 422 on an ad that does not open an ...; caption (string) - Meta only. The display link shown on link (image) ads, Meta link_data.caption. Returns 422 on video creatives and on asset feeds without a link.; callToActionLink (string) - Meta only. The map location the `GET_DIRECTIONS` button opens, while the ad link stays as it is. Send it with `callToAction: GET_DIRECTIONS`. - 400 with any ...
                 name: Rename the ad. Now propagated to Meta (POST /{ad-id}); non-Meta platforms return 501.
                 idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
@@ -10960,7 +12133,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """List campaign assets
 
-        Lists the sitelinks, callouts and other assets attached directly to a Google campaign.
+        Lists the sitelinks, callouts and other assets attached directly to a Google campaign, and its business name and logo with their approval status.
 
         Fresh reads are cached for 10 minutes; exhausted quota may return the last successful read with stale=true. Inherited assets are not included.
 
@@ -11002,12 +12175,20 @@ def register_generated_tools(mcp, _get_client):
         structured_snippets: list[dict[str, Any]] | None = None,
         call_assets: list[dict[str, Any]] | None = None,
         images: list[str] | None = None,
+        business_name: str | None = None,
+        business_logo: str | None = None,
     ) -> str:
         """Attach campaign assets
 
-        Adds sitelinks, callouts, structured snippets, call assets (phone numbers) and images to a Google campaign in one step.
+        Adds sitelinks, callouts, structured snippets, call assets (phone numbers), images, and a Search campaign's business name and logo to a Google campaign in one step.
 
         Creates and attaches sitelinks, callouts, structured snippets, call assets and image assets in one Google mutation. Google shows images only on accounts it deems eligible (account age, policy history, vertical).
+
+        `businessName` and `businessLogo` are attached after that as the campaign's `BUSINESS_NAME` and `BUSINESS_LOGO` assets, with the same checks as `POST /v1/ads/create`. Google may refuse them (advertiser verification, policy):
+
+        - When anything else in the request was attached, a refused one is listed in `warnings` (`business_name_not_attached:`, `business_logo_not_attached:`).
+        - When nothing was attached, the request answers `422 invalid_field_value`.
+        - Read their approval status with GET and remove them with DELETE on this path.
 
         Platforms: google
 
@@ -11021,7 +12202,9 @@ def register_generated_tools(mcp, _get_client):
             callouts
             structured_snippets: Each item is an object with keys: header (one of: Amenities, Brands, Courses, Degree programs, Destinations, Featured hotels, Insurance coverage, Models, Neighborhoods, Service catalog, Shows, Styles, Types; required); values (list of string, required)
             call_assets: Each item is an object with keys: countryCode (string, required) - Two-letter ISO 3166-1 alpha-2 country code of the phone number, such as US. Sent to Google in upper case.; phoneNumber (string, required) - The phone number people call, as you would dial it. Digits, spaces, +, -, . and parentheses.; conversionReportingState (one of: USE_ACCOUNT_LEVEL_CALL_CONVERSION_ACTION, USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, DISABLED) - How calls from this asset count as conversions: the account's call conversion setting, the conversion action in conversionAction, or not at all. Google uses ...; conversionAction (string) - Conversion action resource name that counts calls from this asset. Required when conversionReportingState is USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, and ...; adSchedule (list of objects with keys dayOfWeek, startHour, startMinute, endHour, endMinute) - When the call asset can show. It shows at all times when omitted.
-            images: Public image URLs, uploaded to Google as image assets. Landscape 1.91:1 (min 600x314) or square 1:1 (min 300x300), up to 5 MB each."""
+            images: Public image URLs, uploaded to Google as image assets. Landscape 1.91:1 (min 600x314) or square 1:1 (min 300x300), up to 5 MB each.
+            business_name: Search campaigns: the business name Google shows next to the ads (`BUSINESS_NAME` campaign asset).
+            business_logo: Search campaigns: public URL of the business logo (`BUSINESS_LOGO` campaign asset). PNG or JPG, square, at least 128x128 (1200x1200 recommended), up to 5120 KB."""
         client = _get_client()
         try:
             response = client.ad_campaigns.attach_campaign_assets(
@@ -11035,6 +12218,8 @@ def register_generated_tools(mcp, _get_client):
                 structured_snippets=structured_snippets,
                 call_assets=call_assets,
                 images=images,
+                business_name=business_name,
+                business_logo=business_logo,
             )
             return _format_response(response)
         except Exception as e:
@@ -11905,6 +13090,7 @@ def register_generated_tools(mcp, _get_client):
         - TikTok targeting: a 400 names the field for ZIP codes (`targeting.locations.zips`), gender, ages under 18 (`targeting.ageMin`), interest keywords (`keyword:` ids in `targeting.interests`) and hashtag behaviors.
         - TikTok also refuses Smart Targeting (`smartTargeting`) and lookalike audiences (`targeting.audienceInclude` / `targeting.audienceExclude`). Without an age, the ad group targets 18+.
         - TikTok sets the category when the campaign is created, so it is a 400 with `smartPlus` or `existingCampaignId`.
+        - Reddit: HOUSING, EMPLOYMENT and CREDIT, sent as the new campaign's `special_ad_categories: [HOUSING_EMPLOYMENT_CREDIT]`. Other values return 400.
                 special_ad_category_country: Meta (metaads) only. 2-letter ISO country codes the special ad category applies to. Requires specialAdCategories to be set (400 otherwise).
                 regional_regulated_categories: Meta only. Regional regulation categories required when the ad set targets certain countries (e.g. AUSTRALIA_FINSERV, AUSTRALIA_UNIVERSAL, BRAZIL_REGULATION, INDIA_FINSERV, MALAYSIA_UNIVERSAL, SINGAPORE_UNIVERSAL, TAIWAN_FINSERV, TAIWAN_UNIVERSAL, THAILAND_UNIVERSAL, US_SECURITIES_LICENSING). Forwarded to the ad set.
                 regional_regulation_identities: Meta only. Verified identity IDs of the beneficiary and payer for each declared regionalRegulatedCategories value. Ignored when adSetId adds the ad to an existing ad set.
@@ -11969,6 +13155,8 @@ def register_generated_tools(mcp, _get_client):
         `app_promotion` is not available on a Spark post.
 
         A Smart+ Spark ad uses a dynamic CTA portfolio, sent as ad_configuration.call_to_action_id (TikTok accepts no named call to action there). Zernio creates one per ad account and reuses it; `callToAction` is rejected with a 400 on this path.
+
+        TikTok bids for a Smart+ ad itself: any `bidStrategy` other than LOWEST_COST_WITHOUT_CAP, or a `bidAmount`, is rejected with a 400.
                 spark_posts: TikTok Smart+ only (requires `smartPlus: true`; a 400 on other platforms). Several Spark posts as creatives of ONE Smart+ ad, each with its own post code. Replaces `platformPostId` + `sparkAuthCode`. TikTok allows 1-50 per ad, and posts from different creators can mix. - Without `adSetId`: creates campaign + ad group + one ad carrying all of them. - With `adSetId`: creates one new ad with all of them in that ad group. Each item is an object with keys: platformPostId (string, required) - TikTok post (item) id.; sparkAuthCode (string, required) - That post's Spark code.
                 promo_codes: TikTok Smart+ Web Conversions only (requires `smartPlus: true`, goal `conversions`). Promo codes or offers TikTok highlights on the ad (Ads Manager's "Add promo code or offer"). - A promo code needs shoppers to enter it at checkout. - An entry without `promoCode` is an offer applied automatically. Rejected with a 400 on other platforms and on Lead Generation campaigns. Each item is an object with keys: discountType (one of: PERCENTAGE, CASH; required); discountValue (number, required) - PERCENTAGE: integer 1-100. CASH: amount greater than 0 in discountCurrency.; discountCurrency (string) - ISO 4217; required for CASH.; promoCode (string) - Code entered at checkout; omit for an automatic offer.; minimumPurchaseType (one of: QUANTITY, SUBTOTAL); minimumPurchaseValue (number) - Required with minimumPurchaseType; QUANTITY is an integer >= 0, SUBTOTAL an amount > 0.; minimumPurchaseCurrency (string) - ISO 4217; required for SUBTOTAL.
                 promoted_object: Meta, TikTok and Reddit. What the conversion ad set optimizes toward, so a boost of an existing organic post can run for a conversion instead of only engagement or traffic. Required when `goal` is `conversions` (Meta also `lead_conversion`); ignored on goals that do not optimize for a conversion. - Meta: `pixelId` + `customEventType` (a commerce event such as PURCHASE under `conversions`, a leads-class event such as LEAD under `lead_conversion`), or `customConversionId` for a Custom Conversion, or `customEventType: OTHER` + `customEventStr` for a pixel custom event. - Meta: becomes the ad set `promoted_object`; without it Meta rejects the ad set ("Please select a promoted object", subcode 1815430). With `adSetId` the existing ad set already carries it. - TikTok: BOTH `pixelId` and `customEventType` are required. TikTok refuses a conversion ad group with no pixel ("Please select a pixel") or with a pixel but no event ("Select a pixel event."). - TikTok: combine freely with `platformPostId` + `sparkAuthCode`; the pixel lives on the ad group and the Spark item on the creative. - Reddit: every ad group carries a pixel, whatever the goal. `pixelId` picks it (default: the ad account's first pixel; 422 when the account has none). - Reddit: `conversions` requires `customEventType` (PURCHASE, LEAD, COMPLETE_REGISTRATION, SIGN_UP, ADD_TO_CART, PAGE_VISIT, VIEW_CONTENT or CONTENT_VIEW), and the pixel must already have received that event (422 otherwise). `lead_generation` needs the pixel to have received Lead. Object with keys: pixelId (string) - Meta Pixel id, TikTok Pixel (numeric id or the alphanumeric pixel code from Events Manager, resolved for you), or Reddit pixel id.; customEventType (string) - Meta: standard pixel event (PURCHASE, LEAD, ...) or OTHER with customEventStr. TikTok: optimization_event code (e.g. ON_WEB_ORDER, SHOPPING, FORM) or the ...; customEventStr (string) - Meta only. Pixel custom event name as it appears in Events Manager; requires customEventType OTHER.; customConversionId (string) - Meta only. Custom Conversion to optimize against, instead of pixelId + customEventType.
@@ -12512,6 +13700,7 @@ def register_generated_tools(mcp, _get_client):
         multi_advertiser: Literal["OPT_IN", "OPT_OUT"] | None = None,
         ai_disclosure: Literal["OPT_IN", "OPT_OUT"] | None = None,
         website_only: bool | None = None,
+        allow_comments: bool | None = None,
         retry_on_server_error: bool | None = None,
         validate_only: bool | None = None,
         budget_amount: float | None = None,
@@ -12792,6 +13981,10 @@ def register_generated_tools(mcp, _get_client):
 
             Creates a paid ad with your own creative, building the campaign and ad set it needs or adding it to existing ones.
 
+            This is the general create ad endpoint, also for lead ads and lead form ads (instant form ads on Meta, lead gen form ads on LinkedIn): create the lead form with POST /v1/ads/lead-forms, then pass its id as `leadGenFormId` with `goal: lead_generation` so the ad opens that form.
+
+            Click-to-Message ads use POST /v1/ads/messaging.
+
             Works across Meta, Google Ads, Pinterest, TikTok, X, LinkedIn, OpenAI Ads (ChatGPT Ads), Reddit Ads, Microsoft Ads, Snapchat Ads and Amazon Ads (Sponsored Products, Sponsored Brands and Sponsored Display, see `AmazonAdsPlatformData`). Per-platform required fields, budget minimums, and video-ad rules are documented on each property below.
 
             ### Request shapes
@@ -12799,10 +13992,7 @@ def register_generated_tools(mcp, _get_client):
             The body selects one of these mutually exclusive shapes:
 
             - Legacy single-creative shape (all platforms, the default).
-            - Meta-only multi-creative shape via the creatives array: one ad set with N ads sharing budget and targeting.
-            - Attach shape via adSetId: adds one new ad to an existing ad set, inheriting its budget, targeting, and schedule (Meta, Google Ads, TikTok, and LinkedIn).
-
-            On LinkedIn, adSetId in the attach shape is the existing Campaign id, and the budget, schedule, targeting and bidding fields must be ...
+            - Meta-only multi-creative shape via the creatives array: one ad set with ...
 
             Platforms: meta, google, tiktok, linkedin, pinterest, x, openai, reddit, microsoft, amazon, snapchat
 
@@ -12913,6 +14103,7 @@ def register_generated_tools(mcp, _get_client):
         - Omitted or false: keeps Meta's default.
         - Applies to new creatives (single, creatives[] and adSetId attach); rejected with existingCreativeId.
         - Meta rejects it when the campaign uses Website and App conversion locations.
+                allow_comments: Reddit only (400 elsewhere). `false` creates the ad post with comments turned off. Defaults to true. Applies to every Reddit create shape, since each one creates a new ad post.
                 retry_on_server_error: Meta only. `true` returns a 400 elsewhere, `false` is ignored there.
 
         When Meta answers a create with a 5xx and reading the parent back by name finds no such object, Zernio sends the create again (at most 3 POSTs per object, never for an object created ACTIVE) and reports it in `recoveredWrites`.
@@ -13069,7 +14260,7 @@ def register_generated_tools(mcp, _get_client):
         - X: description, video and callToAction are rejected with 400 (promote a post that carries a video with POST /v1/ads/boost).
         - OpenAI Ads: required, uploaded as the chat card's image (OpenAI has no video ad format).
         - Reddit: builds an image ad (requires `linkUrl`). On a Reddit video ad it is the fallback for `video.thumbnailUrl`.
-                images: Google Display (Responsive Display Ads) only. Google RDA requires both a landscape (1.91:1) and a square (1:1) marketing image; sending only one is rejected upstream as 'Too few.' (NOT_ENOUGH_*_MARKETING_IMAGE_ASSET). Supply both URLs here. Either this field or the legacy `imageUrl` can provide the landscape, but `square` has no legacy counterpart, so it must be set here for Display. Object with keys: landscape (string) - Landscape 1.91:1 marketing image URL (e.g. 1200x628). Also accepted via the top-level `imageUrl` for backward compatibility.; square (string) - Square 1:1 marketing image URL (e.g. 1080x1080). Required for Google Display.
+                images: Google Display (Responsive Display Ads): `landscape` and `square`. Google RDA requires both a landscape (1.91:1) and a square (1:1) marketing image; sending only one is rejected upstream as 'Too few.' (NOT_ENOUGH_*_MARKETING_IMAGE_ASSET). Supply both URLs here. Google Search: `logo` only, the campaign's business logo. Either this field or the legacy `imageUrl` can provide the landscape, but `square` has no legacy counterpart, so it must be set here for Display. Object with keys: landscape (string) - Landscape 1.91:1 marketing image URL (e.g. 1200x628). Also accepted via the top-level `imageUrl` for backward compatibility.; square (string) - Square 1:1 marketing image URL (e.g. 1080x1080). Required for Google Display.; logo (string) - Google Search only (ignored on every other campaign type and on Microsoft Ads). The business logo shown with the ads of the new campaign, attached to it after ...
                 video: Creates a single VIDEO ad. Meta (facebook, instagram), LinkedIn and Reddit. Mutually exclusive with `imageUrl`. Supply `url` to upload a file, or `id` to reuse a video already on the ad account (list them with GET /v1/ads/videos). Works on the single-ad and attach (`adSetId`) shapes; for Meta multi-creative, set `video` per entry inside `creatives[]` instead. Supply MP4 H.264/AAC, 3s-30min, 75KB-500MB. - Reddit: `url`, `linkUrl` and a thumbnail (`thumbnailUrl`, or `imageUrl`) are all required. - LinkedIn: uploaded under the authoring Company Page (see `organizationId`) and the campaign format is set to SINGLE_VIDEO. LinkedIn ignores `thumbnailUrl` (it auto-generates the poster frame). Object with keys: url (string) - Public URL of the video. Meta: uploaded via chunked transfer on /act_X/advideos, then the request blocks on Meta's transcoding until status.video_status === ...; id (string) - Meta only. Reuse a video ALREADY uploaded to this ad account instead of re-uploading the file: pass the `videoId` returned by a previous create. Wins over ...; thumbnailUrl (string) - Public URL of a still-image thumbnail for the video. OPTIONAL. - Meta, omitted: the poster is auto-generated from Meta's own preferred video thumbnail (the ...
                 creatives: Meta-only. When present, switches to the multi-creative shape: creates 1 campaign + 1 ad set + N ads (one per entry here). Mutually exclusive with `adSetId`. With `existingCampaignId` it creates 1 ad set + N ads under that campaign, so one call per audience launches a creative matrix. Top-level `headline` / `body` / `imageUrl` / `linkUrl` / `callToAction` are ignored in this mode. Entries that repeat an `imageUrl` or `video.url` share one upload. Each item is an object with keys: creativeFeatures (object) - Replaces the entire top-level creativeFeatures map for this item. Omit to inherit; an empty map clears these defaults.; name (string) - Exact name for this ad. Falls back to `<name> #N` (N = 1-based position).; headline (string, required); body (string, required); description (string) - Link description for this ad (link_data.description; video creatives: video_data.link_description). Falls back to the top-level `description`; when both are ...; imageUrl (string) - Image creative. Mutually exclusive with `video`.; video (object with keys url, thumbnailUrl) - Video creative for this entry. Mutually exclusive with `imageUrl`. thumbnailUrl is optional: when omitted, the poster is auto-generated from Meta's preferred ...; linkUrl (string, required); callToAction (one of: BOOK_TRAVEL, CONTACT_US, DONATE, DONATE_NOW, DOWNLOAD, GET_DIRECTIONS, GO_LIVE, INTERESTED, LEARN_MORE, SEE_DETAILS, LIKE_PAGE, MESSAGE_PAGE, RAISE_MONEY, SAVE, SEND_TIP, SHOP_NOW, SIGN_UP, VIEW_INSTAGRAM_PROFILE, INSTAGRAM_MESSAGE, LOYALTY_LEARN_MORE, PURCHASE_GIFT_CARDS, PAY_TO_ACCESS, SEE_MORE, TRY_IN_CAMERA, WHATSAPP_LINK, GET_IN_TOUCH, TRY_NOW, ASK_A_QUESTION, START_A_CHAT, CHAT_NOW, ASK_US, CHAT_WITH_US, SHOP_ON_RETAILER, BOOK_NOW, CHECK_AVAILABILITY, ORDER_NOW, WHATSAPP_MESSAGE, GET_MOBILE_APP, INSTALL_MOBILE_APP, USE_MOBILE_APP, INSTALL_APP, USE_APP, PLAY_GAME, TRY_DEMO, WATCH_VIDEO, WATCH_MORE, OPEN_LINK, NO_BUTTON, LISTEN_MUSIC, MOBILE_DOWNLOAD, GET_OFFER, GET_OFFER_VIEW, BUY_NOW, BUY_TICKETS, UPDATE_APP, BET_NOW, ADD_TO_CART, SELL_NOW, GET_SHOWTIMES, LISTEN_NOW, GET_EVENT_TICKETS, REMIND_ME, SEARCH_MORE, PRE_REGISTER, SWIPE_UP_PRODUCT, SWIPE_UP_SHOP, PLAY_GAME_ON_FACEBOOK, VISIT_WORLD, OPEN_INSTANT_APP, JOIN_GROUP, GET_PROMOTIONS, SEND_UPDATES, INQUIRE_NOW, VISIT_PROFILE, CHAT_ON_WHATSAPP, EXPLORE_MORE, CONFIRM, JOIN_CHANNEL, MAKE_AN_APPOINTMENT, ASK_ABOUT_SERVICES, BOOK_A_CONSULTATION, GET_A_QUOTE, BUY_VIA_MESSAGE, ASK_FOR_MORE_INFO, VIEW_PRODUCT, VIEW_CHANNEL, WATCH_LIVE_VIDEO, JOIN_LIVE_VIDEO, IMAGINE, WATCH_NOW, STREAM_NOW, BUY_ACTIVITY_TICKETS, CALL, MISSED_CALL, CALL_NOW, CALL_ME, APPLY_NOW, BUY, GET_QUOTE, SUBSCRIBE, RECORD_NOW, VOTE_NOW, GIVE_FREE_RIDES, REGISTER_NOW, OPEN_MESSENGER_EXT, EVENT_RSVP, CIVIC_ACTION, SEND_INVITES, REFER_FRIENDS, REQUEST_TIME, SEE_MENU, SEARCH, TRY_IT, TRY_ON, LINK_CARD, DIAL_CODE, FIND_YOUR_GROUPS, START_ORDER; required)
                 ad_set_id: When present, switches to the attach shape: adds one new ad to this existing ad set without creating a new campaign. Mutually exclusive with `creatives[]`.
@@ -13126,7 +14317,16 @@ def register_generated_tools(mcp, _get_client):
         - Combine with `existingCampaignId` to build a multi-ad-set campaign that shares one creative.
         - Mutually exclusive with `creatives[]`, `dynamicCreative`, and `placementAssets`.
         - The creative id used is returned as `creativeId` on the create response.
-                business_name: Google Display only
+                business_name: Google Display: the responsive display ad's business name (required).
+
+        Google Search: the business name shown with the ads of the new campaign, attached to it after the create as a campaign asset (`field_type` BUSINESS_NAME) when Google accepts it.
+
+        It never fails the create: when it is not attached, the response carries a `business_name_not_attached:` (or `business_identity_not_attached:`) entry in `warnings` with the reason.
+
+        - Google takes at most 25 characters.
+        - Google accepts it only for an account that completed Advertiser verification and has recent Search activity, when it exactly matches the verified domain or legal name (or a name covered by brand verification) and appears on the landing page.
+        - Only a create that makes the campaign attaches it; with `existingCampaignId` or `adSetId` the existing campaign keeps its own.
+        - The response's `creative.businessNameAssetResourceName` is the Google asset. Read its approval with GET /v1/ads/campaigns/{campaignId}/assets (`businessNames`).
                 board_id: Pinterest only. Board ID (auto-creates if not provided).
                 organization_id: LinkedIn only (ignored by every other platform). The Company Page that authors the Direct Sponsored Content ("dark") post backing the ad. Accepts a numeric organization ID or a full `urn:li:organization:N` URN.
 
@@ -13204,6 +14404,9 @@ def register_generated_tools(mcp, _get_client):
           targets 18+.
         - TikTok sets the category when the campaign is created, so it is a 400 with `smartPlus`,
           `existingCampaignId` or `adSetId`.
+        - Reddit: HOUSING, EMPLOYMENT and CREDIT, sent as the new campaign's
+          `special_ad_categories: [HOUSING_EMPLOYMENT_CREDIT]`. Other values return 400. Reddit sets it at
+          campaign creation, so it is a 400 with `existingCampaignId` or `adSetId`.
                 special_ad_category_country: Meta (metaads) only. 2-letter ISO country codes the special ad category applies to. Requires
         specialAdCategories to be set (400 otherwise). Ignored when joining an existing campaign via
         existingCampaignId (the existing campaign's category/country already governs it).
@@ -13424,6 +14627,7 @@ def register_generated_tools(mcp, _get_client):
             "multi_advertiser": multi_advertiser,
             "ai_disclosure": ai_disclosure,
             "website_only": website_only,
+            "allow_comments": allow_comments,
             "retry_on_server_error": retry_on_server_error,
             "validate_only": validate_only,
             "budget_amount": budget_amount,
@@ -13555,6 +14759,7 @@ def register_generated_tools(mcp, _get_client):
                 multi_advertiser=multi_advertiser,
                 ai_disclosure=ai_disclosure,
                 website_only=website_only,
+                allow_comments=allow_comments,
                 retry_on_server_error=retry_on_server_error,
                 validate_only=validate_only,
                 budget_amount=budget_amount,
@@ -16665,18 +17870,17 @@ def register_generated_tools(mcp, _get_client):
 
             Returns a normalized pre-flight audience-size estimate for a targeting spec,
             before any campaign is created. Backed by each platform's native reach API
-            (Meta `delivery_estimate`, LinkedIn `audienceCounts`, X `audience_summary`,
-            Pinterest `audience_sizing`).
+            (Meta `delivery_estimate`, LinkedIn `audienceCounts`, Pinterest `audience_sizing`).
 
-            Platforms without a usable pre-flight reach API (Google Search/Display, TikTok)
+            Platforms without a usable pre-flight reach API (Google Search/Display, TikTok, X)
             return `available: false` with no bounds, so clients can hide or grey out the
             estimate rather than treat the absence as an error.
 
-            Platforms: meta, linkedin, pinterest, x, snapchat
+            Platforms: meta, linkedin, pinterest, snapchat
 
             Args:
                 account_id: Zernio account ID on the target ad platform (the estimate runs against its platform). (required)
-                ad_account_id: Required. The platform ad-account ID the reach call runs against (Meta act_..., LinkedIn numeric sponsoredAccount ID, Pinterest ad-account ID, X account ID) - every backing reach API is scoped to one ad account. Get it from GET /v1/ads/accounts. (required)
+                ad_account_id: Required. The platform ad-account ID the reach call runs against (Meta act_..., LinkedIn numeric sponsoredAccount ID, Pinterest ad-account ID) - every backing reach API is scoped to one ad account. Get it from GET /v1/ads/accounts. (required)
                 spec: The targeting spec to estimate. Same shape used by POST /v1/ads/create. Required unless `rawTargeting` is sent; with `rawTargeting` it can be omitted or minimal. Object with keys: userOs (list of string) - Meta only. Operating systems and version ranges, such as iOS_ver_14.0_and_above or Android. Emitted as user_os. May also be supplied inside targeting.; userDevice (list of string) - Meta only. Device models such as iPhone. Emitted as user_device. May also be supplied inside targeting.; countries (list of string) - ISO 3166-1 alpha-2 country codes (e.g. ['US']).; regions (list of any) - Region/state targeting. `key` is the platform location ID from /v1/ads/targeting/search?dimension=geo&geoType=region. An entry may also be that id as a plain ...; cities (list of any) - City targeting. Optional `radius` + `distanceUnit` extend beyond the city limits; both must be set together or both omitted. `radius` is only honoured on ...; zips (list of objects with keys key, name) - Postal/ZIP targeting. `key` is the platform's postal location ID (e.g. Meta `US:94304`). Supported on Meta, Google, TikTok, Pinterest, X.; metros (list of objects with keys key, name) - DMA / metro-area targeting. `key` is the platform's metro ID (e.g. Meta `DMA:807`).; countryGroups (list of string) - Meta only. Continents and trade blocs (`geo_locations.country_groups`), for targeting a whole region without listing its countries. Combines with `countries` ...; places (list of objects with keys key) - Meta only. Named points of interest to target. `key` from /v1/ads/targeting/search.; neighborhoods (list of objects with keys key) - Meta only. Named neighbourhood areas to target. `key` from /v1/ads/targeting/search.; customLocations (list of objects with keys latitude, longitude, radius, distanceUnit, name, address) - Point-radius (lat/lng) targeting (Meta custom_locations / Google proximity). Honoured on Meta and Google; ignored on platforms without radius support.; excludedLocations (object with keys countries, countryGroups, regions, cities, zips, places, neighborhoods, customLocations) - Geo to exclude from the audience. Mirrors the inclusion geo shape. - Meta (excluded_geo_locations): excluded cities can carry a radius catchment, and excluded ...; ageMin (integer) - Minimum age. - Applied on Meta, TikTok, Pinterest, LinkedIn, X and Google Search/Display (Google excludes the age ranges outside the request). - Rejected with ...; ageMax (integer) - Maximum age. Same per-platform application and clamping as ageMin.; gender (one of: all, male, female) - Restrict by gender. 'all' (default) targets everyone. Applied on Meta, TikTok, Pinterest, LinkedIn, X, Reddit and Google Search/Display (Google excludes the ...; incomeTier (one of: top_5, top_10, top_10_25, top_25_50) - Normalized household-income tier (ZIP/percentile based). Meta and TikTok express all four. Google maps only `top_10` (its INCOME_RANGE_90_UP); other tiers on ...; languages (list of string) - Language codes restricting the audience by language. Applied on Meta, Google, TikTok, LinkedIn, X, Pinterest and Reddit; rejected with 400 on OpenAI. A code ...; interests (list of objects with keys id, name) - Interest entities from /v1/ads/targeting/search?dimension=interest. Each carries the platform's opaque id. - Google: applied as ad-group interest criteria ...; behaviors (list of objects with keys id, name) - Behaviour entities from /v1/ads/targeting/search?dimension=behavior (Meta, TikTok and LinkedIn). **On TikTok** they target people who, in the picked ...; workPositions (list of objects with keys id, name) - Meta only. Job title entities from /v1/ads/targeting/search?dimension=workPosition. Not interchangeable with the LinkedIn `jobTitles` URN fragments.; workEmployers (list of objects with keys id, name) - Meta only. Employer entities from /v1/ads/targeting/search?dimension=workEmployer.; workIndustries (list of objects with keys id, name) - Meta only. Work-industry entities from /v1/ads/targeting/search?dimension=workIndustry. Not interchangeable with the LinkedIn `industries` URN fragments.; industries (list of string) - LinkedIn B2B only. Industry URN id fragments, or the full urn:li:industry:* URN from /v1/ads/targeting/search?dimension=industry.; companySizes (list of string) - LinkedIn B2B only. Single-letter size codes (A to I), or the full urn:li:staffCountRange:* URN from /v1/ads/targeting/search?dimension=companySize.; seniorities (list of string) - LinkedIn B2B only. Seniority URN id fragments, or the full urn:li:seniority:* URN from /v1/ads/targeting/search?dimension=seniority.; jobFunctions (list of string) - LinkedIn B2B only. Function URN id fragments, or the full urn:li:function:* URN from /v1/ads/targeting/search?dimension=jobFunction.; jobTitles (list of string) - LinkedIn B2B only. Job title id fragments, or the full urn:li:title:* URN from /v1/ads/targeting/search?dimension=jobTitle. Values are ORed. Cannot be ...; skills (list of string) - LinkedIn B2B only. Member skills (e.g. Python, Recruiting): skill URN id fragments, or the full urn:li:skill:* URN from ...; audienceInclude (list of string) - Platform audience IDs to include, as returned by GET /v1/ads/audiences: - Meta: custom audience ids. - TikTok: audience ids. - Pinterest: customer list ids. - ...; audienceExclude (list of string) - Platform audience IDs to exclude; same ID formats as audienceInclude. Not supported on OpenAI (400).; communities (list of string) - Reddit only (400 elsewhere). Subreddits to target, by name, with or without the `r/` prefix (e.g. `['marketing', 'r/startups']`), as returned by ...; excludedCommunities (list of string) - Reddit only (400 elsewhere). Subreddits to exclude, named like `communities`.; conversationKeywords (list of string) - Reddit only (400 elsewhere). Keywords that place the ad in Reddit conversations about them, as returned by ...; excludedConversationKeywords (list of string) - Reddit only (400 elsewhere). Conversation keywords to keep the ad away from.
                 raw_targeting: Meta only. A Meta-native targeting spec (snake_case: `geo_locations`, `age_min`, `flexible_spec`, `excluded_custom_audiences`, `user_os`, ...), the same field `POST /v1/ads/create` accepts, so the estimate covers the exact audience the ad set will use. Sending it for an account on another platform returns 400 naming `rawTargeting`.
 
@@ -28557,6 +29761,10 @@ def register_generated_tools(mcp, _get_client):
         - `code_already_redeemed`: an earlier request already processed this authorization code and its result could not be replayed (a repeat from the same client gets that result instead). Not a failure: check GET /v1/accounts or wait for the `account.connected` webhook.
         - `missing_google_permissions` (YouTube, Google Business and Google Ads): the user unchecked permissions on Google's consent screen. Always with `is_user_fixable=true`. When Google reported granted scopes, `missing_scopes` lists the requested scopes not granted (comma-separated). Ask the user to connect again keeping every permission checked.
         - `no_youtube_channel`: Google authorized the account but it has no YouTube channel we can connect. Always with `is_user_fixable=true` and an `error_message`.
+        - `account_suspended`: the account owner is on a hold, so no account can be connected until it is lifted. Connecting again does not help.
+        - `platform_account_limit`: a legacy plan limited to N profiles already has N accounts of this platform connected.
+        - `oauth_app_unavailable`: the connect named one of your own OAuth apps (`oauthAppId`) that can no longer be used. Comes with `is_user_fixable=true` and an `error_message`.
+        - `oauth_app_scope_not_allowed`: the platform refused a requested scope for your own OAuth app (`invalid_scope`). Ask for fewer scopes or get the app approved for them.
 
         Usual causes of `no_youtube_channel`: the user picked their personal Google identity instead of the Brand Account in Google's account chooser, they only have YouTube Studio access (not Brand Account owner or manager), or the account has no channel yet.
 
@@ -28572,11 +29780,11 @@ def register_generated_tools(mcp, _get_client):
 
         **Error values.** This list is NOT exhaustive and new values may be added at any time: treat an unrecognized value as a generic failure rather than matching exhaustively. Existing values are not renamed or removed without notice.
 
-        - OAuth and callback: `oauth_denied`, `invalid_callback`, `invalid_state`, `unsupported_platform`, `connection_failed`, `internal_error`, `token_exchange_failed`, `byok_config_error`, `personal_account_not_supported`, `missing_google_permissions`, `missing_tiktok_permissions`, `platform_requires_destination`, `reconnect_account_mismatch`, `account_mismatch`, `instagram_login_method_mismatch`, `invalid_request`, `code_already_redeemed`.
-        - Access and limits: `profile_not_found`, `invalid_profile_id`, `access_denied`, `account_limit_exceeded`, `profile_limit_exceeded`, `payment_required`.
+        - OAuth and callback: `oauth_denied`, `invalid_callback`, `invalid_state`, `unsupported_platform`, `connection_failed`, `internal_error`, `token_exchange_failed`, `byok_config_error`, `personal_account_not_supported`, `missing_google_permissions`, `missing_tiktok_permissions`, `platform_requires_destination`, `reconnect_account_mismatch`, `account_mismatch`, `instagram_login_method_mismatch`, `invalid_request`, `code_already_redeemed`, `oauth_app_unavailable`, `oauth_app_scope_not_allowed`.
+        - Access and limits: `profile_not_found`, `invalid_profile_id`, `access_denied`, `account_suspended`, `account_limit_exceeded`, `platform_account_limit`, `profile_limit_exceeded`, `payment_required`.
         - Destination selection: `no_facebook_pages`, `facebook_pages_error`, `no_google_locations`, `google_locations_error`, `google_permission_denied`, `no_snapchat_public_profiles`, `snapchat_profiles_error`, `no_youtube_channel`, `discord_no_guild`, `slack_no_team`.
         - WhatsApp: `whatsapp_error`, `one_whatsapp_per_profile`, `whatsapp_number_already_connected`, `whatsapp_number_pinned_to_profile`, `whatsapp_coexistence_not_registered`, `connection_cancelled`.
-        - Google Ads (platform=googleads): `google_ads_auth_failed`, `google_ads_invalid_state`, `google_ads_config_error`, `google_ads_token_failed`, `google_ads_quota_exhausted`, `google_ads_callback_error`.
+        - Google Ads (platform=googleads): `google_ads_auth_failed`, `google_ads_invalid_state`, `google_ads_access_denied`, `google_ads_config_error`, `google_ads_token_failed`, `google_ads_quota_exhausted`, `google_ads_no_ad_accounts`, `google_ads_callback_error`.
         - TikTok Ads (platform=tiktokads): `tiktok_ads_auth_failed`, `tiktok_ads_invalid_state`, `tiktok_ads_access_denied`, `tiktok_ads_config_error`, `tiktok_ads_token_failed`, `tiktok_ads_account_not_found`, `tiktok_ads_callback_error`.
         - X Ads (platform=xads): `x_ads_denied`, `x_ads_auth_failed`, `x_ads_config_error`, `x_ads_account_not_found`, `x_ads_state_error`, `x_ads_token_failed`, `x_ads_token_missing`, `x_ads_callback_error`.
         - Reddit Ads (platform=redditads): `reddit_ads_auth_failed`, `reddit_ads_invalid_state`, `reddit_ads_access_denied`, `reddit_ads_scope_not_granted`, `reddit_ads_no_ad_accounts`, `reddit_ads_callback_error`.
@@ -28841,7 +30049,7 @@ def register_generated_tools(mcp, _get_client):
         identity_provider: Literal["microsoft", "google"] = "microsoft",
         login_mode: Literal["classic", "business"] = "classic",
         permission_level: Literal["full", "advertise"] = "full",
-        scopes: Literal["ads", "ads_read"] | None = None,
+        scopes: Literal["ads", "ads_read", "ads_only"] | None = None,
         page_id: str | None = None,
         account_id: str | None = None,
         redirect_url: str | None = None,
@@ -28884,7 +30092,15 @@ def register_generated_tools(mcp, _get_client):
         - `advertise`: asks for Manage campaigns (ADVERTISE), enough for campaigns, ad sets, creatives, ads, media and reporting. For owners who will not grant billing-level control to an integration.
 
         Either way, Meta only lets a business admin complete the grant. 503 if the advertise configuration is not set up.
-                scopes: `ads_read` connects read-only: every ad write through the connection answers 403 `ads_connection_read_only`, and reads and insights work as usual.
+                scopes: `ads_only` (facebook only) connects full ads access with a consent screen that asks only for the ads permissions. Leaving `scopes` out or passing `ads` keeps the full consent.
+
+        - Asked: `pages_show_list` and `pages_read_engagement` (the Page picker), `business_management`, `pages_manage_metadata` (Lead Ads webhooks), `ads_management`, `ads_read`, `leads_retrieval`, `pages_manage_ads` and `instagram_basic`.
+        - Left out: Page posting, comments, messaging and Page insights (`pages_manage_posts`, `pages_manage_engagement`, `pages_read_user_content`, `pages_messaging`, `page_events`, `read_insights`). Ad accounts, campaigns, audiences, lead forms and Instagram placements work as with `ads`.
+        - 400 `INVALID_FIELD_VALUE` (`param: scopes`) on other platforms and with `loginMode=business`. For Instagram ads use `facebook`: both land on the same Meta ads connection.
+        - 409 `INVALID_RESOURCE_STATE` (`param: scopes`) when the profile's Facebook account posts or holds more than ads and must sign in again (`force=true`, or a token that needs a reconnect). Connect with `scopes=ads` instead: without `force`, it reuses that account's token when the token already holds the ads permissions.
+        - A headless connect passes `scopes` from its `select_page` redirect on to `POST /v1/connect/facebook/select-page`.
+
+        `ads_read` connects read-only: every ad write through the connection answers 403 `ads_connection_read_only`, and reads and insights work as usual.
 
         - facebook, linkedin and pinterest: the platform is asked only for its ads read scopes (Meta `ads_read`, LinkedIn `r_ads` and `r_ads_reporting`, Pinterest `ads:read` and `pins:read`).
         - googleads, microsoftads, snapchatads, tiktok and twitter have no read-only OAuth scope: the consent screen is the same as for `ads`, and only Zernio enforces read-only. For Amazon Ads pass `scopes=ads_read` on `GET /v1/connect/amazonads`.
@@ -31423,6 +32639,60 @@ def register_generated_tools(mcp, _get_client):
                 api_key=api_key,
                 name=name,
                 profile_id=profile_id,
+                redirect_url=redirect_url,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Connect a custom endpoint",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def connect_custom_endpoint_credentials(
+        url: str,
+        profile_id: str,
+        headers: dict[str, Any] | None = None,
+        signing_secret: str | None = None,
+        name: str | None = None,
+        state: str | None = None,
+        redirect_url: str | None = None,
+    ) -> str:
+        """Connect a custom endpoint
+
+        Connect your own HTTP endpoint as a conversions destination. It then works like any other destination: `GET /v1/ads/conversions/destinations` lists it, forwarding rules send to it with their filters, value rules, dedup and consent, and every send shows in the delivery log.
+
+        The `url` must use https, resolve to a public address (private, loopback, link-local and cloud metadata addresses are refused, on every request) and answer without redirecting: redirects are never followed.
+
+        Before saving, Zernio posts a test event (`test: true`) to the URL. Nothing is saved unless the endpoint answers it with a 2xx.
+
+        Every request is a JSON batch of up to 100 events:
+
+        - Signed the Standard Webhooks way: `webhook-id`, `webhook-timestamp` and `webhook-signature` (`v1,` and the base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`, keyed with the signing secret).
+        - Emails, phone numbers, external ids, names and addresses arrive SHA-256 hashed after Meta's and Google's normalization.
+        - A ...
+
+        Args:
+            url: The https URL the conversions are POSTed to, on port 443 (or 8443). No user or password in it. (required)
+            headers: Headers sent with every request, such as `Authorization: Bearer <token>` or `X-Api-Key`. Stored encrypted. `Content-Type`, `User-Agent`, `Host` and the `webhook-*` headers are set by Zernio and cannot be replaced.
+            signing_secret: The secret requests are signed with: `whsec_` and 24 to 64 base64-encoded bytes, the Standard Webhooks format. Leave it out to keep the endpoint's current one, or to have Zernio make one.
+            name: Optional display name. Defaults to the URL's host.
+            profile_id: Your Zernio profile ID (required)
+            state: Optional state passthrough for the connect flow.
+            redirect_url: Optional URL to redirect to after a successful connection, echoed back as redirectUrl."""
+        client = _get_client()
+        try:
+            response = client.connect.connect_custom_endpoint_credentials(
+                url=url,
+                headers=headers,
+                signing_secret=signing_secret,
+                name=name,
+                profile_id=profile_id,
+                state=state,
                 redirect_url=redirect_url,
             )
             return _format_response(response)
@@ -34183,6 +35453,28 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
+            title="Send a test event to a custom endpoint",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def conversions_test_custom_endpoint(account_id: str) -> str:
+        """Send a test event to a custom endpoint
+
+        Posts one test event (`test: true`, `testCode: ZERNIO_TEST`) to a custom endpoint connection, signed like every delivery, and returns what the endpoint answered. Nothing is stored.
+
+        Args:
+            account_id: The custom endpoint connection's account ID. (required)"""
+        client = _get_client()
+        try:
+            response = client.conversions.test_custom_endpoint(account_id=account_id)
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
             title="Get the Page dataset for Messenger events",
             readOnlyHint=False,
             destructiveHint=True,
@@ -34921,7 +36213,7 @@ def register_generated_tools(mcp, _get_client):
 
         Paginate with `cursor`: pass the `nextCursor` of the previous page until it comes back `null`.
 
-        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, stripe, hubspot, salesforce, gohighlevel
+        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, customendpoint, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, stripe, hubspot, salesforce, gohighlevel
 
         Args:
             profile_id: The profile to list. Omit to cover every profile you can access.
@@ -34987,7 +36279,7 @@ def register_generated_tools(mcp, _get_client):
 
         - A signal left out counts as `DENIED`. Zernio has no ...
 
-        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, gohighlevel
+        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, customendpoint, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, gohighlevel
 
         Args:
             profile_id: Profile the events belong to. Its saved destinations receive the events. (required)
@@ -35466,12 +36758,12 @@ def register_generated_tools(mcp, _get_client):
 
         Each applies to this rule only: the event is stored, and sent to other rules, as received.
 
-        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, hubspot, salesforce, gohighlevel
+        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, customendpoint, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, hubspot, salesforce, gohighlevel
 
         Args:
             profile_id: (required)
             account_id: Connected ads account ID that owns the destination. (required)
-            destination_id: The platform destination: a pixel, a conversion action, a conversion rule, a GA4 web stream measurement id (`G-…`), a HubSpot portal id, a Salesforce org id or a Mailchimp audience id. (required)
+            destination_id: The platform destination: a pixel, a conversion action, a conversion rule, a GA4 web stream measurement id (`G-…`), a HubSpot portal id, a Salesforce org id, a Mailchimp audience id or a custom endpoint id (`ep_...`). (required)
             event_names
             sources: Forward only events from these sources, such as only `web` for a tracked website. Leave it out to forward events from every source.
             event_name_map
@@ -46602,7 +47894,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Create messaging ad
 
-            Creates a Meta ad that opens a chat with you on WhatsApp, Messenger or Instagram Direct when someone taps it.
+            Creates a Meta ad that opens a chat with you on WhatsApp, Messenger or Instagram Direct when someone taps it: a Click-to-Message ad (Click-to-WhatsApp, Click-to-Messenger, Click-to-Instagram Direct).
 
             ### Destinations
 
@@ -46622,8 +47914,7 @@ def register_generated_tools(mcp, _get_client):
 
             Supports single-creative and multi-creative shapes.
 
-            - Existing posts and reels are supported through `platformPostId` (alias `existingPostId`) or `objectStoryId`, either per creative or at the top level. Omit fresh media and copy for that creative.
-            - ...
+            - Existing posts and reels are supported through `platformPostId` (alias `existingPostId`) or `objectStoryId`, ...
 
             Platforms: meta
 
@@ -48503,7 +49794,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Read the delivery metrics or the uploaded results of each campaign over a window
 
-        Without `metrics`, sums per campaign each result metric you uploaded (one key per metric, as `GET /v1/ads/campaign-results/metrics` lists them), with `cac_percent`, `cost_per_sale`, `cost_per_qualified_lead`, `lead_to_sale`, `qualified_rate` and `zernio_roas` next to them, over `fromDate` to `toDate` (both required, at most 400 days). Filter with `campaignId` (platform campaign ids); pages with `cursor`.
+        Without `metrics`, sums per campaign each result metric you uploaded (one key per metric, as `GET /v1/ads/campaign-results/metrics` lists them), with `cac_percent`, `cost_per_sale`, `cost_per_lead`, `cost_per_qualified_lead`, `lead_to_sale`, `qualified_rate` and `zernio_roas` next to them, over `fromDate` to `toDate` (both required, at most 400 days). Filter with `campaignId` (platform campaign ids); pages with `cursor`.
 
         With `metrics` (for example `metrics=spend,impressions,clicks,ctr`), sums the delivery metrics of every ad of each campaign in `campaignId` (required, up to 100) from the stored daily rows. Every campaign comes on one page with its `currency`, and `granularity=day` adds one point per day.
 
@@ -50316,7 +51607,7 @@ def register_generated_tools(mcp, _get_client):
                 external_id: Your own identifier for this post (a CMS id, a job id, a campaign item). Returned on every read and filterable with `GET /v1/posts?externalId=`. Leading and trailing spaces are trimmed.
 
         Not unique: several posts can share one value (for example the same article posted twice), and the filter returns all of them. To avoid creating a post twice on retries, send an `Idempotency-Key` header instead.
-                tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Object with keys: draft (boolean) - When true, sends the post to the TikTok Creator Inbox as a draft instead of publishing immediately. The creator gets an inbox notification to complete posting ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - When true, TikTok may add recommended music (photos only). With the brand-organic or branded-content toggle on, TikTok allows Commercial Music Library tracks ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach. Accounts connected through the TikTok for Business app only: a developer-app account rejects the post at publish ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
+                tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Object with keys: draft (boolean) - When true, sends the media to the creator's TikTok inbox (drafts) instead of publishing. The creator finishes the post in the TikTok app. Video drafts carry ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - When true, TikTok may add recommended music (photos only). With the brand-organic or branded-content toggle on, TikTok allows Commercial Music Library tracks ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach. Accounts connected through the TikTok for Business app only: a developer-app account rejects the post at publish ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
                 facebook_settings: Root-level Facebook settings applied to the Facebook platforms sent in the same request. Merged into each platform's platformSpecificData.facebookSettings, with platform-specific settings taking precedence. Object with keys: draft (boolean) - When true, creates the post as a draft in Facebook Publishing Tools instead of publishing immediately. Supported for feed posts (text, link, image, video) and ...; carouselCards (list of objects with keys link, name, description) - Renders the post as a multi-link carousel (organic Page post). Mutually exclusive with contentType=story|reel. - mediaItems must be provided with the same ...; carouselLink (string) - Optional top-level \"See more\" destination shown on the carousel end card. Defaults to the first card's link when omitted. Only used together with carouselCards.; textFormatPresetId (string) - Facebook-defined preset ID that renders the post as large text on a colored background (Graph `text_format_preset_id`). Supply the raw numeric ID from Meta; ...
                 recycling: Object with keys: enabled (boolean) - Set to false to disable recycling on this post; gap (integer) - Number of interval units between each repost. Required when enabling recycling.; gapFreq (one of: week, month) - Interval unit for the gap. Defaults to 'month'.; startDate (string) - When to start the recycling cycle. Defaults to the post's scheduledFor date.; expireCount (integer) - Stop recycling after this many copies have been created. Send null on update to clear this limit.; expireDate (string) - Stop recycling after this date, regardless of count. Send null on update to clear this limit.; contentVariations (list of string) - Content variations for recycled copies. Each recycle uses the next variation, in round-robin order. Recommended for X and Pinterest to avoid duplicate content ...
                 queued_from_profile: Profile ID to schedule via queue. When provided without scheduledFor, the post is auto-assigned to the next available slot. Do not call /v1/queue/next-slot and use that time in scheduledFor, as that bypasses queue locking.
@@ -50440,7 +51731,7 @@ def register_generated_tools(mcp, _get_client):
             external_id: Your own identifier for this post (see `externalId` on create). Send `null` to clear it. Also accepted on published posts.
             queued_from_profile: Profile ID to schedule via queue.
             queue_id: Specific queue ID to use when scheduling via queue.
-            tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Returns 400 if sent without a platforms array. Object with keys: draft (boolean) - When true, sends the post to the TikTok Creator Inbox as a draft instead of publishing immediately. The creator gets an inbox notification to complete posting ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - When true, TikTok may add recommended music (photos only). With the brand-organic or branded-content toggle on, TikTok allows Commercial Music Library tracks ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach. Accounts connected through the TikTok for Business app only: a developer-app account rejects the post at publish ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
+            tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Returns 400 if sent without a platforms array. Object with keys: draft (boolean) - When true, sends the media to the creator's TikTok inbox (drafts) instead of publishing. The creator finishes the post in the TikTok app. Video drafts carry ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - When true, TikTok may add recommended music (photos only). With the brand-organic or branded-content toggle on, TikTok allows Commercial Music Library tracks ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach. Accounts connected through the TikTok for Business app only: a developer-app account rejects the post at publish ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
             facebook_settings: Root-level Facebook settings applied to the Facebook platforms sent in the same request. Merged into each platform's platformSpecificData.facebookSettings, with platform-specific settings taking precedence. Returns 400 if sent without a platforms array. Object with keys: draft (boolean) - When true, creates the post as a draft in Facebook Publishing Tools instead of publishing immediately. Supported for feed posts (text, link, image, video) and ...; carouselCards (list of objects with keys link, name, description) - Renders the post as a multi-link carousel (organic Page post). Mutually exclusive with contentType=story|reel. - mediaItems must be provided with the same ...; carouselLink (string) - Optional top-level \"See more\" destination shown on the carousel end card. Defaults to the first card's link when omitted. Only used together with carouselCards.; textFormatPresetId (string) - Facebook-defined preset ID that renders the post as large text on a colored background (Graph `text_format_preset_id`). Supply the raw numeric ID from Meta; ...
             recycling: Object with keys: enabled (boolean) - Set to false to disable recycling on this post; gap (integer) - Number of interval units between each repost. Required when enabling recycling.; gapFreq (one of: week, month) - Interval unit for the gap. Defaults to 'month'.; startDate (string) - When to start the recycling cycle. Defaults to the post's scheduledFor date.; expireCount (integer) - Stop recycling after this many copies have been created. Send null on update to clear this limit.; expireDate (string) - Stop recycling after this date, regardless of count. Send null on update to clear this limit.; contentVariations (list of string) - Content variations for recycled copies. Each recycle uses the next variation, in round-robin order. Recommended for X and Pinterest to avoid duplicate content ..."""
         client = _get_client()
@@ -54012,7 +55303,7 @@ def register_generated_tools(mcp, _get_client):
 
         Appeals a rejected 10DLC campaign with the carrier registry. On success the registration returns to `pending`.
 
-        Only a registration that reached campaign creation can be appealed. A brand-level rejection should be fixed and re-verified instead.
+        Only a rejected registration that reached campaign creation can be appealed. A brand-level rejection should be fixed and re-verified instead.
 
         ### Fixing content in the same call
 
@@ -55932,6 +57223,48 @@ def register_generated_tools(mcp, _get_client):
         client = _get_client()
         try:
             response = client.treasury.preview_topup(amount_cents=amount_cents)
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Add funds on a hosted payment page",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def treasury_create_hosted_topup(
+        funding_key: str, amount_cents: int, expected_total_cents: int
+    ) -> str:
+        """Add funds on a hosted payment page
+
+        Opens a Stripe hosted invoice page for a top-up of your balance (which also funds ad accounts by Zernio), for a workspace with no saved card or when the bank asks for 3D Secure. A person pays on `pageUrl`. Charges nothing itself.
+
+        Send one `fundingKey` per payment attempt: a new key ends any hosted page of the workspace still open, so reuse the key to retry.
+
+        Resend the same body with the same key to read where it stands, until `status` is `credited`. Get `expectedTotalCents` from `POST /v1/balance/top-ups/preview` first: tax is added on top of `amountCents`, as with `POST /v1/balance/top-ups`.
+
+        - `status: processing` or `requires_action`: not paid yet. Send the person to `pageUrl`.
+        - `status: paid`: paid, being credited.
+        - `status: credited`: `amountCents` is in your balance. `pageUrl` is null.
+
+        ### Errors
+
+        - 400 `billing_address_required`: the total is over EUR 400 (at the day's ECB rate) and the billing details hold no name and street address. Add them in Billing > Billing ...
+
+        Args:
+            funding_key: One per payment attempt. Resend the same body with the same key to read where it stands. (required)
+            amount_cents: Amount to credit to your balance, in cents: $5 to $100,000. Tax is charged on top. (required)
+            expected_total_cents: The `totalCents` from `POST /v1/balance/top-ups/preview`. (required)"""
+        client = _get_client()
+        try:
+            response = client.treasury.create_hosted_topup(
+                funding_key=funding_key,
+                amount_cents=amount_cents,
+                expected_total_cents=expected_total_cents,
+            )
             return _format_response(response)
         except Exception as e:
             raise ToolError(f"Error: {e}") from e
@@ -63256,6 +64589,10 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "account_settings_delete_messenger_ice_breakers": ("accounts:write",),
     "account_settings_delete_messenger_menu": ("accounts:write",),
     "account_settings_delete_telegram_commands": ("accounts:write",),
+    "account_settings_get_facebook_page_images": (
+        "accounts:read",
+        "accounts:write",
+    ),
     "account_settings_get_facebook_page_info": (
         "accounts:read",
         "accounts:write",
@@ -63303,6 +64640,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "account_settings_set_messenger_menu": ("accounts:write",),
     "account_settings_set_telegram_commands": ("accounts:write",),
     "account_settings_unblock_facebook_user": ("accounts:write",),
+    "account_settings_update_facebook_page_images": ("accounts:write",),
     "account_settings_update_facebook_page_info": ("accounts:write",),
     "accounts_batch_get_google_business_reviews": ("messaging:write",),
     "accounts_create_google_business_media": ("accounts:write",),
@@ -63467,19 +64805,30 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "ad_accounts_add_account_callouts": ("ads:write",),
     "ad_accounts_add_account_sitelinks": ("ads:write",),
     "ad_accounts_add_account_structured_snippets": ("ads:write",),
+    "ad_accounts_ask_managed_ads_owner": ("ads:write",),
     "ad_accounts_assign_ad_account_user": ("ads:write",),
     "ad_accounts_assign_page_user": ("ads:write",),
     "ad_accounts_attach_ad_label": ("ads:write",),
+    "ad_accounts_change_managed_ads_contact_email": ("ads:write",),
+    "ad_accounts_check_managed_ad_account_page": ("accounts:write",),
+    "ad_accounts_check_managed_merchant_center": ("accounts:write",),
+    "ad_accounts_close_managed_ad_account": ("ads:write",),
+    "ad_accounts_connect_managed_ad_account_page": ("accounts:write",),
     "ad_accounts_create_ad_account": ("ads:write",),
     "ad_accounts_create_ad_label": ("ads:write",),
     "ad_accounts_create_ad_negative_keyword_list": ("ads:write",),
     "ad_accounts_create_custom_conversion": ("accounts:write",),
     "ad_accounts_create_high_demand_period": ("ads:write",),
+    "ad_accounts_create_managed_ad_account_page_portfolio": ("accounts:write",),
+    "ad_accounts_create_managed_ads_document_upload": ("ads:write",),
+    "ad_accounts_create_managed_ads_enrollment": ("ads:write",),
     "ad_accounts_create_value_rule_set": ("ads:write",),
+    "ad_accounts_create_zernio_managed_ad_account": ("accounts:write",),
     "ad_accounts_delete_ad_comment": ("messaging:write",),
     "ad_accounts_delete_ad_negative_keyword_list": ("ads:write",),
     "ad_accounts_delete_value_rule_set": ("ads:write",),
     "ad_accounts_detach_ad_label": ("ads:write",),
+    "ad_accounts_dispute_managed_ad_review": ("ads:write",),
     "ad_accounts_edit_ad_negative_keyword_list_keywords": ("ads:write",),
     "ad_accounts_get_ad_account_billing": (
         "ads:read",
@@ -63501,6 +64850,10 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "ads:read",
         "ads:write",
     ),
+    "ad_accounts_get_ad_budget": (
+        "money:read",
+        "money:write",
+    ),
     "ad_accounts_get_ad_comments": (
         "messaging:read",
         "messaging:write",
@@ -63508,6 +64861,10 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "ad_accounts_get_ad_negative_keyword_list": (
         "ads:read",
         "ads:write",
+    ),
+    "ad_accounts_get_ad_spend_statement": (
+        "money:read",
+        "money:write",
     ),
     "ad_accounts_get_ads_activity_log": (
         "ads:read",
@@ -63525,6 +64882,26 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "ads:read",
         "ads:write",
     ),
+    "ad_accounts_get_managed_ad_account_page": (
+        "accounts:read",
+        "accounts:write",
+    ),
+    "ad_accounts_get_managed_ads_capabilities": (
+        "ads:read",
+        "ads:write",
+    ),
+    "ad_accounts_get_managed_ads_enrollment": (
+        "ads:read",
+        "ads:write",
+    ),
+    "ad_accounts_get_managed_app_authorization": (
+        "ads:read",
+        "ads:write",
+    ),
+    "ad_accounts_get_managed_merchant_center": (
+        "accounts:read",
+        "accounts:write",
+    ),
     "ad_accounts_get_value_rule_set": (
         "ads:read",
         "ads:write",
@@ -63532,6 +64909,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "ad_accounts_hide_ad_comment": ("messaging:write",),
     "ad_accounts_invite_ad_account_to_manager": ("ads:write",),
     "ad_accounts_invite_ad_account_user": ("ads:write",),
+    "ad_accounts_keep_managed_ad_account": ("ads:write",),
     "ad_accounts_list_account_call_assets": (
         "ads:read",
         "ads:write",
@@ -63600,6 +64978,10 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "ads:read",
         "ads:write",
     ),
+    "ad_accounts_list_managed_ad_reviews": (
+        "ads:read",
+        "ads:write",
+    ),
     "ad_accounts_list_meta_business_users": (
         "ads:read",
         "ads:write",
@@ -63620,6 +65002,9 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "ads:read",
         "ads:write",
     ),
+    "ad_accounts_pause_managed_ad_account": ("ads:write",),
+    "ad_accounts_prefill_managed_ads_enrollment": ("ads:write",),
+    "ad_accounts_recheck_managed_ad_review": ("ads:write",),
     "ad_accounts_remove_account_call_asset": ("ads:write",),
     "ad_accounts_remove_account_callout": ("ads:write",),
     "ad_accounts_remove_account_sitelink": ("ads:write",),
@@ -63629,8 +65014,13 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "ad_accounts_remove_page_user": ("ads:write",),
     "ad_accounts_replace_ad_negative_keyword_list_keywords": ("ads:write",),
     "ad_accounts_reply_to_ad_comment": ("messaging:write",),
+    "ad_accounts_resend_managed_ads_verification": ("ads:write",),
+    "ad_accounts_resume_managed_ad_account": ("ads:write",),
     "ad_accounts_revoke_ad_account_user_invitation": ("ads:write",),
+    "ad_accounts_set_managed_ad_account_monthly_cap": ("ads:write",),
     "ad_accounts_set_up_ad_account_billing": ("ads:write",),
+    "ad_accounts_start_managed_merchant_center": ("accounts:write",),
+    "ad_accounts_stop_managed_ad_account_spend": ("ads:write",),
     "ad_accounts_update_account_call_assets": ("ads:write",),
     "ad_accounts_update_account_callouts": ("ads:write",),
     "ad_accounts_update_account_sitelinks": ("ads:write",),
@@ -63639,7 +65029,9 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "ad_accounts_update_ad_account_manager_link": ("ads:write",),
     "ad_accounts_update_ad_label": ("ads:write",),
     "ad_accounts_update_ad_negative_keyword_list": ("ads:write",),
+    "ad_accounts_update_managed_ads_enrollment": ("ads:write",),
     "ad_accounts_update_value_rule_set": ("ads:write",),
+    "ad_accounts_verify_managed_ads_contact_email": ("ads:write",),
     "ad_accounts_withdraw_ad_account_user_invitation_approval": ("ads:write",),
     "ad_audiences_add_users_to_ad_audience": ("ads:write",),
     "ad_audiences_create_ad_audience": ("ads:write",),
@@ -64638,6 +66030,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "connect_create_pinterest_board": ("accounts:write",),
     "connect_create_platform_invite": ("accounts:write",),
     "connect_create_youtube_playlist": ("accounts:write",),
+    "connect_custom_endpoint_credentials": ("accounts:write",),
     "connect_delete_connect_custom_domain": ("accounts:write",),
     "connect_delete_o_auth_app": ("accounts:write",),
     "connect_delete_org_connection": ("accounts:write",),
@@ -65056,6 +66449,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "conversions_rotate_tracking_site_key": ("ads:write",),
     "conversions_send_conversions": ("ads:write",),
     "conversions_send_events": ("ads:write",),
+    "conversions_test_custom_endpoint": ("accounts:write",),
     "conversions_update_ad_conversion_destination": ("ads:write",),
     "conversions_update_ad_conversion_goals": ("ads:write",),
     "conversions_update_conversion_action": ("ads:write",),
@@ -65929,6 +67323,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "treasury_cancel_topup": ("money:write",),
     "treasury_confirm_payout_batch": ("money:write",),
     "treasury_confirm_topup": ("money:write",),
+    "treasury_create_hosted_topup": ("money:write",),
     "treasury_create_payee_onboarding_link": ("money:write",),
     "treasury_create_topup": ("money:write",),
     "treasury_create_transfer": ("money:write",),

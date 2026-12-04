@@ -222,6 +222,20 @@ def _try_literal_eval(raw: str) -> Any:
         return _UNPARSED
 
 
+def check_category(category: object, expected: object) -> None:
+    """Raise when the model's declared ``category`` is not the dataset's.
+
+    Runs before ``required_values``, so a model for another task is refused for
+    that and not for a header value only its own category would need. No
+    ``expected`` (an upload without a dataset): nothing to compare.
+    """
+    if expected and category != expected:
+        raise Exception(
+            f"This model is for {category}, but the dataset is {expected}. "
+            f"Upload a model whose category is {expected}."
+        )
+
+
 def check_choice(name: str, value: object, choices: Iterable[Enum]) -> None:
     """Raise unless ``value`` is one of ``choices``' values, naming the closest.
 

@@ -9,8 +9,9 @@ regresses:
   own conversion builds;
 * a URL carrying its own query string is REFUSED, because a tool server's
   identity is its credential-free URL;
-* nothing is ever read out of the environment — a key reaches the server only
-  because the caller passed it in.
+* no environment variable but the one named after the server's stated credential is
+  read (`tests/test_mcp_credentials.py` covers that one), so a key reaches a server
+  no file or registry describes only because the caller passed it in.
 """
 
 from __future__ import annotations
@@ -120,7 +121,8 @@ class TestUrlRefusal:
 
 
 class TestNothingIsHarvestedFromTheEnvironment:
-    """A key reaches the server because the caller passed it, or it does not reach it."""
+    """For a server no file or registry describes, a key reaches it because the caller
+    passed it, or it does not reach it."""
 
     _PLAUSIBLE = {
         "EXA_API_KEY": "env-exa",
@@ -249,6 +251,18 @@ class TestRecordedMetadata:
         }
 
 
+def _registered(pinned: mcp_servers.PinnedTool) -> mcp_servers.McpServer:
+    """A registry entry as today's routes answer it: a credential name, no placement."""
+    return mcp_servers.McpServer(
+        url=pinned.server_url,
+        credential_name="search",
+        placement=None,
+        placement_fields={},
+        tools=(pinned,),
+        source="your organization's tool-server registry",
+    )
+
+
 class TestRegistryFirstDiscovery:
     def test_registry_discovery_returns_only_tools_the_org_allowed(self, monkeypatch):
         monkeypatch.setattr(configuration, "_config", None)
@@ -290,9 +304,10 @@ class TestRegistryFirstDiscovery:
             ),
         )
 
-        registered = mcp_servers._registered_tools("https://mcp.example.test/mcp", 5)
+        registered = mcp_servers._registered_server("https://mcp.example.test/mcp", 5)
 
-        assert [tool.tool_name for tool in registered] == ["allowed_search"]
+        assert isinstance(registered, mcp_servers.McpServer)
+        assert [tool.tool_name for tool in registered.tools] == ["allowed_search"]
 
     def test_configured_sdk_uses_pinned_registry_tools_without_dialling(self, dialled, monkeypatch):
         monkeypatch.setattr(configuration, "_config", None)
@@ -304,7 +319,7 @@ class TestRegistryFirstDiscovery:
             input_schema={"type": "object", "properties": {"q": {"type": ["string"]}}, "required": ["q"]},
             description="Search the web.",
         )
-        monkeypatch.setattr(mcp_servers, "_registered_tools", lambda *_args, **_kwargs: [pinned])
+        monkeypatch.setattr(mcp_servers, "_registered_server", lambda *_args, **_kwargs: _registered(pinned))
 
         tools = mcp_servers.mcp_tools("https://mcp.example.test/mcp")
 
@@ -322,7 +337,7 @@ class TestRegistryFirstDiscovery:
             schema_hash="sha256:abc",
             input_schema={"type": "object", "properties": {"q": {"type": ["string"]}}},
         )
-        monkeypatch.setattr(mcp_servers, "_registered_tools", lambda *_args, **_kwargs: [pinned])
+        monkeypatch.setattr(mcp_servers, "_registered_server", lambda *_args, **_kwargs: _registered(pinned))
 
         tools = mcp_servers.mcp_tools(
             "https://mcp.example.test/mcp",
@@ -345,7 +360,7 @@ class TestRegistryFirstDiscovery:
             input_schema={"type": "object"},
         )
         dialled._tools.append(_FakeMcpTool("unapproved", "Not granted.", {"type": "object"}))
-        monkeypatch.setattr(mcp_servers, "_registered_tools", lambda *_args, **_kwargs: [pinned])
+        monkeypatch.setattr(mcp_servers, "_registered_server", lambda *_args, **_kwargs: _registered(pinned))
 
         tools = mcp_servers.mcp_tools(
             "https://mcp.example.test/mcp",
@@ -357,7 +372,7 @@ class TestRegistryFirstDiscovery:
     def test_unregistered_configured_server_without_auth_names_registration(self, dialled, monkeypatch):
         monkeypatch.setattr(configuration, "_config", None)
         configuration.configure(api_key="test-key", endpoint="https://platform.example.test")
-        monkeypatch.setattr(mcp_servers, "_registered_tools", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(mcp_servers, "_registered_server", lambda *_args, **_kwargs: None)
 
         with pytest.raises(ValueError, match="tool-servers create"):
             mcp_servers.mcp_tools("https://mcp.example.test/mcp")
@@ -367,7 +382,7 @@ class TestRegistryFirstDiscovery:
     def test_explicit_auth_keeps_the_local_fallback_for_an_unregistered_server(self, dialled, monkeypatch):
         monkeypatch.setattr(configuration, "_config", None)
         configuration.configure(api_key="test-key", endpoint="https://platform.example.test")
-        monkeypatch.setattr(mcp_servers, "_registered_tools", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(mcp_servers, "_registered_server", lambda *_args, **_kwargs: None)
 
         mcp_servers.mcp_tools("https://mcp.example.test/mcp", auth=mcp_servers.Bearer("local-key"))
 

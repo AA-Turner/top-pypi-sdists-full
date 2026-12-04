@@ -17,7 +17,7 @@ import urllib.request
 import urllib.error
 from typing import Dict, Any, Optional, Tuple
 
-CURRENT_VERSION = "5.4.1"
+CURRENT_VERSION = "5.6.0"
 CACHE_TTL = 86400  # 24 hours
 # When the cloud is unreachable we must NOT cache the synthesized "up to date"
 # answer for a full day — otherwise an update released right after an outage
@@ -36,9 +36,14 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from tokensafe.paths import resolve_data_dir
+from tokensafe.bounded_flock import lock_file, unlock_file
 
 DATA_DIR = resolve_data_dir()
 CACHE_FILE = os.path.join(DATA_DIR, "version_cache.json")
+
+# Keys a payload write must never drop: they record that the user was already
+# asked about this version (see VersionChecker.save_cache).
+_NOTIFY_MARKER_KEYS = ("last_os_notify_version", "last_os_notify_at")
 _DEFAULT_DATA_DIR = DATA_DIR
 _DEFAULT_CACHE_FILE = CACHE_FILE
 CLOUD_CHECK_URL = os.environ.get("TOKENSAFE_VERSION_URL", "https://api.tokensafe.dev/api/version/check")
@@ -137,15 +142,80 @@ class VersionChecker:
         return cls.parse_semver(candidate) > cls.parse_semver(current)
 
     @classmethod
-    def save_cache(cls, data: Dict[str, Any]):
+    def _mutate_cache(cls, mutate):
+        """Read-modify-write the cache under one lock. Returns the written dict or None.
+
+        Concurrent hook processes used to each replace the whole file from a
+        snapshot they had read earlier, so a background version check that began
+        before the dialog claimed its marker overwrote it on the way out. Hooks
+        fire per tool call, which made that loss reliable: "Later" was remembered
+        for a few seconds and the dialog came back on the next call.
+        """
         cache_path = cls.get_cache_path()
+        lock_path = f"{cache_path}.lock"
+        handle = None
+        kind = ""
         try:
+            os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+            handle = open(lock_path, "a+", encoding="utf-8")
+            kind = lock_file(handle, timeout=1.0)
+        except Exception:
+            handle = None
+        try:
+            data = cls.load_cache() or {}
+            result = mutate(data)
+            if result is None:
+                result = data
             tmp = f"{cache_path}.tmp.{os.getpid()}.{threading.get_ident()}"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+                json.dump(result, f, indent=2)
             os.replace(tmp, cache_path)
+            return result
         except Exception:
-            pass
+            return None
+        finally:
+            if handle is not None:
+                unlock_file(handle, kind)
+                handle.close()
+
+    @classmethod
+    def save_cache(cls, data: Dict[str, Any]):
+        """Overlays a payload on the cache without dropping the notify markers."""
+        def mutate(on_disk: Dict[str, Any]) -> Dict[str, Any]:
+            merged = dict(on_disk)
+            merged.update(data)
+            for key in _NOTIFY_MARKER_KEYS:
+                if key not in data and key in on_disk:
+                    merged[key] = on_disk[key]
+            return merged
+
+        cls._mutate_cache(mutate)
+
+    @classmethod
+    def _claim_notify_marker(cls, latest: str, at: int) -> None:
+        """Records "the user was asked about this version" before the dialog exists."""
+        def mutate(on_disk: Dict[str, Any]) -> Dict[str, Any]:
+            out = dict(on_disk)
+            out["last_os_notify_version"] = latest
+            out["last_os_notify_at"] = at
+            return out
+
+        cls._mutate_cache(mutate)
+
+    @classmethod
+    def _restore_notify_marker(cls, version: str, at: int) -> None:
+        """Undoes a claim when no dialog appeared (no display, osascript missing)."""
+        def mutate(on_disk: Dict[str, Any]) -> Dict[str, Any]:
+            out = dict(on_disk)
+            if version and at:
+                out["last_os_notify_version"] = version
+                out["last_os_notify_at"] = at
+            else:
+                out.pop("last_os_notify_version", None)
+                out.pop("last_os_notify_at", None)
+            return out
+
+        cls._mutate_cache(mutate)
 
     @staticmethod
     def _cache_matches_version(cached: Optional[Dict[str, Any]], current_version: str) -> bool:
@@ -162,7 +232,8 @@ class VersionChecker:
         current_version: str = CURRENT_VERSION,
         license_key: str = "",
         force_fetch: bool = False,
-        timeout: float = 1.5
+        timeout: float = 1.5,
+        cache_only: bool = False
     ) -> Dict[str, Any]:
         """
         Retrieves version status. Returns cached result if within TTL and matching
@@ -186,18 +257,37 @@ class VersionChecker:
             if now - checked_at < ttl:
                 return cached
 
-        # Default payload (offline fallback — cached only briefly, see FALLBACK_CACHE_TTL)
+        # Offline fallback payload (cached only briefly, see FALLBACK_CACHE_TTL).
+        # A failed check is NEVER "up to date": it records the failure state and
+        # preserves whatever update verdict the previous cache had instead of
+        # silently overwriting it with False (that overwrite is what made real
+        # updates invisible for 24h after an outage).
+        previous = cached or {}
         payload = {
             "checked_at": now,
             "ttl": FALLBACK_CACHE_TTL,
             "client_version": current_version,
-            "latest_version": current_version,
-            "min_supported_version": "1.1.0",
-            "update_available": False,
-            "force_update": False,
-            "message": f"TokenSafe is up to date (v{current_version}).",
-            "update_command": "tokensafe update"
+            "latest_version": cls.safe_version(previous.get("latest_version"), current_version),
+            "min_supported_version": previous.get("min_supported_version", "1.1.0"),
+            "state": "offline",
+            "source": "offline",
+            "update_available": bool(previous.get("update_available")),
+            "force_update": bool(previous.get("force_update")),
+            "message": "Version check failed (offline or network error) — showing last known status.",
+            "update_command": cls.safe_update_command(previous.get("update_command")),
         }
+        for k in ("last_os_notify_version", "last_os_notify_at"):
+            if k in previous:
+                payload[k] = previous[k]
+
+        # cache_only (panel boot seed): never touch the network. A matching
+        # cache is returned as-is; a fresh data dir gets the offline payload so
+        # the panel shows a failed-check state instead of "unknown" forever.
+        if cache_only:
+            if cache_matches:
+                return cached
+            cls.save_cache(payload)
+            return payload
 
         try:
             import platform as _plat
@@ -218,6 +308,10 @@ class VersionChecker:
                     if not isinstance(data, dict):
                         raise ValueError("version check response is not an object")
                     data["checked_at"] = now
+                    # Provenance for the panel: where this answer came from and
+                    # that the check itself succeeded.
+                    data["source"] = "network"
+                    data.setdefault("state", "ok")
                     # Never let the network choose what runs locally.
                     data["update_command"] = cls.safe_update_command(data.get("update_command"))
                     data["latest_version"] = cls.safe_version(data.get("latest_version"), current_version)
@@ -248,9 +342,8 @@ class VersionChecker:
         except Exception:
             pass
 
-        # Stale cache fallback if available for the same installed version
-        if cache_matches:
-            return cached
+        # Network failure: record the failed check (state/source above) with the
+        # previous verdict preserved — never return or cache a fresh "up to date".
         cls.save_cache(payload)
         return payload
 
@@ -440,6 +533,10 @@ class VersionChecker:
         Returns True if prompt was dispatched, False otherwise.
         """
         info = cls.check_version(current_version=current_version, license_key=license_key, timeout=timeout)
+        # A failed check is not an update: never dispatch a dialog from the
+        # offline fallback payload (its verdict is last-known, not verified).
+        if str(info.get("state") or "") in ("offline", "error"):
+            return False
         update_available = info.get("update_available", False)
         latest = info.get("latest_version", current_version)
         cmd = cls.safe_update_command(info.get("update_command"))
@@ -478,18 +575,22 @@ class VersionChecker:
             if not force and last_notified_ver == latest and (now - last_notified_at) < CACHE_TTL:
                 return False
 
+            # Record the marker BEFORE showing anything. The dialog is
+            # asynchronous on macOS (osascript is detached), so writing the marker
+            # afterwards left two windows: a concurrent hook could pass its own
+            # check and show a second copy, and a crash or a still-open dialog
+            # meant the next tool call asked again.
+            cls._claim_notify_marker(latest, now)
+
             dispatched = cls.show_os_dialog(
                 current_version=current_version,
                 latest_version=latest,
                 update_command=cmd
             )
-            if dispatched:
-                try:
-                    cached["last_os_notify_version"] = latest
-                    cached["last_os_notify_at"] = now
-                    cls.save_cache(cached)
-                except Exception:
-                    pass
+            if not dispatched:
+                # Nothing appeared (no display, no osascript): do not burn the
+                # 24h snooze on a prompt the user never saw.
+                cls._restore_notify_marker(last_notified_ver, last_notified_at)
             return dispatched
         finally:
             try:

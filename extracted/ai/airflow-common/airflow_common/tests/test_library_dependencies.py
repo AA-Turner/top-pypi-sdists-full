@@ -1,8 +1,15 @@
+from typing import TYPE_CHECKING
+
 import pytest
-from airflow_pydantic.airflow import DAG, EmptyOperator
 from airflow_pydantic.migration import _airflow_3
 
 from airflow_common import InstallLibraryOperator, InstallLibrarySSHOperator
+
+if TYPE_CHECKING:
+    from airflow.models.dag import DAG
+    from airflow.providers.standard.operators.empty import EmptyOperator
+else:
+    from airflow_pydantic.airflow import DAG, EmptyOperator
 
 pytestmark = pytest.mark.skipif(_airflow_3() is None, reason="Airflow is not installed")
 
@@ -29,7 +36,7 @@ def library_graph(request, operator_cls, parallel):
         libraries["conda"] = [{"name": "conda-package"}]
         task_ids = ["install-repo-clone", *task_ids, "install-conda-package-conda-install"]
     kwargs = {"ssh_conn_id": "unused"} if operator_cls is InstallLibrarySSHOperator else {}
-    with DAG("library_dependencies", schedule=None) as dag:
+    with DAG(dag_id="library_dependencies", schedule=None) as dag:
         install = operator_cls(task_id="install", parallel=parallel, **libraries, **kwargs)
     leaves = task_ids if parallel and task_ids else task_ids[-1:] or [install.task_id]
     return dag, install, task_ids, leaves
@@ -64,7 +71,7 @@ def test_upstream_dependencies(library_graph, wiring):
     assert install.upstream_task_ids == ({"before", "another"} if wiring == "list" else {"before"})
 
 
-@pytest.mark.parametrize("wiring", ["shift", "reverse_shift", "setter", "list"])
+@pytest.mark.parametrize("wiring", ["shift", "reverse_shift", "setter", "keyword", "legacy_keyword", "list"])
 def test_downstream_dependencies(library_graph, wiring):
     dag, install, _, leaves = library_graph
     after = EmptyOperator(task_id="after", dag=dag)
@@ -74,6 +81,10 @@ def test_downstream_dependencies(library_graph, wiring):
         assert after << install is install
     elif wiring == "setter":
         install.set_downstream(after)
+    elif wiring == "keyword":
+        install.set_downstream(task_or_task_list=after)
+    elif wiring == "legacy_keyword":
+        install.set_downstream(other=after)
     else:
         another = EmptyOperator(task_id="another", dag=dag)
         assert [after, another] << install is install

@@ -10,7 +10,7 @@ import pytest
 from pgqueuer import db, errors, models, queries
 from pgqueuer.adapters.persistence.query_helpers import cell
 from pgqueuer.domain.settings import DBSettings
-from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
+from pgqueuer.domain.types import JobId, QueueEntrypoint, QueueManagerId
 
 
 @pytest.mark.parametrize("N", (1, 2, 64))
@@ -43,6 +43,15 @@ def test_sync_enqueue_rejects_short_payload_without_null_padding(pgdriver: db.Sy
         q.enqueue(["a", "b"], [b"first"], [1, 2])
 
     assert sum(x.count for x in q.queue_size()) == 1
+
+
+async def test_enqueue_stores_bytearray_and_memoryview_payload(apgdriver: db.Driver) -> None:
+    """PostgreSQL stores a bytearray or memoryview payload as bytes."""
+    q = queries.Queries(apgdriver)
+    [x_id] = await q.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]
+    [y_id] = await q.enqueue("ep", memoryview(b"y"))  # type: ignore[call-overload]
+    rows = await fetch_jobs_by_id(apgdriver, [x_id, y_id])
+    assert (rows[x_id]["payload"], rows[y_id]["payload"]) == (b"x", b"y")
 
 
 @pytest.mark.parametrize("N", (1, 2, 64))
@@ -1043,6 +1052,45 @@ async def test_log_statistics(
     assert sum(x.count for x in stats) == 3 * N
 
 
+@pytest.mark.parametrize(
+    ("limit", "last", "expected"),
+    [
+        (None, None, ["old", "recent_3", "recent_2", "recent_1"]),
+        (2, None, ["old", "recent_3"]),
+        (None, timedelta(hours=1), ["recent_3", "recent_2", "recent_1"]),
+        (2, timedelta(hours=1), ["recent_3", "recent_2"]),
+    ],
+)
+async def test_log_statistics_window_and_cap(
+    apgdriver: db.Driver,
+    limit: int | None,
+    last: timedelta | None,
+    expected: list[str],
+) -> None:
+    """Rows older than *last* drop out before *limit* caps the rest, highest id first."""
+    q = queries.Queries(apgdriver)
+    # Inserted last, the old row comes first in id order; only the window can skip it.
+    for entrypoint, age in (
+        ("recent_1", timedelta(0)),
+        ("recent_2", timedelta(0)),
+        ("recent_3", timedelta(0)),
+        ("old", timedelta(hours=2)),
+    ):
+        await apgdriver.execute(
+            f"""
+            INSERT INTO {q.qbq.qualified.statistics_table}
+                (created, count, priority, status, entrypoint)
+            VALUES (NOW() - $1::interval, 1, 0, 'successful', $2)
+            """,
+            age,
+            entrypoint,
+        )
+
+    stats = await q.log_statistics(limit=limit, last=last)
+
+    assert [x.entrypoint for x in stats] == expected
+
+
 async def _unaggregated_count(q: queries.Queries) -> int:
     rows = await q.driver.fetch(q.qbq.build_unaggregated_log_count_query())
     return cell(rows[0], "unaggregated", int)
@@ -1276,6 +1324,40 @@ async def test_enqueue_with_headers(apgdriver: db.Driver) -> None:
     await q.log_jobs([(jobs[0], "successful", None)])
 
 
+async def test_dequeue_returns_batch_with_non_object_headers(apgdriver: db.Driver) -> None:
+    """A job whose headers are not a JSON object dequeues with its batch."""
+    q = queries.Queries(apgdriver)
+    (plain,) = await q.enqueue("ep", None)
+    # A producer that writes the row itself, as in the PostgREST guide, can store any jsonb.
+    (row,) = await apgdriver.fetch(
+        f"""INSERT INTO {q.qbq.settings.queue_table} (priority, entrypoint, status, headers)
+        VALUES (0, 'ep', 'queued', '[1]') RETURNING id"""
+    )
+    bad = JobId(cell(row, "id", int))
+
+    jobs = await q.dequeue(
+        batch_size=10,
+        entrypoints={QueueEntrypoint("ep"): queries.EntrypointExecutionParameter(0)},
+        queue_manager_id=QueueManagerId(uuid.uuid4()),
+        global_concurrency_limit=1000,
+        heartbeat_timeout=timedelta(seconds=30),
+    )
+
+    assert {job.id: job.headers for job in jobs} == {plain: None, bad: None}
+
+
+async def test_queue_log_reads_a_traceback_that_is_not_a_json_object(apgdriver: db.Driver) -> None:
+    """A log row whose traceback is not a JSON object reads as no traceback."""
+    q = queries.Queries(apgdriver)
+    await q.clear_queue_log()
+    await apgdriver.execute(
+        f"""INSERT INTO {q.qbq.settings.queue_table_log}
+        (job_id, status, priority, entrypoint, traceback) VALUES (1, 'exception', 0, 'ep', '[1]')"""
+    )
+
+    assert [log.traceback for log in await q.queue_log()] == [None]
+
+
 async def test_queries_from_asyncpg_connection(dsn: str) -> None:
     """Test creating Queries from an asyncpg connection."""
     connection = await asyncpg.connect(dsn=dsn)
@@ -1310,6 +1392,24 @@ async def test_queries_from_asyncpg_pool(dsn: str) -> None:
         assert sum(x.count for x in queue_sizes) > 0
     finally:
         await pool.close()
+
+
+async def test_enqueue_on_pool_connection_follows_its_transaction(
+    dsn: str, apgdriver: db.Driver
+) -> None:
+    """An enqueue on an acquired pool connection commits and rolls back with its transaction."""
+    async with asyncpg.create_pool(dsn=dsn) as pool, pool.acquire() as connection:
+        q = queries.Queries(db.AsyncpgDriver(connection))
+        with pytest.raises(RuntimeError):  # noqa: PT012 - the raise must leave the transaction
+            async with connection.transaction():
+                await q.enqueue("rolled_back", None)
+                raise RuntimeError
+        async with connection.transaction():
+            await q.enqueue("committed", None)
+
+    assert [(x.entrypoint, x.count) for x in await queries.Queries(apgdriver).queue_size()] == [
+        ("committed", 1)
+    ]
 
 
 async def test_queries_from_psycopg_connection(dsn: str) -> None:

@@ -23,9 +23,11 @@ Skipped when bin/dev or the stub aren't up — see ``conftest.py``.
 from __future__ import annotations
 
 import io
+import os
 import time
 import zipfile
 from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 import pytest
@@ -40,21 +42,41 @@ pytestmark = [pytest.mark.integration]
 # ---------------------------------------------------------------------------
 
 
-def _create_deployment(rails: httpx.Client, *, signature_hash: int) -> dict:
-    """POST /api/v1/deployments → returns the parsed body (deployment_id +
-    upload_url + upload_method + deploy_program_id)."""
+#: The program these deployments are created under, resolved by name as the SDK resolves one.
+_PROGRAM_NAME = "integration-unhappy-path"
+
+
+def _create_deployment(rails: httpx.Client, *, zip_bytes: bytes, facts: Any = None, versions: Any = None) -> dict:
+    """POST /api/v1/deployments for an authored bundle, as ``cmpnd.Client.deploy_program``
+    sends it, and return the parsed answer (deployment_id + upload_url + upload_method)."""
+    from cmpnd import authored
+
+    resolved = rails.put(f"/api/v1/programs/by-name/{_PROGRAM_NAME}")
+    resolved.raise_for_status()
+    facts = facts or authored.ProgramFacts(
+        module_class="Predict",
+        signature_name="question -> answer",
+        input_fields=["question"],
+        output_fields=["answer"],
+        input_field_types=["str"],
+        output_field_types=["str"],
+    )
     body = {
-        "program_signature_hash": signature_hash,
-        "signature_name": "BrokenModule(input -> output)",
-        "module_class": "BrokenModule",
-        "input_fields": ["input"],
-        "output_fields": ["output"],
-        "input_field_types": ["str"],
-        "output_field_types": ["str"],
+        **facts.deploy_body(),
+        "program_id": resolved.json()["program_id"],
+        "source_format": "authored",
+        "declared_content_length": len(zip_bytes),
+        # A deploy carries no key. Serve refuses a deployment that names no model on
+        # a worker that spends egress tokens, and the Predict below names none.
+        "lm": {"model": os.environ.get("CMPND_SMOKE_LM_MODEL", "openai/stub")},
     }
+    if versions:
+        body["dependency_versions"] = dict(versions)
     resp = rails.post("/api/v1/deployments", json=body)
     resp.raise_for_status()
-    return resp.json()
+    created = resp.json()
+    assert created.get("source_format") == "authored", created
+    return created
 
 
 def _upload_to_stub(stub_url: str, create_resp: dict, zip_bytes: bytes) -> None:
@@ -105,11 +127,9 @@ class TestUnhappyPath:
     def test_malformed_zip_surfaces_parse_error_through_rails(
         self, rails_client: httpx.Client, parser_running: None
     ) -> None:
-        # use a unique-ish hash so this run doesn't collide with seeded fixtures
-        signature_hash = int(time.time() * 1000) % (2**62)
         before = datetime.now(tz=timezone.utc)
 
-        created = _create_deployment(rails_client, signature_hash=signature_hash)
+        created = _create_deployment(rails_client, zip_bytes=_malformed_zip())
         deployment_id = created["deployment_id"]
 
         _upload_to_stub("http://localhost:9292", created, _malformed_zip())
@@ -147,22 +167,21 @@ class TestUnhappyPath:
         assert (failed_at - before).total_seconds() < 300, "failed_at is suspiciously old"
 
     def test_happy_path_records_parsing_then_ready(self, rails_client: httpx.Client, parser_running: None) -> None:
-        """Bonus gap-2.4 proof: a real source ZIP transitions through parsing
+        """Bonus gap-2.4 proof: a real authored bundle transitions through parsing
         with `parsing_started_at < ready_at`."""
         try:
             import dspy
 
-            from cmpnd.packaging import _get_module_signature, generate_source_zip
-            from tests._identity_helpers import program_hash_for_sig
+            from cmpnd import packaging
         except ImportError as exc:  # pragma: no cover
             pytest.skip(f"dspy/cmpnd not importable for happy-path test: {exc}")
 
-        module = dspy.Predict("question -> answer")
-        sig = _get_module_signature(module)
-        signature_hash = program_hash_for_sig(sig)
-        zip_bytes = generate_source_zip(module, None)
+        prepared = packaging.prepare_module(dspy.Predict("question -> answer"))
+        zip_bytes = prepared.bundle
 
-        created = _create_deployment(rails_client, signature_hash=signature_hash)
+        created = _create_deployment(
+            rails_client, zip_bytes=zip_bytes, facts=prepared.facts, versions=prepared.dependency_versions
+        )
         deployment_id = created["deployment_id"]
 
         _upload_to_stub("http://localhost:9292", created, zip_bytes)

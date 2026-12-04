@@ -120,6 +120,7 @@ class AuthConfigDetail(BaseModel):
     proxy: Optional[AuthConfigDetailProxy] = None
     "Configuration for proxying authentication requests to external services"
     required_scopes: list[str]
+    is_connection_revoke_supported: bool
 
 
 class ComposioManagedAuthScopes(BaseModel):
@@ -191,6 +192,11 @@ class Meta(BaseModel):
     "Version of the toolkit"
 
 
+class CurrentToolkitRetrieveResponseInstant(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    supported: Literal[True]
+
+
 class ToolkitRetrieveResponse(BaseModel):
     "Detailed information about a single toolkit"
 
@@ -222,7 +228,10 @@ class ToolkitRetrieveResponse(BaseModel):
     "URL-friendly unique identifier for the toolkit"
     type: Literal['native', 'custom']
     "Toolkit provenance: \"native\" for Composio-managed toolkits, \"custom\" for a\nproject-registered custom (MCP) toolkit"
+    toolkit_type: Literal["api", "mcp"]
+    instant: CurrentToolkitRetrieveResponseInstant | None = None
     access: Literal["all", "user"] | None = None
+    docs_url: str | None
 
 
 __all__ = [
@@ -243,4 +252,5 @@ __all__ = [
     "AuthConfigDetailFieldsConnectedAccountInitiationRequired",
     "AuthConfigDetailDeprecatedAuthProviderDetails",
     "AuthConfigDetailProxy",
+    "CurrentToolkitRetrieveResponseInstant",
 ]

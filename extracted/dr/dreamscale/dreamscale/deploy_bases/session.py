@@ -73,7 +73,7 @@ def build_runtime_contract(resolved: Any, deployment: Any, *, label: str,
     ``chunk_size`` (executed_actions where the base returns no more), under ``rtc_contract``
     (None: RTC off). ``fields`` are the base's own RuntimeContract fields, beside or in place
     of those."""
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
+    from dreamscale.policy.runtime.contract import RuntimeContract, optional_attr
 
     chunk = deployment.executed_actions if chunk_size is None else chunk_size
     expected = {
@@ -86,7 +86,7 @@ def build_runtime_contract(resolved: Any, deployment: Any, *, label: str,
         "action_space": deployment.action_space,
         "hold_behavior": hold_behavior,
     }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
+    if any(optional_attr(resolved, key) != value for key, value in expected.items()):
         raise ValueError(f"{label} runtime differs from the deployment's sealed contract")
     return RuntimeContract(**{
         "action_hz": float(deployment.action_hz),

@@ -1298,8 +1298,8 @@ WRITE_GROUPS = frozenset(
         "pane",
         # Chart layouts (team flag chart_layouts): `chart set` and `chart layout` record.
         "chart",
-        # Pins (pinned views D11): `list` reads; `add` and `rm` run only with `--directed`
-        # (DIRECTED_ONLY). Here, not in TOP_LEVEL_WRITES, which would make `list` a write too.
+        # Pins (pinned views D11): `list` reads; `add` records, `rm` removes, both the agent's own
+        # (DAEMON_AGENT_WRITES). Here, not in TOP_LEVEL_WRITES, which would make `list` a write too.
         "pin",
     }
 )
@@ -1398,6 +1398,10 @@ READ_VERBS = frozenset(
 #: refused: cleanup must stay possible in every state.
 REMOVAL_VERBS = frozenset({"delete", "remove", "rm", "prune", "purge"})
 
+#: ...except these, which are writes: an unpin changes what the whole team sees, so `read` and
+#: `off` refuse it as they refuse `pin add` (pinned views D12).
+REMOVAL_WRITES = frozenset({"pin rm"})
+
 #: "group verb" pairs (three words under a `SUBGROUPS` entry) inside a write
 #: group that are machine plumbing, not a
 #: record of the work, so no state refuses them. `notes sync` is the team note's
@@ -1421,14 +1425,12 @@ UNGATED_COMMANDS = frozenset(
 
 #: `probe companion feedback` steers the daemon (its note reaches the model as
 #: the researcher's correction), so from an agent session it is only admitted
-#: with `--directed`, in every state. So are `pin add` and `pin rm`: a pin sits at the top of a
-#: project's page for the whole team, so an agent pins or unpins only when the researcher asks
-#: (pinned views D12).
-DIRECTED_ONLY = frozenset({"companion feedback", "pin add", "pin rm"})
+#: with `--directed`, in every state. Pins left it (run flags D13): agents pin and unpin unasked.
+DIRECTED_ONLY = frozenset({"companion feedback"})
 
 #: A write whose flag also makes another command's write, so it is classified as that one and every
 #: rule for it applies: `pane push --pin` pins the pane it saves, so it is `pin add` (pinned views
-#: D12). The flag is matched as typed: the CLI's own gate sees the expanded argv.
+#: D12; never from a run's script, `write_gate`). The flag is matched as typed: the CLI's own gate sees the expanded argv.
 WRITES_ALSO = {"pane push": ("--pin", "pin add")}
 
 #: Root `probe` options that take a VALUE (the root callback in `cli/main.py`).
@@ -1567,6 +1569,8 @@ PLUMBING_GROUP_WRITES = frozenset({"workspace set", "session home set", "session
 #: pushes only a project's preview (`--preview`, `write-preview`). `pane rm` removes
 #: the agent's own pane beside it (agent-friendly R11): the daemon never writes one,
 #: so a removal sent its way (the profile's refusal) had nowhere to go.
+#: `pin add` and `pin rm` pin a chart or view to the top of a page and unpin it: the coding agent's
+#: call, sparingly (run flags D13); the daemon's writer never pins. Never from a run's script (`write_gate`).
 DAEMON_AGENT_WRITES = frozenset(
     {
         "exec",
@@ -1609,6 +1613,8 @@ DAEMON_AGENT_WRITES = frozenset(
         # Presentation only: how a chart draws, how a page lays out (team flag chart_layouts).
         "chart set",
         "chart layout",
+        "pin add",
+        "pin rm",
     }
 )
 
@@ -1707,7 +1713,7 @@ def classify_probe_args(args: "list[str]") -> "tuple[str | None, str]":
         return ("read", "probe " + head)
     if command in WRITES_ALSO and _names_flag(args, WRITES_ALSO[command][0]):
         return ("write", "probe " + WRITES_ALSO[command][1])
-    if command in DIRECTED_ONLY:
+    if command in DIRECTED_ONLY or command in REMOVAL_WRITES:
         return ("write", "probe " + command)
     if command in READ_UNLESS_FLAGS:
         writes = _flag_writes(args, READ_UNLESS_FLAGS[command])
@@ -1793,9 +1799,8 @@ def daemon_allows_agent(matched: str) -> bool:
 #: Probe's own upkeep the person asks for (install, update, uninstall, imports,
 #: the example, W&B, the new-chat default, the service) is `PROBE_UPKEEP`, read
 #: with its flags, not here by name (fixes-1107b T2).
-#: `pin add|list|rm` pin a view the researcher asked for, read the pins and unpin
-#: (pinned views D11, D12): the daemon's writer never pins, so they are the agent's;
-#: the CLI's gate still asks `pin add` and `pin rm` for `--directed` (DIRECTED_ONLY).
+#: `pin add|list|rm` pin a view, read the pins and unpin (pinned views D11, run flags D13):
+#: the daemon's writer never pins, so they are the agent's (DAEMON_AGENT_WRITES).
 #: `client check` runs the agent's own client against a stand-in on this computer: nothing reaches Probe.
 #: `compute nodes|node|clusters` read the team's GPU machines and who is on each GPU (probe-node).
 #: `workspace create|use|icon|rename` and a bare `workspace limit` (shows it): workspaces are the person's
@@ -1837,7 +1842,7 @@ _SETS_BY_ARGUMENT = "workspace limit"
 #: the hook cannot tell this session's runs from a teammate's, and the ids an
 #: agent holds are the ones `probe exec` printed or the daemon handed it.
 #: The team's tables are `DAEMON_PROFILE_TABLE_READS`; searches across the team's
-#: work (`series latest`, `artifact list`, `provenance`, `commits`) stay the daemon's,
+#: work (`series latest`, `provenance`, `commits`) stay the daemon's,
 #: through `probe ask`.
 #: An RL run's episodes and best checkpoint are its own (`instrument-code` checks the
 #: capture of a run before its long launch); `episodes export` writes, so it stays out.
@@ -1879,7 +1884,7 @@ DAEMON_PROFILE_PANE_READS = frozenset({"pane data", "pane get", "pane list", "pa
 #: (round 3, 2026-11-17): `--query` on `dataset|source list` filters by text, not a
 #: search; `project contributors` reads unless `--add`/`--remove` (`READ_UNLESS_FLAGS`).
 #: Kept the daemon's for reading a whole inventory or graph, or hiding pages:
-#: `decision list`, `series latest`, `artifact list`, `version list`, `project
+#: `decision list`, `series latest`, `version list`, `project
 #: branches`, `dataset show`, `paper list`, `shared list`, `views data`.
 DAEMON_PROFILE_TABLE_READS = frozenset(
     {
@@ -1895,6 +1900,8 @@ DAEMON_PROFILE_TABLE_READS = frozenset(
         "source show",
         "source list",
         "checkpoint list",
+        # Read only (Richard 2026-12-03): an agent checks its run's uploads without `probe ask`.
+        "artifact list",
         "group list",
         "group get",
         "views list",
@@ -2124,7 +2131,7 @@ def daemon_profile_allows(args: "list[str]", session_id: "str | None" = None) ->
     if kind is None and two in DAEMON_AGENT_WRITES:
         return (True, "probe " + two)  # the removal of the agent's own (`pane rm`): cleanup, never classed a write
     if matched[len("probe "):] in DAEMON_PROFILE_ALLOWED:
-        return (True, matched)  # `pane push --pin` is `pin add` (WRITES_ALSO): the CLI's gate asks
+        return (True, matched)  # `pane push --pin` is `pin add` (WRITES_ALSO)
     return (daemon_allows_agent(matched), matched)
 
 
@@ -3003,8 +3010,8 @@ DAEMON_CONTEXT = (
     "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --name \"...\"` if "
     "none fits), "
     "the run's own data (metrics, spans, trials, files the run "
-    "itself attaches), the panes you write (`write-pane`) and `probe run end` when a run "
-    "finishes. The daemon's: everything else, "
+    "itself attaches), the panes you write (`write-pane`), the views you pin or unpin (`probe pin`) "
+    "and `probe run end` when a run finishes. The daemon's: everything else, "
     "including the experiment and sweep group a run is filed in, renaming or moving projects "
     "and runs, and its notes, artifacts, papers, tags, names, descriptions and lineage, read "
     "from the transcript; it also ends any run you leave open. If the researcher asks for one "
@@ -5059,10 +5066,12 @@ def _get_sign_in_key() -> str:
     return f"{name}|{context.get('base_url') or ''}|{digest}"
 
 
-def save_daemon_budget_spent(now: "float | None" = None) -> bool:
+def save_daemon_budget_spent(now: "float | None" = None, *, upgrade_url: "str | None" = None) -> bool:
     """Remember the team's month refusal for `DAEMON_BUDGET_LAPSE_S`. True when written."""
     at = time.time() if now is None else now
     record = {"sign_in": _get_sign_in_key(), "at": at, "until": at + DAEMON_BUDGET_LAPSE_S}
+    if upgrade_url:
+        record["upgrade_url"] = upgrade_url
     try:
         state_dir().mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -5070,19 +5079,40 @@ def save_daemon_budget_spent(now: "float | None" = None) -> bool:
     return _publish_atomically(get_daemon_budget_path(), json.dumps(record) + "\n")
 
 
-def is_daemon_budget_spent(now: "float | None" = None) -> bool:
-    """Does a remembered month refusal stand: written for this sign-in, `at <= now < until`, never longer than
-    `DAEMON_BUDGET_LAPSE_S`? A missing, unreadable or foreign record is no record (today's behaviour)."""
+def _read_daemon_budget(now: "float | None" = None) -> "dict | None":
+    """Only a live refusal for the current sign-in, even if a stored expiry is too far away."""
     try:
         data = json.loads(get_daemon_budget_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
+        return None
     if not isinstance(data, dict):
-        return False
+        return None
     at, until = _finite(data.get("at")), _finite(data.get("until"))
     moment = time.time() if now is None else now
-    return (at is not None and until is not None and at <= moment < min(until, at + DAEMON_BUDGET_LAPSE_S)
-            and data.get("sign_in") == _get_sign_in_key())
+    if (at is not None and until is not None and at <= moment < min(until, at + DAEMON_BUDGET_LAPSE_S)
+            and data.get("sign_in") == _get_sign_in_key()):
+        return data
+    return None
+
+
+def is_daemon_budget_spent(now: "float | None" = None) -> bool:
+    return _read_daemon_budget(now) is not None
+
+
+def get_daemon_budget_upgrade_url() -> "str | None":
+    """A printable dashboard URL supplied with the current team's allowance refusal."""
+    from urllib.parse import urlsplit
+
+    url = (_read_daemon_budget() or {}).get("upgrade_url")
+    if not isinstance(url, str) or not url.isprintable() or any(c.isspace() for c in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        if parts.scheme in {"http", "https"} and parts.hostname and parts.username is None and parts.password is None:
+            return url
+    except ValueError:
+        pass
+    return None
 
 
 def get_budget_inline_state(session_id: str, state: str) -> "str | None":

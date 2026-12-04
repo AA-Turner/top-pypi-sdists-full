@@ -20,15 +20,18 @@ from dataclasses import dataclass
 from dreamscale_core import long_wam_deploy as C
 
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
+    CheckpointImport,
     DeployBase,
     ExportedBase,
+    Presentation,
     Session,
-    Upload,
     cmd,
     create_flags,
+    deployment_command,
 )
-from dreamscale.deploy_bases._preset import PresetUnits
+from dreamscale.deploy_bases.preset import PresetUnits
 
 NAME = "long-wam-yam"
 # The rig `dreamscale run` drives its one preset on.
@@ -46,9 +49,9 @@ CLI = Base({C.PRESET: C.PRESET_LABEL}, (
 class LongWamUnits(PresetUnits):
     """The preset base's hooks; a custom robot's rows name it by its cameras."""
 
-    def create(self, *, executed, **kwargs) -> None:
+    def create_options(self, *, executed, **kwargs) -> dict:
         create_flags.embodiment(BASE, {}, executed=executed)
-        super().create(executed=executed, **kwargs)
+        return super().create_options(executed=executed, **kwargs)
 
     def robot_name(self, spec: dict) -> str:
         if spec.get("preset") == C.CUSTOM:
@@ -96,40 +99,43 @@ def runner(embodiment, checkpoint_id, row, model):
     a clear error, naming how to run it, on any other robot (and for a custom robot, which no
     `dreamscale run` rig drives)."""
     if _custom(row):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is a Long-WAM deployment for a custom robot",
             f'drive it from Python: dreamscale.connect("{NAME}", deployment="{checkpoint_id}")',
             cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
         )
     if embodiment.name == _YAM:
         return NAME
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a Long-WAM deployment for {C.PRESET_LABEL}, not {embodiment.label}",
         f"run it with `dreamscale run {_YAM} --deployment {checkpoint_id}`",
         cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
     )
 
 
-def run_command(deployment: dict) -> str:
-    """How to run a deployment: `dreamscale run yam`; a custom robot's from Python."""
-    if _custom(deployment):
-        return f'dreamscale.connect("{NAME}", deployment="{deployment["id"]}")'
-    return f"dreamscale run {_YAM} --deployment {deployment['id']}"
+run_command = deployment_command(C.runner_for, python_model=NAME)
 
 EXPORTED = ExportedBase(
     "Long-WAM",
     "dreamscale.policy.long_wam_deployment:LongWamSessionDeployment",
-    "dreamscale.policy.long_wam_deployment:runtime_contract",
 )
 BASE = DeployBase(
-    family="long_wam", name=NAME, label="Long-WAM", cli=CLI,
-    session=Session(
-        exported=EXPORTED, runner=runner, run_command=run_command, robots=(_YAM,),
-        # NVIDIA's stock checkpoint by name, on the owner's deployments: the session is theirs.
-        catalog_exports={C.LONG_WAM_YAM_CATALOG_MODEL: EXPORTED},
+    family="long_wam",
+    name=NAME,
+    label="Long-WAM",
+    cli=CLI,
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=UNITS.robot_line,
+            found_lines=UNITS.detect_lines,
+        ),
+        runtime=Session(
+            exported=EXPORTED, runner=runner, run_command=run_command,
+            # NVIDIA's stock checkpoint by name, on the owner's deployments: the session is theirs.
+            catalog_exports={C.LONG_WAM_YAM_CATALOG_MODEL: EXPORTED},
+        ),
+        checkpoint=CheckpointImport(UNITS.run_add, UNITS.create_options),
+        recorded_runners=True,
+        local_archive=True,
     ),
-    # Its exports' model.pt is a torch archive: Detect reads it from the listing's spans
-    # (``archives``), and the upload sends only the members a build reads.
-    upload=Upload(local_archive=True),
-    **UNITS.sections(),
 )

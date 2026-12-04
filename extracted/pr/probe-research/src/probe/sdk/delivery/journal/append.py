@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Iterator
+from typing import Callable, Iterator
 import uuid
 
 from probe.foundation.durable.durable import (
@@ -253,6 +253,12 @@ class AppendMixin:
         # (or was handed one `Client.write` had just scrubbed). Scrubbing the whole op again was a
         # second full pass over every metric point of every `log()` (plan 1.3).
         # scanning disabled: op.update(scrub_envelope(op))
+        if not should_bound_lock:
+            # Behind this process's writes still waiting for the lock (B-3): an upload never passes the span it cites,
+            # nor a run's close its data. The backlog's own thread never waits on itself.
+            backlog = get_backlog(self.dir)
+            if backlog is not None:
+                backlog.wait_until_empty()
         try:
             return self._append_locked(
                 op,
@@ -417,6 +423,7 @@ class AppendMixin:
         best_effort: bool = False,
         admitted: bool = False,
         tag: str | None = None,
+        on_late_drop: Callable[[BaseException], None] | None = None,
         _prepared: bool = False,
     ) -> str:
         """Journal one HTTP op; returns its op id.
@@ -425,7 +432,8 @@ class AppendMixin:
         body was normalized, NUL-checked and scrubbed already (`Client.write`). ``admitted``: skips the
         cap and the free-space floor and waits for the append lock without a bound (a run's terminal
         status); otherwise a busy lock raises `AppendLockBusy` past `PROBE_OUTBOX_LOCK_TIMEOUT_SEC`. ``best_effort``: not the user's data, so
-        a refusal for room drops it quietly. ``blocking=False``: does not hold the run's close."""
+        a refusal for room drops it quietly. ``blocking=False``: does not hold the run's close. A bounded write the busy
+        lock turned away waits in this process's backlog instead (B-3); ``on_late_drop(exc)`` hears if it fails there."""
         _refuse_after_removal()
         # An experiment's child write is journaled by its EXPERIMENT, never the project it sat in
         # when queued: the drain places it (`_placed`), so a move between the two cannot
@@ -501,9 +509,37 @@ class AppendMixin:
         # The `log()` path: one fsync, of the op file (`_append_locked`), and a bounded wait for the
         # append lock. An admitted op (a run's terminal status, once per run) keeps every fsync
         # and waits for the lock however long it takes.
-        return self._append(
-            op, admitted=admitted, sync=SYNC_FULL if admitted else SYNC_FILE, should_bound_lock=not admitted
+        if admitted:
+            return self._append(op, admitted=True, sync=SYNC_FULL)
+        return self._append_or_park(op, on_late_drop)
+
+    def _append_or_park(self, op: dict, on_late_drop: Callable[[BaseException], None] | None) -> str:
+        """Append within the `log()` bound, or hold the op in this process's backlog when the lock stays busy
+        or earlier writes already wait there (order kept). Raises `AppendLockBusy` only once the backlog is full."""
+        backlog = get_backlog(self.dir)
+        if backlog is None or not backlog.is_holding():
+            try:
+                return self._append(op, sync=SYNC_FILE, should_bound_lock=True)
+            except AppendLockBusy:
+                backlog = get_backlog(self.dir, should_create=True)
+                if backlog.hold(self, op, on_late_drop):
+                    return op["op_id"]
+                raise
+        if backlog.hold(self, op, on_late_drop):
+            return op["op_id"]
+        raise AppendLockBusy(
+            self.append_lock, 0, "the outbox's append lock stayed busy and its backlog of waiting writes is full"
         )
+
+    def release_held_writes(self) -> int:
+        """At a close: wait up to `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` for this process's writes held for the lock
+        (B-3), then count the rest as dropped (their ``on_late_drop``) and return how many. A one-shot process (the
+        CLI) must never say queued for a write that dies with it; a running process keeps its backlog."""
+        backlog = get_backlog(self.dir)
+        if backlog is None or not backlog.is_holding():
+            return 0
+        timeout = get_lock_wait_seconds()
+        return backlog.release_waiting(time.monotonic() + timeout, attempt_seconds=timeout)
 
     def catalog_manifest_path(self, op_id: str) -> Path:
         """Where a queued catalog manifest's gzip bytes wait (`CATALOG_MANIFEST`)."""
@@ -589,5 +625,6 @@ from probe.sdk.delivery.ops.ops import CATALOG_MANIFEST  # noqa: E402 -- pieces 
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.flusher import get_backlog, get_lock_wait_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.flusher import get_journal_flusher  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.window import stamp_send_after  # noqa: E402 -- pieces need each other; the front door loads this one first

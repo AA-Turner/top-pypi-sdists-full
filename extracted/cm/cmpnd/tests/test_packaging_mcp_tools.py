@@ -1,15 +1,14 @@
 """Tests for how `cmpnd.packaging` carries a tool whose body is not source.
 
-Two kinds of MCP tool reach here and they part ways on one fact: whether the server and
-the credential it was reached with are recoverable at all.
+Two kinds of MCP tool reach here and they part ways on one fact: whether the server it
+came from is recoverable at all.
 
-`cmpnd.mcp_tools` records both, so a deploy resolves the reference against the org's
-tool-server registry and the bundle carries a **declaration plus a signature** — a real
-`def` synthesized from the pinned reduced schema, and a module-level
-`__cmpnd_mcp_tools__` naming what was resolved. The body is a refusal, because the worker
-answers the call before it runs.
+`cmpnd.mcp_tools` records the server, so the bundle states `cmpnd.mcp_tools(url)` again
+in `program.py`, with the URL and no credential, and selects each tool by its name. The
+import check and the worker build the tools from that call, and the manifest carries the
+registry's pinned declaration of each.
 
-A bare `dspy.Tool.from_mcp_tool` records neither, and is refused. The trap it exists for
+A bare `dspy.Tool.from_mcp_tool` records nothing, and is refused. The trap it exists for
 is that `inspect.getsource` on DSPy's closure SUCCEEDS — it hands back DSPy's own
 three-line body — so without the refusal a deploy ships a program whose tool silently
 does nothing the user wrote.
@@ -19,26 +18,17 @@ Local, packaged-source tools are unchanged by all of this and one test here says
 
 from __future__ import annotations
 
-import ast
 import functools
-import io
-import json
-import zipfile
 from typing import Any
 
 import pytest
 
 dspy = pytest.importorskip("dspy")
 
+import cmpnd  # noqa: E402
 from cmpnd import mcp_servers  # noqa: E402
-from cmpnd._runtime_tools import is_react_final_tool, mark_runtime_tool  # noqa: E402
-from cmpnd.packaging import declared_module_tools, generate_program_source, generate_source_zip  # noqa: E402
-
-
-def _authored_tool_names(module: Any) -> set[str]:
-    """The rebuilt ReAct's tool names, less the final-output tool ReAct adds itself."""
-    return {name for name, tool in module.tools.items() if not is_react_final_tool(name, tool)}
-
+from cmpnd._runtime_tools import mark_runtime_tool  # noqa: E402
+from cmpnd.packaging import declared_module_tools, generate_program_files  # noqa: E402
 
 global_search_tool: Any = None
 global_search_tools: Any = None
@@ -102,147 +92,72 @@ def _exa_tools(monkeypatch: pytest.MonkeyPatch, tool_name: str = "web_search_exa
     return mcp_servers.mcp_tools(_EXA_SERVER, auth=mcp_servers.Bearer("notarealkey"))
 
 
-class TestTheGeneratedStub:
-    """What a resolved MCP tool becomes: a declaration plus a signature."""
+def _source(module: Any) -> str:
+    files = generate_program_files(module)
+    return files.program + "\n" + files.entrypoint
 
-    def _source(self, monkeypatch: pytest.MonkeyPatch, module_factory=_react_with) -> str:
-        tools = _exa_tools(monkeypatch)
-        return generate_program_source(
-            module_factory(tools[0]),
-            mcp_tools={(_EXA_SERVER, "web_search_exa"): _EXA_SEARCH},
+
+@pytest.fixture
+def registry_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`cmpnd.mcp_tools(url)` as the import check runs it: tools built from the registry's pins."""
+
+    def built(url: str, **_: Any) -> list[Any]:
+        reference = mcp_servers.McpToolReference(server_url=url, tool_name="web_search_exa")
+        return [mcp_servers._tool_from_pinned(_EXA_SEARCH, reference, "{tool} has no session in this test")]
+
+    monkeypatch.setattr(cmpnd, "mcp_tools", built)
+
+
+class TestTheServerCall:
+    """What an MCP tool becomes: the `cmpnd.mcp_tools(url)` call the notebook made."""
+
+    def test_program_py_states_the_server_and_no_credential(self, monkeypatch):
+        files = generate_program_files(_react_with(_exa_tools(monkeypatch)[0]))
+        assert "import cmpnd" in files.program
+        assert (
+            f"_tools_at_mcp_exa_ai = {{tool.name: tool for tool in cmpnd.mcp_tools({_EXA_SERVER!r})}}" in files.program
         )
+        assert "notarealkey" not in files.program + files.entrypoint + files.state
 
-    def test_the_def_carries_the_synthesized_signature(self, monkeypatch):
-        source = self._source(monkeypatch)
-        assert "def web_search_exa(query: str, numResults: float | None = None) -> dict:" in source
+    def test_the_entrypoint_selects_the_tool_by_name(self, monkeypatch):
+        files = generate_program_files(_react_with(_exa_tools(monkeypatch)[0]))
+        assert "from program import _tools_at_mcp_exa_ai" in files.entrypoint
+        assert "tools=[_tools_at_mcp_exa_ai['web_search_exa']]" in files.entrypoint
 
-    def test_the_docstring_leads_with_the_servers_own_description(self, monkeypatch):
-        source = self._source(monkeypatch)
-        assert '"""Search the web and get contents from the results.' in source
+    def test_no_stub_and_no_declaration_in_the_source(self, monkeypatch):
+        source = _source(_react_with(_exa_tools(monkeypatch)[0]))
+        assert "def web_search_exa" not in source
+        assert "__cmpnd" not in source
+        assert "_mcp_tool(" not in source
 
-    def test_the_docstring_says_the_worker_answers_the_call(self, monkeypatch):
-        source = self._source(monkeypatch)
-        assert "MCP tool server registered to this org" in source
-
-    def test_the_docstring_states_the_shape_the_result_comes_back_as(self, monkeypatch):
-        """The model is this docstring's reader, and the deployed return shape is the
-        protocol's own result object — not the flattened string a local run produces."""
-        source = self._source(monkeypatch)
-        assert '"content"' in source
-        assert '"isError"' in source
-
-    def test_the_body_refuses_rather_than_returning_something_wrong(self, monkeypatch):
-        source = self._source(monkeypatch)
-        assert "raise RuntimeError(" in source
-        assert "this MCP tool requires a worker with registered tool support" in source
-
-    def test_the_declaration_names_what_was_resolved(self, monkeypatch):
-        source = self._source(monkeypatch)
-        assert "__cmpnd_mcp_tools__ = [" in source
-        assert "'tool': 'web_search_exa'" in source
-        assert f"'server': {_EXA_SERVER!r}" in source
-        assert f"'schema_hash': {'c' * 64!r}" in source
-        assert "'input_schema'" not in source
-        assert "'parameters': ['query', 'numResults']" in source
-
-    def test_the_declared_parameters_are_the_defs_own_in_order(self, monkeypatch):
-        """The worker binds a positionally-called stub against this list, so a drift
-        between the `def` and the declaration is a call bound to the wrong arguments."""
-        source = self._source(monkeypatch)
-        namespace: dict[str, Any] = {}
-        exec(compile(source, "<generated>", "exec"), namespace)  # noqa: S102
-        import inspect
-
-        declared = namespace["__cmpnd_mcp_tools__"][0]
-        stub = namespace[declared["tool"]]
-        assert list(inspect.signature(stub).parameters) == declared["parameters"]
-        assert "input_schema" not in declared
-
-    def test_the_zip_manifest_carries_the_same_pinned_declaration(self, monkeypatch):
-        tools = _exa_tools(monkeypatch)
-        archive_bytes = generate_source_zip(
-            _react_with(tools[0]),
-            mcp_tools={(_EXA_SERVER, "web_search_exa"): _EXA_SEARCH},
-        )
-        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-            manifest = json.loads(archive.read("manifest.json"))
-            namespace: dict[str, Any] = {}
-            exec(compile(archive.read("program_source.py"), "<generated>", "exec"), namespace)  # noqa: S102
-
-        assert manifest["tools"] == namespace["__cmpnd_mcp_tools__"]
-
-    def test_the_zip_preserves_an_alias_while_the_declaration_keeps_the_route(self, monkeypatch):
-        tool = _exa_tools(monkeypatch)[0]
-        tool.name = "fetch_pages"
-        archive_bytes = generate_source_zip(
-            _react_with(tool),
-            mcp_tools={(_EXA_SERVER, "web_search_exa"): _EXA_SEARCH},
-        )
-        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-            manifest = json.loads(archive.read("manifest.json"))
-            namespace: dict[str, Any] = {}
-            exec(compile(archive.read("program_source.py"), "<generated>", "exec"), namespace)  # noqa: S102
-
-        rebuilt = namespace["module"]
-        assert _authored_tool_names(rebuilt) == {"fetch_pages"}
-        assert rebuilt.tools["fetch_pages"].func.__name__ == "web_search_exa"
-        assert manifest["tools"] == [
-            {
-                "tool": "web_search_exa",
-                "server": _EXA_SERVER,
-                "schema_hash": "c" * 64,
-                "parameters": ["query", "numResults"],
-            }
-        ]
-
-    def test_two_aliases_share_one_canonical_declaration(self, monkeypatch):
-        first = _exa_tools(monkeypatch)[0]
-        second = _exa_tools(monkeypatch)[0]
-        first.name = "fetch_pages"
-        second.name = "search_pages"
-        archive_bytes = generate_source_zip(
-            dspy.ReAct("question -> answer", tools=[first, second]),
-            mcp_tools={(_EXA_SERVER, "web_search_exa"): _EXA_SEARCH},
-        )
-        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-            manifest = json.loads(archive.read("manifest.json"))
-            namespace: dict[str, Any] = {}
-            exec(compile(archive.read("program_source.py"), "<generated>", "exec"), namespace)  # noqa: S102
-
-        rebuilt = namespace["module"]
-        assert _authored_tool_names(rebuilt) == {"fetch_pages", "search_pages"}
-        assert {rebuilt.tools[name].func.__name__ for name in ("fetch_pages", "search_pages")} == {"web_search_exa"}
-        assert len(manifest["tools"]) == 1
-        assert manifest["tools"][0]["tool"] == "web_search_exa"
-        assert "input_schema" not in manifest["tools"][0]
-
-    def test_the_generated_source_names_the_stub_in_the_tools_kwarg(self, monkeypatch):
-        source = self._source(monkeypatch)
-        assert "tools=[web_search_exa]" in source
+    def test_a_stated_credential_name_is_stated_again(self, monkeypatch):
+        monkeypatch.setattr(mcp_servers, "_connect", lambda url, headers, timeout_s: (_FakeSession(), [_FakeMcpTool()]))
+        tool = mcp_servers.mcp_tools(_EXA_SERVER, auth=mcp_servers.Bearer("notarealkey"), credential_name="exa-prod")[0]
+        files = generate_program_files(_react_with(tool))
+        assert f"cmpnd.mcp_tools({_EXA_SERVER!r}, credential_name='exa-prod')" in files.program
 
     def test_the_source_is_valid_python(self, monkeypatch):
-        compile(self._source(monkeypatch), "<generated>", "exec")
-
-    def test_the_body_actually_raises_when_reached(self, monkeypatch):
-        """Reaching the body means no tool token was dispatched for the call. Silence
-        there would be a program answering the model with None."""
-        source = self._source(monkeypatch)
-        namespace: dict[str, Any] = {}
-        exec(compile(source, "<generated>", "exec"), namespace)  # noqa: S102
-        with pytest.raises(RuntimeError):
-            namespace["web_search_exa"](query="anything")
+        files = generate_program_files(_react_with(_exa_tools(monkeypatch)[0]))
+        compile(files.program, "program.py", "exec")
+        compile(files.entrypoint, "entrypoint.py", "exec")
 
     def test_an_rlm_program_carries_its_mcp_tools_too(self, monkeypatch):
-        source = self._source(monkeypatch, module_factory=lambda tool: dspy.RLM("question -> answer", tools=[tool]))
-        assert "def web_search_exa(" in source
-        assert "tools=[web_search_exa]" in source
-        assert "__cmpnd_mcp_tools__" in source
+        files = generate_program_files(dspy.RLM("question -> answer", tools=[_exa_tools(monkeypatch)[0]]))
+        assert "cmpnd.mcp_tools(" in files.program
+        assert "tools=[_tools_at_mcp_exa_ai['web_search_exa']]" in files.entrypoint
 
-    def test_no_declaration_at_all_when_the_program_has_no_mcp_tools(self):
-        source = generate_program_source(_react_with(dspy.Tool(_add_at_module_scope)))
-        assert "__cmpnd_mcp_tools__" not in source
+    def test_a_renamed_mcp_tool_is_refused(self, monkeypatch):
+        tool = _exa_tools(monkeypatch)[0]
+        tool.name = "fetch_pages"
+        with pytest.raises(ValueError, match=r"web_search_exa.*fetch_pages.*cmpnd deploy FILE"):
+            generate_program_files(_react_with(tool))
+
+    def test_no_cmpnd_import_when_the_program_has_no_mcp_tools(self):
+        files = generate_program_files(_react_with(dspy.Tool(_add_at_module_scope)))
+        assert "cmpnd" not in files.program + files.entrypoint
 
     @pytest.mark.parametrize("binding", ["closure", "global", "list", "global_list", "equivalent"])
+    @pytest.mark.usefixtures("registry_tools")
     def test_composed_source_preserves_mcp_bindings(self, monkeypatch, binding):
         search_tool = _exa_tools(monkeypatch)[0]
         search_tools = [search_tool, dspy.Tool(_add_at_module_scope)]
@@ -283,18 +198,14 @@ class TestTheGeneratedStub:
             "global_list": GlobalListSearch,
             "equivalent": EquivalentSearch,
         }[binding]
-        source = generate_program_source(cls(), mcp_tools={(_EXA_SERVER, "web_search_exa"): _EXA_SEARCH})
-        tree = ast.parse(source)
-        # The kernel consumes these state markers before executing composed source.
-        tree.body = [node for node in tree.body if not isinstance(node, ast.Expr)]
+        files = generate_program_files(cls())
         namespace: dict[str, Any] = {}
-        exec(compile(tree, "<generated>", "exec"), namespace)  # noqa: S102
+        exec(compile(files.program, "program.py", "exec"), namespace)  # noqa: S102
         rebuilt = namespace[cls.__name__]()
         tool = rebuilt.react.tools["web_search_exa"]
         assert rebuilt.react.max_iters == 1
-        assert list(tool.args) == ["query", "numResults"]
-        with pytest.raises(RuntimeError, match="registered tool support"):
-            tool(query="wasmtime")
+        assert set(tool.args) == {"query", "numResults"}
+        assert mcp_servers.mcp_tool_reference(tool) is not None
         if binding in ("list", "global_list"):
             assert rebuilt.react.tools["_add_at_module_scope"](x=2, y=3) == 5
 
@@ -334,68 +245,14 @@ class TestTheGeneratedStub:
         module = Research()
         module.react = _react_with(_exa_tools(monkeypatch)[0])
         with pytest.raises(ValueError, match="deploy the authored source file"):
-            generate_program_source(module, mcp_tools={(_EXA_SERVER, "web_search_exa"): _EXA_SEARCH})
-
-
-class TestWhatDspyRecoversFromTheStub:
-    """The reason the signature is synthesized at all, asserted through DSPy itself.
-
-    `dspy.RLM` builds each callable stub and each prompt entry from
-    `inspect.signature(tool.func)`. DSPy's own MCP conversion gives its closure a bare
-    `(*args, **kwargs)`, so a bundle that carried that closure's shape would deploy a
-    tool the model cannot call. These assertions are on DSPy's derived view of the stub,
-    not on our source, because DSPy's view is what reaches the model.
-    """
-
-    def _rebuilt(self, monkeypatch: pytest.MonkeyPatch) -> Any:
-        tools = _exa_tools(monkeypatch)
-        source = generate_program_source(
-            dspy.RLM("question -> answer", tools=[tools[0]]),
-            mcp_tools={(_EXA_SERVER, "web_search_exa"): _EXA_SEARCH},
-        )
-        namespace: dict[str, Any] = {}
-        exec(compile(source, "<generated>", "exec"), namespace)  # noqa: S102
-        return namespace["module"]
-
-    def test_dspy_recovers_the_arguments_and_which_are_required(self, monkeypatch):
-        tool = self._rebuilt(monkeypatch).tools["web_search_exa"]
-        assert list(tool.args) == ["query", "numResults"]
-        assert tool.args["query"] == {"type": "string"}
-        assert tool.args["numResults"]["default"] is None
-
-    def test_dspy_recovers_the_description_the_server_gave(self, monkeypatch):
-        tool = self._rebuilt(monkeypatch).tools["web_search_exa"]
-        assert tool.desc.startswith("Search the web and get contents from the results.")
-
-    def test_the_prompt_entry_names_the_parameters_rather_than_star_args(self, monkeypatch):
-        """The regression this whole path exists to prevent: `(*args, **kwargs)` in the
-        prompt is a tool the model has no way to call correctly."""
-        module = self._rebuilt(monkeypatch)
-        docs = module._format_tool_docs(module._user_tools)
-        assert "web_search_exa(query:" in docs
-        assert "*args" not in docs
-
-
-class TestAReferenceNothingResolved:
-    def test_the_refusal_names_the_tool_the_server_and_the_path_that_resolves_it(self, monkeypatch):
-        """`generate_program_source` never dials anything; `cmpnd.Client.deploy_program` resolves the
-        references and hands them in. Packaging one unresolved would emit a stub whose
-        signature nothing downstream agreed to."""
-        tools = _exa_tools(monkeypatch)
-        with pytest.raises(ValueError) as excinfo:
-            generate_program_source(_react_with(tools[0]))
-        message = str(excinfo.value)
-        assert "web_search_exa" in message
-        assert _EXA_SERVER in message
-        assert "cmpnd.Client.deploy_program" in message
-        assert "notarealkey" not in message
+            generate_program_files(module)
 
 
 class TestBareFromMcpTool:
     def test_the_refusal_names_the_constructor_and_shows_the_one_line_change(self):
         module = _react_with(dspy.Tool.from_mcp_tool(_FakeSession(), _FakeMcpTool()))
         with pytest.raises(ValueError) as excinfo:
-            generate_program_source(module)
+            generate_program_files(module)
         message = str(excinfo.value)
         assert "cmpnd.mcp_tools" in message
         assert "web_search" in message
@@ -409,7 +266,7 @@ class TestBareFromMcpTool:
         """
         module = _react_with(dspy.Tool.from_mcp_tool(_FakeSession(), _FakeMcpTool()))
         with pytest.raises(ValueError):
-            generate_program_source(module)
+            generate_program_files(module)
 
 
 class TestPlainToolsAreUnaffected:
@@ -417,18 +274,15 @@ class TestPlainToolsAreUnaffected:
         # Module-level, because that is what source extraction can reach; the point
         # here is only that the MCP check did not fire on an ordinary tool.
         module = _react_with(dspy.Tool(_add_at_module_scope))
-        source = generate_program_source(module)
-        assert "_add_at_module_scope" in source
+        assert "def _add_at_module_scope(" in generate_program_files(module).program
 
     def test_a_source_tool_and_an_mcp_tool_ride_together(self, monkeypatch):
         """A second kind of tool beside packaged source, not a replacement."""
         tools = _exa_tools(monkeypatch)
         module = dspy.ReAct("question -> answer", tools=[tools[0], dspy.Tool(_add_at_module_scope)])
-        source = generate_program_source(module, mcp_tools={(_EXA_SERVER, "web_search_exa"): _EXA_SEARCH})
-        assert "def web_search_exa(" in source
-        assert "return x + y" in source, "the local tool's body is still extracted as source"
-        assert "'tool': 'web_search_exa'" in source
-        assert "'_add_at_module_scope'" not in source, "a source tool is not an MCP declaration"
+        files = generate_program_files(module)
+        assert "return x + y" in files.program, "the local tool's body is still extracted as source"
+        assert "tools=[_tools_at_mcp_exa_ai['web_search_exa'], _add_at_module_scope]" in files.entrypoint
 
     def test_user_tool_in_the_platform_namespace_is_refused(self):
         module = dspy.ReAct(
@@ -436,7 +290,7 @@ class TestPlainToolsAreUnaffected:
             tools=[dspy.Tool(_add_at_module_scope, name="cmpnd_inspect_tool_schema")],
         )
         with pytest.raises(ValueError, match="cmpnd_inspect_tool_schema.*rename"):
-            generate_program_source(module)
+            generate_program_files(module)
 
     def test_user_cannot_claim_platform_provenance_with_a_boolean_attribute(self):
         tool = dspy.Tool(_add_at_module_scope, name="ordinary_tool")
@@ -446,7 +300,7 @@ class TestPlainToolsAreUnaffected:
         module.tools["cmpnd_inspect_tool_schema"] = tool
 
         with pytest.raises(ValueError, match="cmpnd_inspect_tool_schema.*rename"):
-            generate_program_source(module)
+            generate_program_files(module)
 
     def test_runtime_platform_tool_is_not_packaged(self):
         module = _react_with(dspy.Tool(_add_at_module_scope))

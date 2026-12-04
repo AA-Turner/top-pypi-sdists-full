@@ -69,10 +69,11 @@ from __future__ import annotations
 
 TYPE_CHECKING = False
 # Mypy override: the `from click import *` / `from cloup import *` star imports
-# below make mypy resolve these re-implemented names to the click or cloup base class,
-# which hides click-extra's own attributes. Declaring the correct types here first,
-# before the star imports, makes mypy treat the later bindings as no-redefs and keeps
-# click-extra's subclasses canonical for consumers of this package.
+# below make mypy resolve these re-implemented names to the click or cloup original,
+# which hides click-extra's own attributes and signatures. Declaring the correct
+# types here first, before the star imports, makes mypy treat the later bindings as
+# no-redefs and keeps click-extra's classes and decorators canonical for consumers
+# of this package. tests/test_commands.py names any re-implemented name missing here.
 # The .bug_report, .capture, .markdown, .progress, .project, .test_suite, .testing
 # and .trail entries have no runtime counterpart: those symbols are served lazily
 # by the module __getattr__ hook at the bottom of this file, so this block is also
@@ -81,6 +82,7 @@ if TYPE_CHECKING:
     from types import ModuleType
     from typing import Any
 
+    from .accessibility import clear, echo_via_pager
     from .bug_report import (
         compact_frames,
         culprit_function,
@@ -92,6 +94,14 @@ if TYPE_CHECKING:
     from .capture.svg import AUTO_HOLD
     from .commands import Command, Context, Group
     from .context import pass_context
+    from .decorators import (
+        argument,
+        command,
+        group,
+        help_option,
+        option,
+        version_option,
+    )
     from .highlight import HelpFormatter
     from .markdown.blocks import region_markers, replace_region
     from .markdown.myst import (
@@ -146,6 +156,7 @@ from . import (
     carapace as carapace,
     context,
 )
+from ._utils import deep_merge
 from .accessibility import AccessibleOption, clear, echo_via_pager
 from .ansi import open_ansi, strip_ansi
 from .carapace import get_cache_dir, xdg_dir
@@ -224,7 +235,7 @@ from .config import (
     serialize_content,
 )
 from .context import pass_context
-from .decorators import (  # type: ignore[no-redef]
+from .decorators import (
     accessible_option,
     argument,
     color_option,
@@ -261,6 +272,7 @@ from .decorators import (  # type: ignore[no-redef]
 from .envvar import env_copy, machine_envvars_apply
 from .execution import (
     INDENT,
+    SECRET_MASK,
     TimerOption,
     ZeroExitOption,
     args_cleanup,
@@ -404,6 +416,7 @@ __all__ = [
     "NO_CONFIG",
     "OK_GLYPH",
     "PREPEND_SUBCOMMANDS_KEY",
+    "SECRET_MASK",
     "SERIALIZATION_FORMATS",
     "SKIP_GLYPH",
     "SPINNERS",
@@ -544,6 +557,7 @@ __all__ = [
     "culprit_function",
     "custom_version_option",
     "debug_option",
+    "deep_merge",
     "default_facts",
     "default_params",
     "describe_error",
@@ -725,13 +739,13 @@ _scrub_foreign_modules()
 del _scrub_foreign_modules
 
 
-__version__ = "10.4.0"
+__version__ = "10.5.0"
 __git_branch__ = ""
 __git_date__ = ""
 __git_long_hash__ = ""
 __git_short_hash__ = ""
 __git_tag__ = ""
-__git_tag_sha__ = "7d59d2042a589707fcdd965f298bd9189a1bec96"
+__git_tag_sha__ = "81ca741e86a596cde43d22eede6f666b9d84889b"
 
 
 _LAZY_TEST_TOOLING = {

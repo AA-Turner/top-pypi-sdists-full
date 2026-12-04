@@ -121,6 +121,7 @@ from dreamscale.policy.types import (
     TransportMode,
     TransportPreference,
 )
+from dreamscale.robot import MAX_CAMERAS, EncodedFrame, RobotObservation
 from dreamscale.terminal import (
     describe_runtime_summary,
     format_run_summary,
@@ -348,6 +349,8 @@ class AsyncRemotePolicy:
         self._chunks = connection.transport.action_chunks().__aiter__()
         self._observation_id = 0
         self._predict_lock = asyncio.Lock()
+        self._media_streams: dict[str, wire.StreamFrameIndex] = {}
+        self._retired_media_streams: dict[str, set[str]] = {}
         self._prepared_run_active = False
         self._pending_chunk: asyncio.Task[Any] | None = None
         self._background_tasks: set[asyncio.Task[Any]] = set()
@@ -452,6 +455,56 @@ class AsyncRemotePolicy:
         return None
 
     @property
+    def supports_h264_media_stream(self) -> bool:
+        """Whether the open transport negotiated continuous H.264 access units."""
+        from dreamscale_transport.messages import H264_MEDIA_STREAM_CAPABILITY
+
+        transport = self._connection.transport
+        return not self._closed and H264_MEDIA_STREAM_CAPABILITY in getattr(
+            transport, "capabilities", ()
+        )
+
+    def _media_transport(self) -> Any:
+        if not self.supports_h264_media_stream:
+            raise ValueError("This session does not advertise h264_media_stream_v1")
+        return self._connection.transport
+
+    async def push_encoded_frame(self, camera_id: str, frame: EncodedFrame) -> dict[str, Any]:
+        """Send one access unit. Only accepted frames can be referenced by observe().
+
+        If keyframe_requested includes the camera, have its encoder send an IDR.
+        """
+        self._require_open()
+        transport = self._media_transport()
+        if (not isinstance(camera_id, str) or not camera_id.strip()
+                or len(camera_id) > 128 or "@" in camera_id):
+            raise ValueError("camera_id must contain 1 to 128 characters without '@'")
+        if not isinstance(frame, EncodedFrame):
+            raise TypeError("frame must be an EncodedFrame")
+        stream = self._media_streams.get(camera_id)
+        if stream is None or stream.stream_id != frame.stream_id:
+            if camera_id not in self._media_streams and len(self._media_streams) >= MAX_CAMERAS:
+                raise ValueError(f"a session accepts at most {MAX_CAMERAS} cameras")
+            if stream is not None:
+                retired = self._retired_media_streams.setdefault(camera_id, set())
+                if frame.stream_id in retired or len(retired) >= 256:
+                    raise ValueError("stream_id is retired or the stream change limit was reached")
+                retired.add(stream.stream_id)
+            self._media_streams[camera_id] = stream = wire.StreamFrameIndex(frame.stream_id)
+        status = await transport.send_media_frame(
+            camera_id=camera_id, codec="h264_stream", stream_id=frame.stream_id,
+            frame_seq=frame.frame_seq, capture_time_ns=frame.capture_time_ns,
+            width=frame.width, height=frame.height, is_keyframe=frame.is_keyframe,
+            payload=frame.data, h264_format="annexb", color_space=frame.color_space,
+            color_range=frame.color_range,
+        )
+        if not isinstance(status, dict) or type(status.get("accepted")) is not bool:
+            raise ValueError("invalid H.264 media acknowledgement")
+        if status["accepted"]:
+            stream.accept(frame.capture_time_ns, frame.width, frame.height)
+        return status
+
+    @property
     def requires_task_preparation(self) -> bool:
         return "task_prepare_v1" in getattr(self._connection.transport, "capabilities", ())
 
@@ -524,6 +577,10 @@ class AsyncRemotePolicy:
         """
         history = self.observation_history
         if history is None:
+            return
+        if getattr(observation, "camera_refs", ()):
+            self._media_transport()
+            history.push(observation)
             return
         transport = self._connection.transport
         if (
@@ -598,6 +655,7 @@ class AsyncRemotePolicy:
         transport = self._connection.transport
         can_batch = (
             history.sends_ahead
+            and not getattr(observation, "camera_refs", ())
             and HISTORY_FRAMES_CAPABILITY in getattr(transport, "capabilities", ())
             and callable(getattr(transport, "send_history_batch", None))
             and "send_history_frames" not in getattr(transport, "__dict__", {})
@@ -962,7 +1020,24 @@ class AsyncRemotePolicy:
                         instruction=instruction,
                     )
 
-            wire_observation = await self._encode(observation, encode)
+            current = getattr(observation, "current", observation)
+            streamed = isinstance(current, RobotObservation) and bool(current.camera_refs)
+            stream_padded = 0
+            if streamed:
+                self._media_transport()
+                previous = getattr(observation, "executed", getattr(observation, "older", ()))
+                offsets = episode.offsets if isinstance(episode, ObservationHistory) else ()
+                descriptors, stream_padded = wire.stream_descriptors(
+                    self._media_streams, current.camera_refs,
+                    [dict(getattr(tick, "camera_refs", ())) for tick in previous],
+                    offsets=offsets, period_ns=1e9 / self.native_action_hz,
+                )
+                wire_observation = current.to_wire(
+                    session_id=self.session_id, observation_id=observation_id,
+                    instruction=instruction, stream_cameras=descriptors,
+                )
+            else:
+                wire_observation = await self._encode(observation, encode)
             exported = exported_base(self.model)
             if self.deployment is not None:
                 check_observation(
@@ -1060,7 +1135,7 @@ class AsyncRemotePolicy:
             deadline = time.monotonic() + timeout_s
             first_wait_s = timeout_s
             probe_quic = (
-                bool(getattr(self._connection, "allow_runtime_fallback", False))
+                not streamed and bool(getattr(self._connection, "allow_runtime_fallback", False))
                 and self.transport_mode == "quic"
                 and timeout_s > _AUTO_QUIC_RESULT_TIMEOUT_S
             )
@@ -1114,6 +1189,8 @@ class AsyncRemotePolicy:
                 capture_time_ns=wire_observation.frame.capture_time_ns,
                 frame=wire_observation.frame,
             )
+            if stream_padded:
+                result = replace(result, history_padded=stream_padded)
             if self._latency.enabled:
                 with suppress(Exception):  # a latency record never breaks a request
                     self._latency.add(latency_report.record(
@@ -1492,6 +1569,14 @@ class RemotePolicy:
     def prepare(self, *, instruction: str, timeout_s: float | None = None) -> None:
         """Prepare the episode before acquiring the observation for predict()."""
         self._runner.run(self._async_policy.prepare(instruction=instruction, timeout_s=timeout_s))
+
+    def push_encoded_frame(self, camera_id: str, frame: EncodedFrame) -> dict[str, Any]:
+        """Send one encoded camera access unit and return its acknowledgement."""
+        return self._runner.run(self._async_policy.push_encoded_frame(camera_id, frame))
+
+    @property
+    def supports_h264_media_stream(self) -> bool:
+        return self._async_policy.supports_h264_media_stream
 
     def predict(
         self,
@@ -1893,11 +1978,14 @@ def _prepared_for_session(observation: Any, *, model: str, deployment: Any = Non
     observation goes as ``dreamscale sim libero`` sends it (``libero.on_camera_views``)."""
     from dreamscale.libero import LiberoObservation, on_camera_views, stamped_for_model
     from dreamscale.robot import RobotObservation
-    from dreamscale.sim.isaac_libero import is_isaac_libero
 
     if isinstance(observation, LiberoObservation):
-        if is_isaac_libero(model) and getattr(deployment, "cameras", None):
-            return on_camera_views(observation, deployment.cameras)
+        if cameras := getattr(deployment, "cameras", None):
+            from dreamscale.sim.benchmarks import libero_runner
+
+            runner = libero_runner(model)
+            if runner is not None and runner.deployment_camera_views:
+                return on_camera_views(observation, cameras)
         return stamped_for_model(observation, model)
     if isinstance(observation, RobotObservation):
         helper = _robot_helper(model)

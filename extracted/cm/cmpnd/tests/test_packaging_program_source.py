@@ -1,6 +1,9 @@
-"""Tests for cmpnd.packaging.generate_program_source — DSPy program codegen."""
+"""Tests for cmpnd.packaging.generate_program_files — DSPy program codegen."""
 
 import ast
+import importlib
+import sys
+import tempfile
 import typing
 import unittest
 import urllib.parse
@@ -19,7 +22,22 @@ from typing_extensions import TypedDict
 dspy = pytest.importorskip("dspy")
 
 from cmpnd import packaging  # noqa: E402
-from cmpnd.packaging import generate_program_source  # noqa: E402
+from cmpnd.packaging import ProgramFiles, generate_program_files  # noqa: E402
+
+
+class _Source(str):
+    """``program.py`` then ``entrypoint.py`` as one text to read, with the files they came from."""
+
+    files: ProgramFiles
+
+
+def generate_program_source(module) -> _Source:
+    """The generated Python a test reads: ``program.py``, then ``entrypoint.py``."""
+    files = generate_program_files(module)
+    source = _Source(files.program + "\n" + files.entrypoint)
+    source.files = files
+    return source
+
 
 # ---------------------------------------------------------------------------
 # Module-level functions for test_react_with_transitive_local_dependencies.
@@ -166,20 +184,36 @@ def _find_function(tree: ast.Module, func_name: str) -> ast.FunctionDef | None:
 # ---------------------------------------------------------------------------
 
 
-def _exec_program(source: str):
-    """Execute generated source in a fresh namespace; return the rebuilt
-    ``module``. This is the faithful repro for the typing-import bug: if
-    a field annotation references a name (``Literal``/``Optional``/…) the
-    generator failed to import, exec raises ``NameError`` here — the same
-    "class-not-fully-defined" failure a server-side parse would hit."""
-    return _exec_namespace(source)["module"]
+def _exec_program(source: _Source):
+    """Import the generated files as plain Python does and return the ``program`` they bind.
+
+    This is the faithful repro for the typing-import bug: if a field annotation
+    references a name (``Literal``/``Optional``/…) the generator failed to import, the
+    import raises ``NameError`` here, as the import check and the worker would. The LM
+    the entrypoint configures is put back afterwards, so no later test sees it.
+    """
+    lm = dspy.settings.lm
+    with tempfile.TemporaryDirectory() as directory:
+        for name, contents in source.files.members().items():
+            with open(f"{directory}/{name}", "wb") as member:
+                member.write(contents)
+        sys.path.insert(0, directory)
+        for name in ("program", "entrypoint"):
+            sys.modules.pop(name, None)
+        try:
+            return importlib.import_module("entrypoint").program
+        finally:
+            sys.path.remove(directory)
+            for name in ("program", "entrypoint"):
+                sys.modules.pop(name, None)
+            dspy.settings.configure(lm=lm)
 
 
-def _exec_namespace(source: str) -> dict:
-    """Execute generated source and return everything it defined, for a test that
-    asserts on a class the program declares rather than on the module it builds."""
+def _exec_namespace(source: _Source) -> dict:
+    """Execute ``program.py`` and return everything it defined, for a test that asserts
+    on a class the program declares rather than on the program it builds."""
     ns: dict = {}
-    exec(compile(source, "<generated>", "exec"), ns)  # noqa: S102 — test-only
+    exec(compile(source.files.program, "<generated>", "exec"), ns)  # noqa: S102 — test-only
     return ns
 
 
@@ -279,7 +313,7 @@ class TestGenerateProgramSource(unittest.TestCase):
 
             import dspy
 
-            module = dspy.Predict("subject -> haiku")
+            program = dspy.Predict("subject -> haiku")
         """
         module = dspy.Predict("subject -> haiku")
         source = generate_program_source(module)
@@ -287,8 +321,8 @@ class TestGenerateProgramSource(unittest.TestCase):
 
         self.assertTrue(_find_import(tree, "dspy"))
 
-        assign = _find_assignment(tree, "module")
-        self.assertIsNotNone(assign, "Expected 'module = ...' assignment")
+        assign = _find_assignment(tree, "program")
+        self.assertIsNotNone(assign, "Expected 'program = ...' assignment")
         self.assertIsInstance(assign.value, ast.Call)
         self.assertTrue(_is_dspy_call(assign.value, "Predict"))
         self.assertEqual(_first_str_arg(assign.value), "subject -> haiku")
@@ -306,7 +340,7 @@ class TestGenerateProgramSource(unittest.TestCase):
                 mood: str = dspy.InputField()
                 haiku: str = dspy.OutputField()
 
-            module = dspy.Predict(HaikuBot)
+            program = dspy.Predict(HaikuBot)
         '''
 
         class HaikuBot(dspy.Signature):
@@ -327,8 +361,8 @@ class TestGenerateProgramSource(unittest.TestCase):
         self.assertIsNotNone(cls, "Expected class HaikuBot definition")
 
         # Instantiation references the class by name
-        assign = _find_assignment(tree, "module")
-        self.assertIsNotNone(assign, "Expected 'module = ...' assignment")
+        assign = _find_assignment(tree, "program")
+        self.assertIsNotNone(assign, "Expected 'program = ...' assignment")
         self.assertIsInstance(assign.value, ast.Call)
         self.assertTrue(_is_dspy_call(assign.value, "Predict"))
         self.assertEqual(_first_name_arg(assign.value), "HaikuBot")
@@ -340,7 +374,7 @@ class TestGenerateProgramSource(unittest.TestCase):
 
             import dspy
 
-            module = dspy.ChainOfThought("question, answer -> reasoning, answer")
+            program = dspy.ChainOfThought("question, answer -> reasoning, answer")
         """
         module = dspy.ChainOfThought("question -> answer")
         source = generate_program_source(module)
@@ -348,8 +382,8 @@ class TestGenerateProgramSource(unittest.TestCase):
 
         self.assertTrue(_find_import(tree, "dspy"))
 
-        assign = _find_assignment(tree, "module")
-        self.assertIsNotNone(assign, "Expected 'module = ...' assignment")
+        assign = _find_assignment(tree, "program")
+        self.assertIsNotNone(assign, "Expected 'program = ...' assignment")
         self.assertIsInstance(assign.value, ast.Call)
         self.assertTrue(_is_dspy_call(assign.value, "ChainOfThought"))
 
@@ -371,7 +405,7 @@ class TestGenerateProgramSource(unittest.TestCase):
                 mood: str = dspy.InputField()
                 haiku: str = dspy.OutputField()
 
-            module = dspy.ChainOfThought(ProgramSignature)
+            program = dspy.ChainOfThought(ProgramSignature)
         '''
 
         class HaikuBot(dspy.Signature):
@@ -399,8 +433,8 @@ class TestGenerateProgramSource(unittest.TestCase):
         )
 
         # Instantiation references the generated class
-        assign = _find_assignment(tree, "module")
-        self.assertIsNotNone(assign, "Expected 'module = ...' assignment")
+        assign = _find_assignment(tree, "program")
+        self.assertIsNotNone(assign, "Expected 'program = ...' assignment")
         self.assertIsInstance(assign.value, ast.Call)
         self.assertTrue(_is_dspy_call(assign.value, "ChainOfThought"))
         self.assertEqual(_first_name_arg(assign.value), "ProgramSignature")
@@ -422,7 +456,7 @@ class TestGenerateProgramSource(unittest.TestCase):
                 """Return True if the text has exactly three lines like a haiku."""
                 return len(text.strip().splitlines()) == 3
 
-            module = dspy.ReAct(HaikuBot, tools=[is_three_lines])
+            program = dspy.ReAct(HaikuBot, tools=[is_three_lines])
         '''
 
         class HaikuBot(dspy.Signature):
@@ -472,8 +506,8 @@ class TestGenerateProgramSource(unittest.TestCase):
         self.assertIsNotNone(sig_class, "Expected HaikuBot class definition")
 
         # Instantiation passes tools kwarg
-        assign = _find_assignment(tree, "module")
-        self.assertIsNotNone(assign, "Expected 'module = ...' assignment")
+        assign = _find_assignment(tree, "program")
+        self.assertIsNotNone(assign, "Expected 'program = ...' assignment")
         self.assertIsInstance(assign.value, ast.Call)
         self.assertTrue(_is_dspy_call(assign.value, "ReAct"))
         self.assertEqual(_first_name_arg(assign.value), "HaikuBot")
@@ -506,7 +540,7 @@ class TestGenerateProgramSource(unittest.TestCase):
                 with urlopen(url) as resp:
                 ...
 
-            module = dspy.ReAct(HaikuBot, tools=[search_urls, fetch_page])
+            program = dspy.ReAct(HaikuBot, tools=[search_urls, fetch_page])
         """
 
         class HaikuBot(dspy.Signature):
@@ -539,7 +573,7 @@ class TestGenerateProgramSource(unittest.TestCase):
         self.assertIn("from urllib.request import urlopen", source)
 
         # Instantiation lists both tools in order
-        assign = _find_assignment(tree, "module")
+        assign = _find_assignment(tree, "program")
         self.assertIsNotNone(assign)
         self.assertTrue(_is_dspy_call(assign.value, "ReAct"))
         self.assertEqual(
@@ -584,7 +618,7 @@ class TestGenerateProgramSource(unittest.TestCase):
             class HaikuBot(dspy.Signature):
                 ...
 
-            module = dspy.ReAct(HaikuBot, tools=[_dep_wikipedia_search, _dep_get_wikipedia_page])
+            program = dspy.ReAct(HaikuBot, tools=[_dep_wikipedia_search, _dep_get_wikipedia_page])
         """
 
         class HaikuBot(dspy.Signature):
@@ -620,7 +654,7 @@ class TestGenerateProgramSource(unittest.TestCase):
         self.assertIn("from urllib.request import urlopen", source)
 
         # Instantiation lists only the direct tools
-        assign = _find_assignment(tree, "module")
+        assign = _find_assignment(tree, "program")
         self.assertIsNotNone(assign)
         self.assertTrue(_is_dspy_call(assign.value, "ReAct"))
         self.assertEqual(
@@ -632,9 +666,8 @@ class TestGenerateProgramSource(unittest.TestCase):
         '''Program 7: user-defined dspy.Module with multiple sub-modules.
 
         A composed Module subclass is emitted via inspect.getsource()
-        as a complete class definition. No "module = ..." instantiation
-        line is generated — the deploy parser discovers and instantiates
-        the class from the source.
+        as a complete class definition into program.py, and entrypoint.py
+        builds it with no arguments.
 
         Expected source:
 
@@ -688,9 +721,10 @@ class TestGenerateProgramSource(unittest.TestCase):
         self.assertIn("__init__", method_names)
         self.assertIn("forward", method_names)
 
-        # No "module = ..." instantiation (the class IS the program)
-        assign = _find_assignment(tree, "module")
-        self.assertIsNone(assign)
+        # The entrypoint builds the class with no arguments.
+        assign = _find_assignment(tree, "program")
+        self.assertIsNotNone(assign)
+        self.assertEqual(ast.unparse(assign.value), "_EnsembleModule()")
 
     def test_composed_module_with_function_dependencies(self):
         """Program 7: user-defined Module whose __init__ references external functions.
@@ -769,17 +803,16 @@ class TestGenerateProgramSource(unittest.TestCase):
 
             import dspy
 
-            lm = dspy.LM("groq/llama-3.1-8b-instant", temperature=0.5)
-            dspy.configure(lm=lm)
+            dspy.configure(lm=dspy.LM("groq/llama-3.1-8b-instant", temperature=0.5))
 
-            module = dspy.Predict("question -> answer")
+            program = dspy.Predict("question -> answer")
         """
         lm = dspy.LM("groq/llama-3.1-8b-instant", temperature=0.5)
         with dspy.context(lm=lm):
             module = dspy.Predict("question -> answer")
             source = generate_program_source(module)
             self.assertIn("groq/llama-3.1-8b-instant", source)
-            self.assertIn("dspy.configure(lm=lm)", source)
+            self.assertIn('dspy.configure(lm=dspy.LM("groq/llama-3.1-8b-instant"', source)
 
     def test_lm_config_carries_only_allow_listed_kwargs(self):
         """A provider credential set on the LM never reaches the deployed source.
@@ -806,14 +839,14 @@ class TestGenerateProgramSource(unittest.TestCase):
         with dspy.context(lm=lm):
             source = generate_program_source(dspy.Predict("question -> answer"))
         self.assertNotIn("secret", source)
-        lm_line = next(line for line in source.splitlines() if line.startswith("lm = dspy.LM("))
+        lm_line = next(line for line in source.splitlines() if line.startswith("dspy.configure(lm=dspy.LM("))
         self.assertIn("temperature=0.5", lm_line)
         self.assertIn("num_retries=2", lm_line)
         # The rebuilt LM constructs, so the allow-list names only real dspy.LM kwargs.
-        # Only the LM line runs: the source's dspy.configure(lm=lm) would leave this
-        # LM in the shared settings for every later test.
+        # Only the LM expression runs: dspy.configure would leave this LM in the shared
+        # settings for every later test.
         namespace: dict[str, typing.Any] = {"dspy": dspy}
-        exec(lm_line, namespace)
+        exec("lm = " + lm_line.removeprefix("dspy.configure(lm=").removesuffix(")"), namespace)
         self.assertEqual(namespace["lm"].kwargs["temperature"], 0.5)
 
     def test_lm_config_keeps_a_model_type_dspy_does_not_default_to(self):
@@ -830,7 +863,7 @@ class TestGenerateProgramSource(unittest.TestCase):
                 lm = dspy.LM("openai/gpt-6.1-sol", model_type=model_type)
                 with dspy.context(lm=lm):
                     source = generate_program_source(dspy.Predict("question -> answer"))
-                lm_line = next(line for line in source.splitlines() if line.startswith("lm = dspy.LM("))
+                lm_line = next(line for line in source.splitlines() if line.startswith("dspy.configure(lm=dspy.LM("))
                 if expected is None:
                     self.assertNotIn("model_type", lm_line)
                 else:
@@ -839,11 +872,10 @@ class TestGenerateProgramSource(unittest.TestCase):
 
 class TestProgramStatePackaging(unittest.TestCase):
     """CMP-289: a deployed program must carry its optimized *state* (demos and
-    instructions), not just structural shape. Packaging serializes
-    ``module.dump_state()`` and emits a ``module.load_state(...)`` call so the
-    deploy parser's ``module.save()`` persists the optimized artifact. These
-    exec the generated source the way the deploy parser does and read state off
-    the rebuilt module."""
+    instructions), not just structural shape. Packaging writes
+    ``module.dump_state()`` to ``program.json``, and the generated entrypoint
+    loads it into the program it builds. These import the generated files the way
+    the import check and the worker do and read state off the rebuilt program."""
 
     def test_demos_survive_round_trip(self):
         """The reproduced, version-independent regression: few-shot demos are
@@ -888,14 +920,9 @@ class TestProgramStatePackaging(unittest.TestCase):
         self.assertEqual(list(rebuilt.signature.output_fields), ["answer"])
 
     def test_composed_module_children_carry_state(self):
-        """PR #257 review (P1-A): a composed/user-defined Module subclass emits no
-        top-level ``module = ...`` line, so the single ``module.load_state(...)``
-        never fires and the optimized state of its nested predictors was dropped.
-        Packaging must instead emit each direct child's own ``dump_state()`` as a
-        ``<ClassName>.<attr>.load_state(...)`` marker — keyed by the same name the
-        deploy parser uses for the decomposed program. These markers are consumed
-        by the *static* deploy parser (which never execs the source), so they
-        reference the class attribute rather than a live instance."""
+        """A composed module's nested predictors keep their optimized state: the
+        whole program's ``dump_state()`` travels as ``program.json``, and one
+        ``load_state`` on the rebuilt program restores every child."""
 
         class _StateApp(dspy.Module):
             def __init__(self):
@@ -910,14 +937,11 @@ class TestProgramStatePackaging(unittest.TestCase):
         module.classify.demos = [dspy.Example(message="buy crypto now", action="delete").with_inputs("message")]
 
         source = generate_program_source(module)
+        rebuilt = _exec_program(source)
 
-        # A marker per direct predictor child, keyed ClassName.attr.
-        self.assertIn("_StateApp.classify.load_state(", source)
-        self.assertIn("_StateApp.cot.load_state(", source)
-        # The classify child's own demo state is embedded as a literal.
-        self.assertIn("buy crypto now", source)
-        # No bogus single-module instantiation for a composed module.
-        self.assertNotIn("module = dspy._StateApp", source)
+        self.assertNotIn("buy crypto now", source, "state is data in program.json, not Python")
+        self.assertEqual(rebuilt.classify.demos[0]["message"], "buy crypto now")
+        self.assertEqual(rebuilt.dump_state(), module.dump_state())
 
     def test_lm_line_drops_dspy_state_markers(self):
         """CMP-289: dspy's dump_state() can emit internal marker keys (e.g.

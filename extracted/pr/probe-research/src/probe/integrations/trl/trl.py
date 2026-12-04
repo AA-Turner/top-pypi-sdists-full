@@ -445,6 +445,7 @@ class TrlTracker:
         key = self._make_run_key(init_kwargs, is_resume=start is not None)
         _finish_trained_runs()
         run, owns = _rl_owner.open_run(
+            guard=self.guard,
             name=name,
             external_id=key.external_id,
             rewind_step=start if key.is_continued else None,

@@ -186,7 +186,7 @@ class ActionRefs(metaclass=jsii.JSIIMeta, jsii_type="projen.github.ActionRefs"):
     @jsii.member(jsii_name="AWS_ACTIONS_CONFIGURE_AWS_CREDENTIALS")
     @builtins.classmethod
     def AWS_ACTIONS_CONFIGURE_AWS_CREDENTIALS(cls) -> builtins.str:
-        '''(experimental) aws-actions/configure-aws-credentials at v6.3.0 (immutable).
+        '''(experimental) aws-actions/configure-aws-credentials at v6.3.1 (immutable).
 
         :stability: experimental
         '''

@@ -88,6 +88,7 @@ _RULE_SLUGS = types.MappingProxyType(
         "repository/documentation/make-targets": "markdown-make-targets",
         "repository/artifacts/migration-consolidation": "migration-consolidation",
         "repository/artifacts/local-residue": "local-residue",
+        "repository/artifacts/unreferenced-script": "unreferenced-script",
         "repository/artifacts/untyped-javascript": "untyped-javascript",
         "repository/artifacts/undeclared-images": "undeclared-images",
         "repository/artifacts/cross-package-duplicates": "cross-package-duplicates",
@@ -792,7 +793,7 @@ def _capabilities(commands: tuple[CommandDescriptor, ...]) -> tuple[CapabilityDe
             title="Pull-request review policy",
             summary=(
                 "Keep PR prose short and code examples well-formed, with isolated SQL migrations "
-                "and an approval for migrations and declared domain roots."
+                "and approvals based on changed paths and author eligibility."
             ),
             status="preview",
             command_ids=(CommandId("pull-request.review-policy"), CommandId("pull-request.text")),

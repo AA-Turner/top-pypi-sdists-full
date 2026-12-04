@@ -13,7 +13,7 @@ from typing import Any
 import anyio
 import anyio.to_thread
 import httpx
-from mcp.server.fastmcp.exceptions import ToolError
+from probe.foundation.mcp_sdk.mcp_sdk import ToolError
 from mcp.types import CallToolResult, TextContent
 
 from ...foundation.request_identity.surface import tool_scope

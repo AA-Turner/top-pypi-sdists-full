@@ -86,6 +86,11 @@ TODAY_EVERY_S = 60
 TODAY_LOOKBACK_H = 24
 TODAY_MAX_PAGES = 8
 LOCAL_EVERY_S = 5
+# arch:deterministic — a WSL distribution's good read is kept on automation.db when its runners change, and
+# otherwise refreshed this often (s), so "last read" after a restart is at most this old without a write per poll
+LOCAL_READ_REFRESH_S = 900
+# arch:deterministic — the name a failed WSL listing is reported under when no distribution can be named
+WSL_SOURCE = "WSL"
 WORKFLOWS_EVERY_S = 600
 # arch:deterministic — finished-run job lists fetched per "today" cycle; more
 # while the hourly budget is comfortable so the job-time bar fills quickly
@@ -392,6 +397,14 @@ def repos_from_slots(slots: list[dict]) -> list[str]:
         if valid_repo(repo) and repo.lower() not in {r.lower() for r in out}:
             out.append(repo)
     return out
+
+
+def _runner_signature(probe: dict) -> str:
+    """Which runners a read found and what they serve, without job or load: equal when nothing changed."""
+    slots = probe.get("slots") or []
+    return json.dumps(sorted(
+        [str(s.get("unit") or ""), str(s.get("name") or ""), str(s.get("repo") or "")] for s in slots
+    ))
 
 
 class RunnerReadError(RuntimeError):
@@ -1169,6 +1182,10 @@ class CiSource:
         # current, instead of dropping the runners and the repositories they serve.
         self._local_at: str | None = None
         self._wsl_last: dict[str, dict] = {}
+        # Those reads are also kept on automation.db (ci_store.ci_local_reads) and restored once, so a
+        # restart while wsl.exe is hung still has them. distribution -> (runner signature, time it was kept)
+        self._wsl_restored = False
+        self._wsl_kept: dict[str, tuple[str, datetime]] = {}
         self.auth = "none"
         self._completed_jobs: dict[tuple[str, int], list] = {}
         self._completed_updated: dict[tuple[str, int], Any] = {}  # the run's updated_at the kept jobs belong to
@@ -1237,6 +1254,10 @@ class CiSource:
                     cache.pop(repo, None)
         self._wake.set()
         return {"repos": repos, "wsl_distro": wsl_distro}
+
+    def wake(self) -> None:
+        """Read GitHub again now, for a page that just changed a run (paused or resumed)."""
+        self._wake.set()
 
     def _token(self) -> str:
         if self._creds is None:
@@ -2434,7 +2455,49 @@ class CiSource:
         except RunnerReadError as exc:
             return self._stand_in(name, exc, unread, always=always)
         self._wsl_last[name] = {"probe": copy.deepcopy(probe), "at": self._now().isoformat()}
+        await self._keep_wsl_read(name)
         return probe
+
+    async def _restore_wsl_reads(self) -> None:
+        """Once per process: the last good read of each distribution kept on automation.db.
+
+        A read already taken in this process wins over a kept one.
+        """
+        if self._wsl_restored or self._store is None:
+            self._wsl_restored = True
+            return
+        self._wsl_restored = True
+        try:
+            kept = await self._store.load_local_reads()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not restore the kept runner reads: %s", exc)
+            return
+        for name, last in kept.items():
+            if not valid_distro(name) or name in self._wsl_last:
+                continue
+            self._wsl_last[name] = last
+            try:
+                self._wsl_kept[name] = (_runner_signature(last["probe"]), datetime.fromisoformat(last["at"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+
+    async def _keep_wsl_read(self, name: str) -> None:
+        """Keep ``name``'s good read on automation.db when its runners changed or the kept copy is old."""
+        if self._store is None:
+            return
+        last = self._wsl_last[name]
+        signature = _runner_signature(last["probe"])
+        now = self._now()
+        before = self._wsl_kept.get(name)
+        if before is not None and before[0] == signature and (now - before[1]).total_seconds() < LOCAL_READ_REFRESH_S:
+            return
+        try:
+            await self._store.save_local_read(name, last["probe"], last["at"])
+        except Exception as exc:  # noqa: BLE001
+            # The in-memory read still stands in for this process; only a restart loses it.
+            log.warning("could not keep the runner read of %s: %s", name, exc)
+            return
+        self._wsl_kept[name] = (signature, now)
 
     async def _windows_services(self) -> list[dict]:
         script = (
@@ -2462,6 +2525,7 @@ class CiSource:
         read under load dropped 12 of 13 runners and every repository they serve
         from the page, with no error).
         """
+        await self._restore_wsl_reads()
         list_error: RunnerReadError | None = None
         try:
             listed: list[tuple[str, str]] = await self._wsl_distros()
@@ -2485,6 +2549,14 @@ class CiSource:
                     if key not in local and probe.get(key) is not None:
                         local[key] = probe[key]
             local["distro"] = ", ".join(name for name, _ in found)
+            if list_error is not None and not local["unread"]:
+                # Nothing was read before, or nothing kept held runners, so no distribution stood in and
+                # none can be named. The listing still failed: say so, or a hung wsl.exe reads as "no WSL
+                # runners" (2026-12-02, after a restart: 3 of 4 repositories gone with no word).
+                local["unread"].append({
+                    "distro": WSL_SOURCE, "reason": f"ci_local:{list_error.reason}", "error": str(list_error),
+                    "last_read": None, "kept": 0,
+                })
         else:
             fallback = "Unknown" if list_error is not None else "Missing"
             state = next((st for name, st in listed if name == distro), fallback)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: nextcloud-mcp-server
-Version: 0.237.5
+Version: 0.240.0
 Summary: Model Context Protocol (MCP) server for Nextcloud integration - enables AI assistants to interact with Nextcloud data
 Keywords: nextcloud,mcp,model-context-protocol,llm,ai,claude,webdav,caldav,carddav
 Author: Chris Coutinho
@@ -15,7 +15,7 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Communications
 Classifier: Topic :: Internet :: WWW/HTTP
-Requires-Dist: nextcloud-client==0.237.5
+Requires-Dist: nextcloud-client==0.240.0
 Requires-Dist: mcp[cli]>=2.3,<2.4
 Requires-Dist: httpx2>=2.5.0
 Requires-Dist: anyio>=4.0
@@ -152,6 +152,7 @@ For Kubernetes, see [cbcoutinho/helm-charts](https://github.com/cbcoutinho/helm-
 - **Document Processing** - OCR and text extraction from PDFs, DOCX, images with progress notifications
 - **Flexible Deployment** - Docker, Kubernetes ([Helm chart](https://github.com/cbcoutinho/helm-charts)), VM, or local installation
 - **Production-Ready Auth** - Basic Auth with app passwords; multi-user via Login Flow v2 — MCP clients authenticate via OAuth, the server handles Nextcloud app passwords transparently
+- **Disable Individual Tools** - Remove named tools for every user and transport with `MCP_DISABLED_TOOLS`, for example to allow file writes but not deletions, or to shrink the tool list. See [docs/configuration.md](docs/configuration.md#disabling-individual-tools-optional)
 - **Tag-Based File Exclusion** - Hide sensitive files/folders from MCP file tools by tagging them with a configured Nextcloud system tag (`EXCLUDED_TAGS`). See [docs/configuration.md](docs/configuration.md#tag-based-file-exclusion-optional)
 - **Multiple Transports** - streamable-http (default) and stdio
 

@@ -36,7 +36,8 @@ dataframe_dtypes = {
     'Period': str,
     'Process Type': str,
     'Thresholds': (dict, list),
-    'Template ID': str
+    'Template ID': str,
+    'Previous Data ID': str
 }
 dataframe_columns = list(dataframe_dtypes.keys())
 

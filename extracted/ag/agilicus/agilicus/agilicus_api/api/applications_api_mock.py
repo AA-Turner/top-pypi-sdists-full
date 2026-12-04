@@ -32,9 +32,17 @@ class ApplicationsApiMock:
         self.mock_list_rules = MagicMock()
         self.mock_list_runtime_status = MagicMock()
         self.mock_patch_config = MagicMock()
+        self.mock_patch_config_merge = MagicMock()
+        self.mock_patch_config_json = MagicMock()
         self.mock_patch_environment = MagicMock()
+        self.mock_patch_environment_merge = MagicMock()
+        self.mock_patch_environment_json = MagicMock()
         self.mock_patch_role = MagicMock()
+        self.mock_patch_role_merge = MagicMock()
+        self.mock_patch_role_json = MagicMock()
         self.mock_patch_rule = MagicMock()
+        self.mock_patch_rule_merge = MagicMock()
+        self.mock_patch_rule_json = MagicMock()
         self.mock_replace_application = MagicMock()
         self.mock_replace_config = MagicMock()
         self.mock_replace_environment = MagicMock()
@@ -43,6 +51,8 @@ class ApplicationsApiMock:
         self.mock_replace_rule = MagicMock()
         self.mock_replace_runtime_status = MagicMock()
         self.mock_update_patch_application = MagicMock()
+        self.mock_update_patch_application_merge = MagicMock()
+        self.mock_update_patch_application_json = MagicMock()
 
     def add_config(self, *args, **kwargs):
         """
@@ -218,11 +228,35 @@ class ApplicationsApiMock:
         """
         return self.mock_patch_config(self, *args, **kwargs)
 
+    def patch_config_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_config_merge with MagicMock.
+        """
+        return self.mock_patch_config_merge(self, *args, **kwargs)
+
+    def patch_config_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_config_json with MagicMock.
+        """
+        return self.mock_patch_config_json(self, *args, **kwargs)
+
     def patch_environment(self, *args, **kwargs):
         """
         This method mocks the original api ApplicationsApi.patch_environment with MagicMock.
         """
         return self.mock_patch_environment(self, *args, **kwargs)
+
+    def patch_environment_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_environment_merge with MagicMock.
+        """
+        return self.mock_patch_environment_merge(self, *args, **kwargs)
+
+    def patch_environment_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_environment_json with MagicMock.
+        """
+        return self.mock_patch_environment_json(self, *args, **kwargs)
 
     def patch_role(self, *args, **kwargs):
         """
@@ -230,11 +264,35 @@ class ApplicationsApiMock:
         """
         return self.mock_patch_role(self, *args, **kwargs)
 
+    def patch_role_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_role_merge with MagicMock.
+        """
+        return self.mock_patch_role_merge(self, *args, **kwargs)
+
+    def patch_role_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_role_json with MagicMock.
+        """
+        return self.mock_patch_role_json(self, *args, **kwargs)
+
     def patch_rule(self, *args, **kwargs):
         """
         This method mocks the original api ApplicationsApi.patch_rule with MagicMock.
         """
         return self.mock_patch_rule(self, *args, **kwargs)
+
+    def patch_rule_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_rule_merge with MagicMock.
+        """
+        return self.mock_patch_rule_merge(self, *args, **kwargs)
+
+    def patch_rule_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_rule_json with MagicMock.
+        """
+        return self.mock_patch_rule_json(self, *args, **kwargs)
 
     def replace_application(self, *args, **kwargs):
         """
@@ -283,4 +341,16 @@ class ApplicationsApiMock:
         This method mocks the original api ApplicationsApi.update_patch_application with MagicMock.
         """
         return self.mock_update_patch_application(self, *args, **kwargs)
+
+    def update_patch_application_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.update_patch_application_merge with MagicMock.
+        """
+        return self.mock_update_patch_application_merge(self, *args, **kwargs)
+
+    def update_patch_application_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.update_patch_application_json with MagicMock.
+        """
+        return self.mock_update_patch_application_json(self, *args, **kwargs)
 

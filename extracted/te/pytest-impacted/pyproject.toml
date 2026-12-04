@@ -26,6 +26,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: Implementation :: CPython",
 ]
@@ -72,8 +73,11 @@ dev = [
 [tool.uv.sources]
 pytest-impacted-rs = { path = "rust", editable = true }
 
+# The wheel holds the plugin's package only. Found by exclusion, it also shipped this repository's `tests` package
+# and `docs`: a regular `tests` package in site-packages wins over a project's `tests/` without an `__init__.py`, so
+# `from tests.helpers import ...` failed in any environment pytest-impacted was installed in.
 [tool.setuptools.packages.find]
-exclude = ["rust", "rust.*", "benchmarks", "benchmarks.*"]
+include = ["pytest_impacted", "pytest_impacted.*"]
 
 [tool.setuptools_scm]
 # can be empty if no extra settings are needed, presence enables setuptools-scm

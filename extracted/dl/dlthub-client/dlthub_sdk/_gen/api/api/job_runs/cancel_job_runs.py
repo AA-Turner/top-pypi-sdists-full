@@ -103,7 +103,8 @@ def sync_detailed(
 
     Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped` runs were already
     finished or already being cancelled, and `failed` lists ids that name no run in the
-    workspace. Use `dry_run=true` to preview without cancelling.
+    workspace or an active external run, which its external runner cancels. Use `dry_run=true`
+    to preview without cancelling.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -143,7 +144,8 @@ def sync(
 
     Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped` runs were already
     finished or already being cancelled, and `failed` lists ids that name no run in the
-    workspace. Use `dry_run=true` to preview without cancelling.
+    workspace or an active external run, which its external runner cancels. Use `dry_run=true`
+    to preview without cancelling.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -178,7 +180,8 @@ async def asyncio_detailed(
 
     Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped` runs were already
     finished or already being cancelled, and `failed` lists ids that name no run in the
-    workspace. Use `dry_run=true` to preview without cancelling.
+    workspace or an active external run, which its external runner cancels. Use `dry_run=true`
+    to preview without cancelling.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -216,7 +219,8 @@ async def asyncio(
 
     Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped` runs were already
     finished or already being cancelled, and `failed` lists ids that name no run in the
-    workspace. Use `dry_run=true` to preview without cancelling.
+    workspace or an active external run, which its external runner cancels. Use `dry_run=true`
+    to preview without cancelling.
 
     Requires the developer role (or higher) in the workspace.
 

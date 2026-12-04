@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="EmailMarketingFormSubmitJsonBody")
 
 
@@ -14,13 +16,17 @@ class EmailMarketingFormSubmitJsonBody:
     """
     Attributes:
         email (str):
+        page_url (str | Unset): The page the form is on; defaults to the browser's referrer.
     """
 
     email: str
+    page_url: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         email = self.email
+
+        page_url = self.page_url
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -29,6 +35,8 @@ class EmailMarketingFormSubmitJsonBody:
                 "email": email,
             }
         )
+        if page_url is not UNSET:
+            field_dict["page_url"] = page_url
 
         return field_dict
 
@@ -37,8 +45,11 @@ class EmailMarketingFormSubmitJsonBody:
         d = dict(src_dict)
         email = d.pop("email")
 
+        page_url = d.pop("page_url", UNSET)
+
         email_marketing_form_submit_json_body = cls(
             email=email,
+            page_url=page_url,
         )
 
         email_marketing_form_submit_json_body.additional_properties = d

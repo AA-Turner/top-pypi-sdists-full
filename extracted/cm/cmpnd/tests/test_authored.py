@@ -35,6 +35,7 @@ def test_file_bundle_preserves_authored_bytes_and_names_every_member(tmp_path, m
         "authored": True,
         "dependency_versions": prepared.dependency_versions,
         "entrypoint": "program",
+        "imports_cmpnd": False,
         "members": ["manifest.json", "program.py", "support/prompt.txt"],
         "program": "program.py",
         "source_format": "authored",
@@ -221,3 +222,142 @@ def test_import_check_leaves_unconfigured_trace_limits_unknown():
 
     assert prepared.facts.max_input_size is None
     assert prepared.facts.max_output_size is None
+
+
+@pytest.mark.parametrize(
+    ("source", "imports"),
+    [
+        (b"import dspy\nprogram = dspy.Predict('q -> a')\n", False),
+        (b"import cmpnd\n", True),
+        (b"import cmpnd.mcp_servers\n", True),
+        (b"import cmpnd as c\n", True),
+        (b"import os, cmpnd\n", True),
+        (b"from cmpnd import mcp_tools\n", True),
+        (b"from cmpnd.mcp_servers import credential_variable\n", True),
+        (b"def build():\n    import cmpnd\n    return cmpnd\n", True),
+        (b"import cmpnd_ingest\n", False),
+        (b"import cmpndx\n", False),
+        (b"from . import cmpnd\n", False),
+        (b"# import cmpnd\ntext = 'from cmpnd import x'\n", False),
+        # A file that does not parse may hold an import nobody can see, so it counts.
+        (b"def broken(:\n", True),
+    ],
+)
+def test_the_manifest_records_whether_a_python_member_imports_cmpnd(tmp_path, monkeypatch, source, imports):
+    entry = tmp_path / "program.py"
+    entry.write_text("import dspy\nprogram = dspy.Predict('q -> a')\n")
+    helper = tmp_path / "helper.py"
+    helper.write_bytes(source)
+    monkeypatch.setattr(authored, "_check_bundle", lambda *_args, **_kwargs: authored.ProgramFacts.minimal())
+
+    prepared = authored.prepare_file(entry, includes=[helper])
+
+    assert _manifest(prepared.bundle)["imports_cmpnd"] is imports
+
+
+def test_a_data_member_that_mentions_cmpnd_is_not_an_import(tmp_path, monkeypatch):
+    entry = tmp_path / "program.py"
+    entry.write_text("program = object()\n")
+    notes = tmp_path / "notes.txt"
+    notes.write_text("import cmpnd\n")
+    monkeypatch.setattr(authored, "_check_bundle", lambda *_args, **_kwargs: authored.ProgramFacts.minimal())
+
+    prepared = authored.prepare_file(entry, includes=[notes])
+
+    assert _manifest(prepared.bundle)["imports_cmpnd"] is False
+
+
+def test_a_file_deploy_states_no_state_member_even_beside_a_program_json(tmp_path, monkeypatch):
+    entry = tmp_path / "program.py"
+    entry.write_text("import dspy\nprogram = dspy.Predict('q -> a')\n")
+    data = tmp_path / "program.json"
+    data.write_text('{"a user file": true}')
+    monkeypatch.setattr(authored, "_check_bundle", lambda *_args, **_kwargs: authored.ProgramFacts.minimal())
+
+    prepared = authored.prepare_file(entry, includes=[data])
+
+    assert "state" not in _manifest(prepared.bundle)
+
+
+# ---------------------------------------------------------------------------
+# One process checks the same bundle once
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def counted_checks(monkeypatch):
+    """Count the import checks that would run a child, starting from an empty memo.
+
+    These tests are about which answers the memo keeps, so the child stands in: it
+    answers a program's facts, refuses a bundle whose program is not a module, and
+    names a tool for one that says so. Tests elsewhere run the real child.
+    """
+    monkeypatch.setattr(authored, "_CHECKED", {})
+    calls: list[bytes] = []
+
+    def counting(bundle, **kwargs):
+        calls.append(bundle)
+        with zipfile.ZipFile(BytesIO(bundle)) as archive:
+            source = archive.read("program.py")
+        if b"object()" in source:
+            raise authored.SourceCheckError("entrypoint 'program' must be a dspy.Module instance")
+        facts = {"module_class": "Predict", "signature_name": "question -> answer"}
+        if b"# names a tool" in source:
+            facts["tool_references"] = [{"server_url": "https://mcp.example.test/mcp", "tool": "search"}]
+        return {"facts": facts}, {}
+
+    monkeypatch.setattr(authored, "_run_check", counting)
+    return calls
+
+
+def test_the_same_bundle_is_checked_once_per_process(counted_checks):
+    source = b"import dspy\nprogram = dspy.Predict('question -> answer')\n"
+
+    first = authored.prepare_stdin(source)
+    second = authored.prepare_stdin(source)
+
+    assert len(counted_checks) == 1
+    assert second.bundle == first.bundle
+    assert second.facts == first.facts
+    assert second.facts is not first.facts
+
+
+def test_the_memo_answers_only_for_the_same_bytes_endpoint_and_key(counted_checks):
+    source = b"import dspy\nprogram = dspy.Predict('question -> answer')\n"
+
+    authored.prepare_stdin(source)
+    authored.prepare_stdin(source + b"# another line\n")
+    authored.prepare_stdin(source, endpoint="http://127.0.0.1:9")
+    authored.prepare_stdin(source, api_key="ct_key", endpoint="http://127.0.0.1:9")
+
+    assert len(counted_checks) == 4
+
+
+def test_a_bundle_that_imports_cmpnd_is_checked_every_time(counted_checks):
+    """Code that imports cmpnd can read the platform, such as the tool registry, and
+    what the platform answers can change between two deploys."""
+    source = b"import cmpnd\nimport dspy\nprogram = dspy.Predict('question -> answer')\n"
+
+    authored.prepare_stdin(source)
+    authored.prepare_stdin(source)
+
+    assert len(counted_checks) == 2
+
+
+def test_an_answer_that_names_tools_is_checked_every_time(counted_checks):
+    """The registry answered for those tools, and it can answer differently next time."""
+    source = b"import dspy\nprogram = dspy.Predict('question -> answer')  # names a tool\n"
+
+    authored.prepare_stdin(source)
+    authored.prepare_stdin(source)
+
+    assert len(counted_checks) == 2
+
+
+def test_a_refused_bundle_is_checked_again(counted_checks):
+    with pytest.raises(authored.SourceCheckError):
+        authored.prepare_stdin(b"program = object()\n")
+    with pytest.raises(authored.SourceCheckError):
+        authored.prepare_stdin(b"program = object()\n")
+
+    assert len(counted_checks) == 2

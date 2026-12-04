@@ -166,7 +166,7 @@ Terminating workspace 'my-workspace'
 """
 
 WORKSPACE_DELETE_EXAMPLE = """\
-Deleting workspace 'my-workspace' in project 'my-project' on cloud 'my-cloud' cannot be undone. If it is a KubeRay workspace, its files are deleted too. Continue? [y/N]: y
+Deleting workspace 'my-workspace' in project 'my-project' on cloud 'my-cloud' cannot be undone. If it is a KubeRay workspace, its cluster storage, if any, is deleted too. Files kept only on the pod go with the pod. Continue? [y/N]: y
 Workspace 'my-workspace' (ID: expwrk_abc123) has been deleted.
 """
 

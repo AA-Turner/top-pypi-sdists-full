@@ -32,7 +32,7 @@ class CloudBackupSnapshotExportJobArgs:
         :param pulumi.Input[_builtins.str] cluster_name: Name of the Atlas cluster whose snapshot you want to export.
         :param pulumi.Input[_builtins.str] export_bucket_id: Unique identifier of the AWS bucket to export the Cloud Backup snapshot to. If necessary, use the [Get All Snapshot Export Buckets](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/export/get-all-export-buckets/) API to retrieve the IDs of all available export buckets for a project or use the data source mongodbatlas_cloud_backup_snapshot_export_buckets
         :param pulumi.Input[_builtins.str] project_id: Unique 24-hexadecimal digit string that identifies the project which contains the Atlas cluster whose snapshot you want to export, also known as `groupId` in the official documentation.
-        :param pulumi.Input[_builtins.str] snapshot_id: Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_cloud_backup_snapshots
+        :param pulumi.Input[_builtins.str] snapshot_id: Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_backup_snapshots
         :param pulumi.Input[Sequence[pulumi.Input['CloudBackupSnapshotExportJobCustomDataArgs']]] custom_datas: Custom data to include in the metadata file named `.complete` that Atlas uploads to the bucket when the export job finishes. Custom data can be specified as key and value pairs.
         """
         pulumi.set(__self__, "cluster_name", cluster_name)
@@ -82,7 +82,7 @@ class CloudBackupSnapshotExportJobArgs:
     @pulumi.getter(name="snapshotId")
     def snapshot_id(self) -> pulumi.Input[_builtins.str]:
         """
-        Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_cloud_backup_snapshots
+        Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_backup_snapshots
         """
         return pulumi.get(self, "snapshot_id")
 
@@ -128,12 +128,12 @@ class _CloudBackupSnapshotExportJobState:
         :param pulumi.Input[Sequence[pulumi.Input['CloudBackupSnapshotExportJobCustomDataArgs']]] custom_datas: Custom data to include in the metadata file named `.complete` that Atlas uploads to the bucket when the export job finishes. Custom data can be specified as key and value pairs.
         :param pulumi.Input[_builtins.str] export_bucket_id: Unique identifier of the AWS bucket to export the Cloud Backup snapshot to. If necessary, use the [Get All Snapshot Export Buckets](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/export/get-all-export-buckets/) API to retrieve the IDs of all available export buckets for a project or use the data source mongodbatlas_cloud_backup_snapshot_export_buckets
         :param pulumi.Input[_builtins.str] export_job_id: Unique identifier of the export job.
-               * ` prefix  ` - Full path on the cloud provider bucket to the folder where the snapshot is exported. The path is in the following format:`/exported_snapshots/{ORG-NAME}/{PROJECT-NAME}/{CLUSTER-NAME}/{SNAPSHOT-INITIATION-DATE}/{TIMESTAMP}`
         :param pulumi.Input[_builtins.int] export_status_exported_collections: _Returned for replica set only._ Number of collections that have been exported.
         :param pulumi.Input[_builtins.int] export_status_total_collections: _Returned for replica set only._ Total number of collections to export.
         :param pulumi.Input[_builtins.str] finished_at: Timestamp in ISO 8601 date and time format in UTC when the export job completes.
+        :param pulumi.Input[_builtins.str] prefix: Full path on the cloud provider bucket to the folder where the snapshot is exported. The path is in the following format:`/exported_snapshots/{ORG-NAME}/{PROJECT-NAME}/{CLUSTER-NAME}/{SNAPSHOT-INITIATION-DATE}/{TIMESTAMP}`
         :param pulumi.Input[_builtins.str] project_id: Unique 24-hexadecimal digit string that identifies the project which contains the Atlas cluster whose snapshot you want to export, also known as `groupId` in the official documentation.
-        :param pulumi.Input[_builtins.str] snapshot_id: Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_cloud_backup_snapshots
+        :param pulumi.Input[_builtins.str] snapshot_id: Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_backup_snapshots
         :param pulumi.Input[_builtins.str] state: Status of the export job. Value can be one of the following:
                * `Queued` - indicates that the export job is queued
                * `InProgress` - indicates that the snapshot is being exported
@@ -233,7 +233,6 @@ class _CloudBackupSnapshotExportJobState:
     def export_job_id(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         Unique identifier of the export job.
-        * ` prefix  ` - Full path on the cloud provider bucket to the folder where the snapshot is exported. The path is in the following format:`/exported_snapshots/{ORG-NAME}/{PROJECT-NAME}/{CLUSTER-NAME}/{SNAPSHOT-INITIATION-DATE}/{TIMESTAMP}`
         """
         return pulumi.get(self, "export_job_id")
 
@@ -280,6 +279,9 @@ class _CloudBackupSnapshotExportJobState:
     @_builtins.property
     @pulumi.getter
     def prefix(self) -> pulumi.Input[Optional[_builtins.str]]:
+        """
+        Full path on the cloud provider bucket to the folder where the snapshot is exported. The path is in the following format:`/exported_snapshots/{ORG-NAME}/{PROJECT-NAME}/{CLUSTER-NAME}/{SNAPSHOT-INITIATION-DATE}/{TIMESTAMP}`
+        """
         return pulumi.get(self, "prefix")
 
     @prefix.setter
@@ -302,7 +304,7 @@ class _CloudBackupSnapshotExportJobState:
     @pulumi.getter(name="snapshotId")
     def snapshot_id(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_cloud_backup_snapshots
+        Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_backup_snapshots
         """
         return pulumi.get(self, "snapshot_id")
 
@@ -417,11 +419,13 @@ class CloudBackupSnapshotExportJob(pulumi.CustomResource):
 
         ## Import
 
-        Cloud Backup Snapshot Export Backup entries can be imported using project project_id, cluster_name and export_job_id (Unique identifier of the snapshot export job), in the format `PROJECTID-CLUSTERNAME-EXPORTJOBID`, e.g.
+        Cloud Backup Snapshot Export Job entries can be imported using `project_id`, `cluster_name`, and `export_job_id` in the format `{project_id}/{cluster_name}/{export_job_id}`.
 
         ```sh
-        $ pulumi import mongodbatlas:index/cloudBackupSnapshotExportJob:CloudBackupSnapshotExportJob test 5d0f1f73cf09a29120e173cf-5d116d82014b764445b2f9b5-5d116d82014b764445b2f9b5
+        $ pulumi import mongodbatlas:index/cloudBackupSnapshotExportJob:CloudBackupSnapshotExportJob test 5d0f1f73cf09a29120e173cf/MyCluster/5d116d82014b764445b2f9b5
         ```
+
+        The legacy `{project_id}--{cluster_name}--{export_job_id}` format is still accepted but deprecated.
 
         For more information see: [MongoDB Atlas API Reference.](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/export/create-one-export-job/)
 
@@ -432,7 +436,7 @@ class CloudBackupSnapshotExportJob(pulumi.CustomResource):
         :param pulumi.Input[Sequence[pulumi.Input[Union['CloudBackupSnapshotExportJobCustomDataArgs', 'CloudBackupSnapshotExportJobCustomDataArgsDict', 'outputs.CloudBackupSnapshotExportJobCustomData']]]] custom_datas: Custom data to include in the metadata file named `.complete` that Atlas uploads to the bucket when the export job finishes. Custom data can be specified as key and value pairs.
         :param pulumi.Input[_builtins.str] export_bucket_id: Unique identifier of the AWS bucket to export the Cloud Backup snapshot to. If necessary, use the [Get All Snapshot Export Buckets](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/export/get-all-export-buckets/) API to retrieve the IDs of all available export buckets for a project or use the data source mongodbatlas_cloud_backup_snapshot_export_buckets
         :param pulumi.Input[_builtins.str] project_id: Unique 24-hexadecimal digit string that identifies the project which contains the Atlas cluster whose snapshot you want to export, also known as `groupId` in the official documentation.
-        :param pulumi.Input[_builtins.str] snapshot_id: Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_cloud_backup_snapshots
+        :param pulumi.Input[_builtins.str] snapshot_id: Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_backup_snapshots
         """
         ...
     @overload
@@ -517,11 +521,13 @@ class CloudBackupSnapshotExportJob(pulumi.CustomResource):
 
         ## Import
 
-        Cloud Backup Snapshot Export Backup entries can be imported using project project_id, cluster_name and export_job_id (Unique identifier of the snapshot export job), in the format `PROJECTID-CLUSTERNAME-EXPORTJOBID`, e.g.
+        Cloud Backup Snapshot Export Job entries can be imported using `project_id`, `cluster_name`, and `export_job_id` in the format `{project_id}/{cluster_name}/{export_job_id}`.
 
         ```sh
-        $ pulumi import mongodbatlas:index/cloudBackupSnapshotExportJob:CloudBackupSnapshotExportJob test 5d0f1f73cf09a29120e173cf-5d116d82014b764445b2f9b5-5d116d82014b764445b2f9b5
+        $ pulumi import mongodbatlas:index/cloudBackupSnapshotExportJob:CloudBackupSnapshotExportJob test 5d0f1f73cf09a29120e173cf/MyCluster/5d116d82014b764445b2f9b5
         ```
+
+        The legacy `{project_id}--{cluster_name}--{export_job_id}` format is still accepted but deprecated.
 
         For more information see: [MongoDB Atlas API Reference.](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/export/create-one-export-job/)
 
@@ -612,12 +618,12 @@ class CloudBackupSnapshotExportJob(pulumi.CustomResource):
         :param pulumi.Input[Sequence[pulumi.Input[Union['CloudBackupSnapshotExportJobCustomDataArgs', 'CloudBackupSnapshotExportJobCustomDataArgsDict', 'outputs.CloudBackupSnapshotExportJobCustomData']]]] custom_datas: Custom data to include in the metadata file named `.complete` that Atlas uploads to the bucket when the export job finishes. Custom data can be specified as key and value pairs.
         :param pulumi.Input[_builtins.str] export_bucket_id: Unique identifier of the AWS bucket to export the Cloud Backup snapshot to. If necessary, use the [Get All Snapshot Export Buckets](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/export/get-all-export-buckets/) API to retrieve the IDs of all available export buckets for a project or use the data source mongodbatlas_cloud_backup_snapshot_export_buckets
         :param pulumi.Input[_builtins.str] export_job_id: Unique identifier of the export job.
-               * ` prefix  ` - Full path on the cloud provider bucket to the folder where the snapshot is exported. The path is in the following format:`/exported_snapshots/{ORG-NAME}/{PROJECT-NAME}/{CLUSTER-NAME}/{SNAPSHOT-INITIATION-DATE}/{TIMESTAMP}`
         :param pulumi.Input[_builtins.int] export_status_exported_collections: _Returned for replica set only._ Number of collections that have been exported.
         :param pulumi.Input[_builtins.int] export_status_total_collections: _Returned for replica set only._ Total number of collections to export.
         :param pulumi.Input[_builtins.str] finished_at: Timestamp in ISO 8601 date and time format in UTC when the export job completes.
+        :param pulumi.Input[_builtins.str] prefix: Full path on the cloud provider bucket to the folder where the snapshot is exported. The path is in the following format:`/exported_snapshots/{ORG-NAME}/{PROJECT-NAME}/{CLUSTER-NAME}/{SNAPSHOT-INITIATION-DATE}/{TIMESTAMP}`
         :param pulumi.Input[_builtins.str] project_id: Unique 24-hexadecimal digit string that identifies the project which contains the Atlas cluster whose snapshot you want to export, also known as `groupId` in the official documentation.
-        :param pulumi.Input[_builtins.str] snapshot_id: Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_cloud_backup_snapshots
+        :param pulumi.Input[_builtins.str] snapshot_id: Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_backup_snapshots
         :param pulumi.Input[_builtins.str] state: Status of the export job. Value can be one of the following:
                * `Queued` - indicates that the export job is queued
                * `InProgress` - indicates that the snapshot is being exported
@@ -643,6 +649,38 @@ class CloudBackupSnapshotExportJob(pulumi.CustomResource):
         __props__.__dict__["snapshot_id"] = snapshot_id
         __props__.__dict__["state"] = state
         return CloudBackupSnapshotExportJob(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            cluster_name: pulumi.Input[Optional[_builtins.str]] = None,
+            components: pulumi.Input[Optional[Sequence[pulumi.Input[Union['CloudBackupSnapshotExportJobComponentArgs', 'CloudBackupSnapshotExportJobComponentArgsDict', 'outputs.CloudBackupSnapshotExportJobComponent']]]]] = None,
+            created_at: pulumi.Input[Optional[_builtins.str]] = None,
+            custom_datas: pulumi.Input[Optional[Sequence[pulumi.Input[Union['CloudBackupSnapshotExportJobCustomDataArgs', 'CloudBackupSnapshotExportJobCustomDataArgsDict', 'outputs.CloudBackupSnapshotExportJobCustomData']]]]] = None,
+            export_bucket_id: pulumi.Input[Optional[_builtins.str]] = None,
+            export_job_id: pulumi.Input[Optional[_builtins.str]] = None,
+            export_status_exported_collections: pulumi.Input[Optional[_builtins.int]] = None,
+            export_status_total_collections: pulumi.Input[Optional[_builtins.int]] = None,
+            finished_at: pulumi.Input[Optional[_builtins.str]] = None,
+            prefix: pulumi.Input[Optional[_builtins.str]] = None,
+            project_id: pulumi.Input[Optional[_builtins.str]] = None,
+            snapshot_id: pulumi.Input[Optional[_builtins.str]] = None,
+            state: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["clusterName"] = cluster_name
+        __props__["components"] = components
+        __props__["createdAt"] = created_at
+        __props__["customDatas"] = custom_datas
+        __props__["exportBucketId"] = export_bucket_id
+        __props__["exportJobId"] = export_job_id
+        __props__["exportStatusExportedCollections"] = export_status_exported_collections
+        __props__["exportStatusTotalCollections"] = export_status_total_collections
+        __props__["finishedAt"] = finished_at
+        __props__["prefix"] = prefix
+        __props__["projectId"] = project_id
+        __props__["snapshotId"] = snapshot_id
+        __props__["state"] = state
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/cloudBackupSnapshotExportJob:CloudBackupSnapshotExportJob', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="clusterName")
@@ -689,7 +727,6 @@ class CloudBackupSnapshotExportJob(pulumi.CustomResource):
     def export_job_id(self) -> pulumi.Output[_builtins.str]:
         """
         Unique identifier of the export job.
-        * ` prefix  ` - Full path on the cloud provider bucket to the folder where the snapshot is exported. The path is in the following format:`/exported_snapshots/{ORG-NAME}/{PROJECT-NAME}/{CLUSTER-NAME}/{SNAPSHOT-INITIATION-DATE}/{TIMESTAMP}`
         """
         return pulumi.get(self, "export_job_id")
 
@@ -720,6 +757,9 @@ class CloudBackupSnapshotExportJob(pulumi.CustomResource):
     @_builtins.property
     @pulumi.getter
     def prefix(self) -> pulumi.Output[_builtins.str]:
+        """
+        Full path on the cloud provider bucket to the folder where the snapshot is exported. The path is in the following format:`/exported_snapshots/{ORG-NAME}/{PROJECT-NAME}/{CLUSTER-NAME}/{SNAPSHOT-INITIATION-DATE}/{TIMESTAMP}`
+        """
         return pulumi.get(self, "prefix")
 
     @_builtins.property
@@ -734,7 +774,7 @@ class CloudBackupSnapshotExportJob(pulumi.CustomResource):
     @pulumi.getter(name="snapshotId")
     def snapshot_id(self) -> pulumi.Output[_builtins.str]:
         """
-        Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_cloud_backup_snapshots
+        Unique identifier of the Cloud Backup snapshot to export. If necessary, use the [Get All Cloud Backups](https://www.mongodb.com/docs/atlas/reference/api/cloud-backup/backup/get-all-backups/) API to retrieve the list of snapshot IDs for a cluster or use the data source mongodbatlas_cloud_backup_snapshots
         """
         return pulumi.get(self, "snapshot_id")
 

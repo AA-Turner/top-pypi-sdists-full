@@ -95,7 +95,8 @@ def sync_detailed(
     another job's success or failure still run.
 
     Only a job with `next_scheduled_run_at` can be paused; an archived job or one without a
-    schedule answers 400.
+    schedule answers 400. An externally controlled job answers 409 with `externally_controlled`:
+    its external runner schedules it.
 
     `next_scheduled_run_at` keeps advancing while the job is paused, so resuming produces one run
     covering the whole period. A deploy that removes the schedule also removes the pause;
@@ -139,7 +140,8 @@ def sync(
     another job's success or failure still run.
 
     Only a job with `next_scheduled_run_at` can be paused; an archived job or one without a
-    schedule answers 400.
+    schedule answers 400. An externally controlled job answers 409 with `externally_controlled`:
+    its external runner schedules it.
 
     `next_scheduled_run_at` keeps advancing while the job is paused, so resuming produces one run
     covering the whole period. A deploy that removes the schedule also removes the pause;
@@ -178,7 +180,8 @@ async def asyncio_detailed(
     another job's success or failure still run.
 
     Only a job with `next_scheduled_run_at` can be paused; an archived job or one without a
-    schedule answers 400.
+    schedule answers 400. An externally controlled job answers 409 with `externally_controlled`:
+    its external runner schedules it.
 
     `next_scheduled_run_at` keeps advancing while the job is paused, so resuming produces one run
     covering the whole period. A deploy that removes the schedule also removes the pause;
@@ -220,7 +223,8 @@ async def asyncio(
     another job's success or failure still run.
 
     Only a job with `next_scheduled_run_at` can be paused; an archived job or one without a
-    schedule answers 400.
+    schedule answers 400. An externally controlled job answers 409 with `externally_controlled`:
+    its external runner schedules it.
 
     `next_scheduled_run_at` keeps advancing while the job is paused, so resuming produces one run
     covering the whole period. A deploy that removes the schedule also removes the pause;

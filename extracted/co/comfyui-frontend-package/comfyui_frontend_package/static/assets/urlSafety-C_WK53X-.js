@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";var e=new Set([`http:`,`https:`]);function parseUrl(e,t){try{return new URL(e,t)}catch{return null}}function isSafeExternalUrl(t){try{return e.has(new URL(t).protocol)}catch{return!1}}export{parseUrl as n,isSafeExternalUrl as t};

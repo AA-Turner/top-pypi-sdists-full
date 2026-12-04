@@ -3,14 +3,18 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.types import QueueEntrypoint
 from pgqueuer.metrics import prometheus as metrics
 from pgqueuer.metrics.fastapi import create_metrics_router
 from pgqueuer.models import LogStatistics, QueueStatistics
 from pgqueuer.ports.repository import QueueRepositoryPort
+from test.helpers import env_from_dsn
+from tools.prometheus.prometheus import create_app, get_queries
 
 
 class FakeQueries:
@@ -167,3 +171,48 @@ def test_fastapi_create_metrics_router_custom_path() -> None:
         response = client.get("/custom/metrics")
 
     assert response.status_code == 200
+
+
+def test_prometheus_tool_escapes_label_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The service in tools/prometheus escapes label values and keeps PGQUEUER_PREFIX."""
+    monkeypatch.setenv("PGQUEUER_PREFIX", "acme_")
+    queued = QueueStatistics(
+        entrypoint=QueueEntrypoint('report "daily"'), status="queued", count=2, priority=0
+    )
+    app = create_app()
+    app.dependency_overrides[get_queries] = lambda: FakeQueries(queue_stats=[queued])
+
+    # No `with` block: the lifespan connects to Postgres.
+    body = TestClient(app).get("/metrics").text
+
+    assert body == (
+        "acme_pgqueuer_queue_count"
+        '{aggregation="sum",entrypoint="report \\"daily\\"",status="queued"} 2'
+    )
+
+
+async def test_prometheus_tool_health_is_500_after_postgres_ends_its_connection(
+    dsn: str,
+    apgdriver: AsyncpgDriver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key, value in env_from_dsn(dsn).items():
+        monkeypatch.setenv(key, value)
+
+    with TestClient(create_app(), raise_server_exceptions=False) as client:
+        assert client.get("/health").status_code == 200
+
+        # The test database is new. Its only other client backend belongs to the service.
+        # The timeout makes Postgres wait until that backend has exited.
+        terminated = await apgdriver.fetch(
+            """
+            SELECT pg_terminate_backend(pid, 5000) AS terminated
+            FROM pg_stat_activity
+            WHERE datname = current_database()
+              AND pid <> pg_backend_pid()
+              AND backend_type = 'client backend'
+            """
+        )
+        assert terminated == [{"terminated": True}]
+
+        assert client.get("/health").status_code == 500

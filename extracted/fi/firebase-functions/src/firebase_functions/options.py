@@ -37,6 +37,14 @@ RESET_VALUE = _util.Sentinel(
 """Special configuration value to reset configuration to platform default."""
 
 
+class Sentinel(_util.Sentinel):
+    """Sentinel class for special option configuration values."""
+
+
+IS_NOT_TENANT = Sentinel("Constant to represent the absence of a tenant ID in Auth event triggers.")
+"""Constant to represent the absence of a tenant ID in Auth event triggers."""
+
+
 class VpcEgressSetting(str, _enum.Enum):
     """Valid settings for VPC egress."""
 
@@ -66,11 +74,12 @@ class CorsOptions:
     https://flask-cors.corydolphin.com/en/latest/configuration.html
     """
 
-    cors_origins: str | list[str] | _re.Pattern | None = None
+    cors_origins: str | list[str] | _re.Pattern[str] | None = None
     """
     The origin(s) to allow requests from. An origin configured here that matches the value of
     the ``Origin`` header in a preflight ``OPTIONS`` request is returned as the value of the
     ``Access-Control-Allow-Origin`` response header.
+    Defaults to ``"*"`` (all origins) when not specified.
     """
 
     cors_methods: str | list[str] | None = None
@@ -78,6 +87,8 @@ class CorsOptions:
     The method(s) which the allowed origins are allowed to access.
     These are included in the ``Access-Control-Allow-Methods`` response headers
     to the preflight ``OPTIONS`` requests.
+    Defaults to all standard HTTP methods when not specified (for ``on_request``;
+    ``on_call`` handlers always restrict allowed methods to POST).
     """
 
 
@@ -254,10 +265,11 @@ class RuntimeOptions:
     to the value "gcf_gen1"
     """
 
-    vpc_connector: str | _util.Sentinel | None = None
+    vpc_connector: str | Expression[str] | _util.Sentinel | None = None
     """
     Connect function to specified VPC connector.
-    A value of ``RESET_VALUE`` removes the VPC connector.
+    Accepts a plain string, an ``Expression[str]`` (e.g. a ``StringParam`` or
+    ternary expression), or ``RESET_VALUE`` to remove the VPC connector.
     """
 
     vpc_connector_egress_settings: VpcEgressSetting | _util.Sentinel | None = None
@@ -652,6 +664,27 @@ class FirebaseAlertOptions(EventHandlerOptions):
         )
 
 
+def _alert_options_to_firebase_alert_options(
+    options: EventHandlerOptions,
+    alert_type: str | AlertType,
+) -> FirebaseAlertOptions:
+    app_id = getattr(options, "app_id", None)
+
+    # Restrict to fields supported by FirebaseAlertOptions
+    allowed_fields = {f.name for f in _dataclasses.fields(FirebaseAlertOptions)}
+
+    option_values = {
+        field.name: getattr(options, field.name)
+        for field in _dataclasses.fields(options)
+        if field.name in allowed_fields and field.name not in {"alert_type", "app_id"}
+    }
+    return FirebaseAlertOptions(
+        **option_values,
+        alert_type=alert_type,
+        app_id=app_id,
+    )
+
+
 @_dataclasses.dataclass(frozen=True, kw_only=True)
 class AppDistributionOptions(EventHandlerOptions):
     """
@@ -669,9 +702,9 @@ class AppDistributionOptions(EventHandlerOptions):
         **kwargs,
     ) -> _manifest.ManifestEndpoint:
         assert kwargs["alert_type"] is not None
-        return FirebaseAlertOptions(
-            alert_type=kwargs["alert_type"],
-            app_id=self.app_id,
+        return _alert_options_to_firebase_alert_options(
+            self,
+            kwargs["alert_type"],
         )._endpoint(**kwargs)
 
 
@@ -692,9 +725,9 @@ class PerformanceOptions(EventHandlerOptions):
         **kwargs,
     ) -> _manifest.ManifestEndpoint:
         assert kwargs["alert_type"] is not None
-        return FirebaseAlertOptions(
-            alert_type=kwargs["alert_type"],
-            app_id=self.app_id,
+        return _alert_options_to_firebase_alert_options(
+            self,
+            kwargs["alert_type"],
         )._endpoint(**kwargs)
 
 
@@ -715,9 +748,9 @@ class CrashlyticsOptions(EventHandlerOptions):
         **kwargs,
     ) -> _manifest.ManifestEndpoint:
         assert kwargs["alert_type"] is not None
-        return FirebaseAlertOptions(
-            alert_type=kwargs["alert_type"],
-            app_id=self.app_id,
+        return _alert_options_to_firebase_alert_options(
+            self,
+            kwargs["alert_type"],
         )._endpoint(**kwargs)
 
 
@@ -733,8 +766,9 @@ class BillingOptions(EventHandlerOptions):
         **kwargs,
     ) -> _manifest.ManifestEndpoint:
         assert kwargs["alert_type"] is not None
-        return FirebaseAlertOptions(
-            alert_type=kwargs["alert_type"],
+        return _alert_options_to_firebase_alert_options(
+            self,
+            kwargs["alert_type"],
         )._endpoint(**kwargs)
 
 
@@ -1033,6 +1067,55 @@ class BlockingOptions(RuntimeOptions):
 
 
 @_dataclasses.dataclass(frozen=True, kw_only=True)
+class AuthOptions(EventHandlerOptions):
+    """
+    Options that can be set on an Auth event trigger.
+    Internal use only.
+    """
+
+    tenant_id: str | Expression[str] | Sentinel | None = None
+    """
+    An optional tenant ID to scope the trigger to.
+    If not set, the function triggers on users across all tenants.
+    Set to ``IS_NOT_TENANT`` to only trigger on users in the default
+    project (no tenant).
+    """
+
+    def _endpoint(
+        self,
+        **kwargs,
+    ) -> _manifest.ManifestEndpoint:
+        assert kwargs["event_type"] is not None
+        event_filters: dict[str, str | Expression[str]] = {}
+        # Eventarc does not support empty-string filters to match "no tenant". When
+        # tenant_id is IS_NOT_TENANT (a Sentinel), we omit the Eventarc filter so all
+        # events are delivered and filter out tenant-scoped events at runtime instead.
+        if isinstance(self.tenant_id, _util.Sentinel):
+            if self.tenant_id != IS_NOT_TENANT:
+                raise ValueError(
+                    f"Invalid sentinel for tenant_id: {self.tenant_id.description!r}. "
+                    "Only IS_NOT_TENANT is supported."
+                )
+        elif self.tenant_id is not None:
+            if self.tenant_id == "":
+                raise ValueError(
+                    "AuthOptions: tenant_id cannot be an empty string; "
+                    "use IS_NOT_TENANT to match users without a tenant."
+                )
+            event_filters["tenantid"] = self.tenant_id
+
+        endpoint = super()._endpoint(
+            **kwargs,
+            event_filters=event_filters,
+        )
+        assert endpoint.eventTrigger is not None
+        # Firebase Auth event triggers are global by nature, so Eventarc requires
+        # the trigger region to be "global" even when the Cloud Function is regional.
+        endpoint.eventTrigger["region"] = "global"
+        return endpoint
+
+
+@_dataclasses.dataclass(frozen=True, kw_only=True)
 class FirestoreOptions(RuntimeOptions):
     """
     Options specific to Firestore function types.
@@ -1231,9 +1314,9 @@ def set_global_options(
     min_instances: int | Expression[int] | _util.Sentinel | None = None,
     max_instances: int | Expression[int] | _util.Sentinel | None = None,
     concurrency: int | Expression[int] | _util.Sentinel | None = None,
-    cpu: int | _typing.Literal["gcf_gen1"] | _util.Sentinel = "gcf_gen1",
-    vpc_connector: str | None = None,
-    vpc_connector_egress_settings: VpcEgressSetting | None = None,
+    cpu: int | _typing.Literal["gcf_gen1"] | _util.Sentinel | None = None,
+    vpc_connector: str | Expression[str] | _util.Sentinel | None = None,
+    vpc_connector_egress_settings: VpcEgressSetting | _util.Sentinel | None = None,
     service_account: str | _util.Sentinel | None = None,
     ingress: IngressSetting | _util.Sentinel | None = None,
     labels: dict[str, str] | None = None,

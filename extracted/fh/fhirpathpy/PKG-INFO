@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fhirpathpy
-Version: 2.2.4
+Version: 3.0.1
 Summary: FHIRPath implementation in Python
 Keywords: fhir,fhirpath
 Author-email: "beda.software" <fhirpath@beda.software>
@@ -22,7 +22,7 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
 License-File: LICENSE.md
 Requires-Dist: antlr4-python3-runtime~=4.10
-Requires-Dist: python-dateutil~=2.8
+Requires-Dist: python-dateutil>=2.8,<5
 Requires-Dist: pytest==7.1.1 ; extra == "test"
 Requires-Dist: pyyaml==5.4 ; extra == "test"
 Requires-Dist: pydantic==2.13.1 ; extra == "test"

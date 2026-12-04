@@ -30,6 +30,7 @@ def attach_producer(
     client: Any = None,
     should_sample_hardware: bool | None = None,
     should_capture_logs: bool = True,
+    should_wait_for_server: bool = True,
 ) -> Run:
     """This process's handle on the run, writing samples as ``producer``. A `rank` lease with no
     world size (closure never waits on a slot for it), a terminal status never sent, the lease
@@ -37,7 +38,12 @@ def attach_producer(
     (``probe/run.rank<N>.log``, ``run.<pid>`` with no rank), unless a launcher on this host tees
     it or ``should_capture_logs`` is off (a helper process whose output its launcher already has).
     ``PROBE_MODE=disabled`` gives a handle that records nothing. Raises when there is no run
-    to join; adapters catch it (fail open)."""
+    to join; adapters catch it (fail open). ``should_wait_for_server`` off (N2): the handle is
+    built from the run's id and ``PROBE_RUN_EPOCH`` with no request, so a slow or unreachable
+    server never costs the process its writes (they journal); the lease registers on a thread
+    once the server answers (`wait_for_lease`). It samples no hardware (the handle holds no
+    `env_ref` to extend). A run named by anything but its id, or no ``PROBE_RUN_EPOCH`` (the
+    attempt is the server's to say), still asks the server first."""
     from ..disabled import DisabledRun
     from ...settings.settings import Mode, resolve_mode
 
@@ -55,7 +61,14 @@ def attach_producer(
         from ...client.client import Client
 
         client = Client()
-    handle = _attach_as_rank(client, run_ref)
+    from ...client.ids import _is_uuid
+
+    write_epoch = _read_epoch()
+    if should_wait_for_server or not _is_uuid(run_ref) or write_epoch is None:
+        handle = _attach_as_rank(client, run_ref)
+    else:
+        handle = client.attach_run_without_request(run_ref, write_epoch=write_epoch)
+        should_sample_hardware = False
     from .samples import RunSamples
 
     handle.__dict__["_samples_view"] = RunSamples(handle, producer)
@@ -80,9 +93,13 @@ def _get_log_name() -> str:
     return f"probe/run.rank{launched.rank}.log" if launched is not None else f"probe/run.{os.getpid()}.log"
 
 
-def _attach_as_rank(client: Any, run_ref: str) -> Run:
+def _read_epoch() -> int | None:
     raw_epoch = os.environ.get("PROBE_RUN_EPOCH", "").strip()
-    write_epoch = int(raw_epoch) if raw_epoch.isdigit() else None
+    return int(raw_epoch) if raw_epoch.isdigit() else None
+
+
+def _attach_as_rank(client: Any, run_ref: str) -> Run:
+    write_epoch = _read_epoch()
     handle = client.attach_run(
         run_ref,
         heartbeat=True,
@@ -94,6 +111,16 @@ def _attach_as_rank(client: Any, run_ref: str) -> Run:
     # One producer's ending is not the run's: its close is the lease release, never a status.
     handle._sends_terminal_status = False
     return handle
+
+
+def wait_for_lease(handle: Any, seconds: float) -> bool:
+    """Wait up to ``seconds`` for a no-request handle's lease to register, so its close releases it (`draining`
+    while its outbox delivers); True at once for any other handle. Never raises."""
+    registration = getattr(handle, "_lease_registration", None)
+    if registration is not None:
+        registration.join(seconds)
+        return not registration.is_alive()
+    return True
 
 
 def _get_ending_status() -> str:

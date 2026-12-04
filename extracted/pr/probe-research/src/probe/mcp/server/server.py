@@ -1,4 +1,4 @@
-"""FastMCP registration for the read-only Probe MCP server.
+"""MCP server registration for the read-only Probe MCP server (mcp 1.x or 2.x: `foundation/mcp_sdk`).
 
 Runs two ways from one module:
 
@@ -14,10 +14,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated, Any, Literal
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
-from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult
+from ...foundation.mcp_sdk.mcp_sdk import HttpOptions, ToolError, TransportSecuritySettings
 from pydantic import BeforeValidator, Field
 from ...sdk import errors
 from ...sdk.client import BROWSE_NAME_QUERY_FEATURE, BROWSE_PROJECT_QUERY_FEATURE, KEY_METRICS
@@ -144,6 +142,7 @@ from probe.mcp.server.tool_text import (
     _SM_METRIC_DOC,
     _SM_PASS_DOC,
     _SM_RUN_DOC,
+    _SM_EPOCH_OF_DOC,
     _SM_BRANCH_DOC, _SM_ROLLOUT_DOC, _SM_EPISODE_DOC, _SM_GROUP_BY_DOC, _SM_ORDER_DOC, _SM_RANGE_DOC, _SM_STEP_DOC,
     _SM_SPLIT_DOC, _SM_TEXT_DOC, _SM_TURNS_DOC, _SM_EPISODE_FILTER_DOC, _SM_SEARCH_DOC, _SM_TASK_SEARCH_DOC,
     _SM_MIXED_ONLY_DOC, _SM_SNAPSHOT_DOC, _SM_SORT_DOC, _SM_DIRECTION_DOC, _SM_THEN_BY_DOC,
@@ -173,7 +172,7 @@ def create_server(
     service: ResearchReadService | None = None,
     *,
     transport_security: TransportSecuritySettings | None = None,
-) -> FastMCP:
+) -> _RetiringMCP:
     # An explicit service (tests, or a fixed single-tenant deployment) is used for
     # every call; otherwise each call resolves a service from the caller's token,
     # holding an in-flight lease so LRU eviction can never close the client
@@ -188,14 +187,16 @@ def create_server(
 
     mcp = _RetiringMCP(
         "probe-research-read",
-        transport_security=transport_security,
         instructions=MCP_INSTRUCTIONS,
-        json_response=True,
-        # Sessions would live in one pod's memory: `initialize` lands on pod A and the
-        # next request load-balances to pod B, which 404s "Session not found". Every
-        # tool call here is self-contained (auth per request, no server-side state), so
-        # hold none and let any replica serve any request.
-        stateless_http=True,
+        http=HttpOptions(
+            is_json_response=True,
+            # Sessions would live in one pod's memory: `initialize` lands on pod A and the
+            # next request load-balances to pod B, which 404s "Session not found". Every
+            # tool call here is self-contained (auth per request, no server-side state), so
+            # hold none and let any replica serve any request.
+            is_stateless=True,
+            transport_security=transport_security,
+        ),
     )
 
     _register_browse_and_search(mcp, svc)
@@ -920,6 +921,7 @@ def _register_episodes(mcp, svc):
         view: Annotated[EpisodesView, Field(description=_SM_VIEW_DOC)],
         run: Annotated[_SampleText, Field(description=_SM_RUN_DOC)] = "",
         episode: Annotated[_EpisodeKey, Field(description=_SM_EPISODE_DOC)] = "",
+        epoch_of: Annotated[_SampleText, Field(description=_SM_EPOCH_OF_DOC)] = "",
         branch: Annotated[_SampleText, Field(description=_SM_BRANCH_DOC)] = "",
         rollout: Annotated[_SampleText, Field(description=_SM_ROLLOUT_DOC)] = "",
         task: Annotated[_TaskKey, Field(description=_SM_TASK_DOC)] = "",
@@ -958,7 +960,7 @@ def _register_episodes(mcp, svc):
         cursor: Annotated[str | None, Field(description=_RESP_CURSOR_DOC)] = None,
     ) -> dict:
         query = EpisodesQuery(
-            run=run, episode=episode, branch=branch, rollout=rollout, task=task, step=step, result=result,
+            run=run, episode=episode, epoch_of=epoch_of, branch=branch, rollout=rollout, task=task, step=step, result=result,
             reward=reward, split=split, group_by=group_by, order=order, start=start, end=end, turns=turns, text=text,
             where=list(where or ()), include=list(include or ()), grep=grep, by=list(by or ()), at=list(at or ()),
             measure=list(measure or ()), pass_rule=pass_rule, metric=metric, mode=mode, state=list(state or ()),

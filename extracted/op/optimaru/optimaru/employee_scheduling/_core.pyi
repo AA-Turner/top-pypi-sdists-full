@@ -334,6 +334,16 @@ def constraint_costs(
     other. Feed the result to ``optimaru.employee_scheduling.constraints.score`` with the
     same list to re-price it."""
 
+def recommend_placements(
+    schedule: EmployeeSchedule, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The best `top` places for a shift id, best first (optimaru._placements): "value" (an employee
+    name), "score", "score_change" and "constraints". Read-only."""
+
+def explain_placements(schedule: EmployeeSchedule, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Per placed one, the score with the entity moved to its best other value ("alternative"), by
+    constraint; per unplaced one, its best place and "blocked_by". Read-only."""
+
 class ConstraintInfo(NamedTuple):
     """One constraint-catalog row, read off the C++ default and catalog assemblies."""
 
@@ -350,7 +360,11 @@ def constraint_info() -> list[ConstraintInfo]:
     ``get_constraints()`` order), then the opt-in constraints
     (``default_enabled=False``; unit constraints before global ones). Every
     default weight is 1; ``desired_day_cost`` / ``desired_shift_cost`` are
-    rewards (``reward=True``, ``level_flippable=False``)."""
+    rewards (``reward=True``, ``level_flippable=False``).
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in
+    list_constraints()), which a pick takes with a reference plan:
+    DisruptionCost(reference=...)."""
 
 class SolverConfig:
     """The solver settings, by stage of the solve: ``construction``, ``stop``, ``perturbation``, ``strategies``, ``custom_moves``, ``moves``, ``selection``, ``acceptance``, ``ruin_recreate``, ``run``.

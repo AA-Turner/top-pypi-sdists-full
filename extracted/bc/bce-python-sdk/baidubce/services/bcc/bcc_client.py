@@ -103,7 +103,8 @@ class BccClient(bce_base_client.BceBaseClient):
                         security_group_ids=None, enterprise_security_group_ids=None, ehc_cluster_id=None,
                         kunlunCard=None, isomerismCard=None, file_systems=None, user_data=None, is_open_hosteye=False,
                         deletion_protection=None, res_group_id=None,
-                        client_token=None, config=None, card_count=1, isomerism_card=None, is_keep_image_login=None):
+                        client_token=None, config=None, card_count=1, isomerism_card=None, is_keep_image_login=None,
+                        elasticity_assurance_match_criteria=None):
         """
         Create a bcc Instance with the specified options.
         You must fill the field of clientToken,which is especially for keeping idempotent.
@@ -360,6 +361,13 @@ class BccClient(bce_base_client.BceBaseClient):
             The optional parameter to specify the resGroupId of the instance
         :type res_group_id: string
 
+        :param elasticity_assurance_match_criteria:
+            The optional parameter to specify how the instance consumes the elasticity
+            assurance capacity. The allowed values are None (do not use any elasticity
+            assurance, which is the default) and Open (prefer the open private pool and
+            fall back to the public resource pool when it is exhausted).
+        :type elasticity_assurance_match_criteria: string
+
         :return:
         :rtype baidubce.bce_response.BceResponse
         """
@@ -481,6 +489,8 @@ class BccClient(bce_base_client.BceBaseClient):
             body['internalIps'] = internal_ips
         if res_group_id is not None:
             body['resGroupId'] = res_group_id
+        if elasticity_assurance_match_criteria is not None:
+            body['elasticityAssuranceMatchCriteria'] = elasticity_assurance_match_criteria
         body['cdsAutoRenew'] = cds_auto_renew
 
         return self._send_request(http_methods.POST, path, json.dumps(body),
@@ -2214,7 +2224,7 @@ class BccClient(bce_base_client.BceBaseClient):
                                        description=None, renew_time_unit=None, renew_time=None,
                                        cluster_id=None, relation_tag=False,
                                        tags=None, auto_snapshot_policy=None,
-                                       config=None, charge_type=None):
+                                       config=None, charge_type=None, cds_size_in_gb=None):
         """
         Create a volume with the specified options.
         You can use this method to create a new empty volume by specified options
@@ -2344,6 +2354,8 @@ class BccClient(bce_base_client.BceBaseClient):
             body['instanceId'] = instance_id
         if charge_type is not None:
             body['chargeType'] = charge_type
+        if cds_size_in_gb is not None:
+            body['cdsSizeInGB'] = cds_size_in_gb
         return self._send_request(http_methods.POST, path, json.dumps(body),
                                   params=params, config=config)
 
@@ -4332,7 +4344,8 @@ class BccClient(bce_base_client.BceBaseClient):
                                 hosteye_type=None, res_group_id=None, enable_ht=None, data_partition_type=None,
                                 root_partition_type=None, file_systems=None, disable_root_disk_serial=None,
                                 internal_ips=None, network_purchase_type=None, is_keep_image_login=None,
-                                reserved_instance=None, is_eip_auto_related_delete=None, enable_delete_protection=None):
+                                reserved_instance=None, is_eip_auto_related_delete=None, enable_delete_protection=None,
+                                elasticity_assurance_match_criteria=None):
         """
         Create a bcc Instance with the specified options.
         You must fill the field of clientToken,which is especially for keeping idempotent.
@@ -4604,6 +4617,13 @@ class BccClient(bce_base_client.BceBaseClient):
             The optional parameter to specify whether to enable delete protection.
         :type enable_delete_protection: boolean
 
+        :param elasticity_assurance_match_criteria:
+            The optional parameter to specify how the instance consumes the elasticity
+            assurance capacity. The allowed values are None (do not use any elasticity
+            assurance, which is the default) and Open (prefer the open private pool and
+            fall back to the public resource pool when it is exhausted).
+        :type elasticity_assurance_match_criteria: string
+
         :return:
         :rtype baidubce.bce_response.BceResponse
         """
@@ -4733,6 +4753,8 @@ class BccClient(bce_base_client.BceBaseClient):
             body['reservedInstance'] = reserved_instance
         if enable_delete_protection is not None:
             body['enableDeleteProtection'] = enable_delete_protection
+        if elasticity_assurance_match_criteria is not None:
+            body['elasticityAssuranceMatchCriteria'] = elasticity_assurance_match_criteria
         return self._send_request(http_methods.POST, path, json.dumps(body),
                                   params=params, config=config)
 
@@ -8395,6 +8417,257 @@ class BccClient(bce_base_client.BceBaseClient):
         if purchase_num is not None:
             body['purchaseNum'] = purchase_num
 
+        return self._send_request(http_methods.POST, path, json.dumps(body),
+                                  params=params, config=config)
+
+    @required(zone_name=(bytes, str),  # ***Unicode***
+              spec=(bytes, str),  # ***Unicode***
+              capacity=int,
+              period=int)
+    def create_elasticity_assurance(self, zone_name, spec, capacity, period,
+                                    elasticity_assurance_name=None, tags=None,
+                                    auto_renew=None, client_token=None, config=None):
+        """
+        Creating an elasticity assurance which locks the specified capacity of the
+        given instance specification in one availability zone.
+
+        Attention: only postpaid instances are supported, and the assurance itself
+        is prepaid and takes effect immediately (the creation time is the effective
+        time). A capacity of n is essentially n reserved instances of the same spec.
+
+        :param zone_name:
+            The logical availability zone. A single assurance only covers one zone.
+        :type zone_name: string
+
+        :param spec:
+            The instance specification to be assured, e.g. bcc.g5.c4m16.
+        :type spec: string
+
+        :param capacity:
+            The assured capacity in number of instances, from 1 to 100.
+        :type capacity: int
+
+        :param period:
+            The purchase duration in months. Allowed values are 1-9, 12, 24, 36, 48, 60.
+        :type period: int
+
+        :param elasticity_assurance_name:
+            The optional name of the elasticity assurance. It supports letters, digits,
+            Chinese characters and the -_/. special characters, must start with a Chinese
+            character or a letter, and the length is 1-65.
+        :type elasticity_assurance_name: string
+
+        :param tags:
+            The optional list of tag to be bonded.
+        :type tags: list<bcc_model.TagModel>
+
+        :param auto_renew:
+            The optional parameter to enable or disable automatic renewal.
+        :type auto_renew: bool
+
+        :param client_token:
+            An optional ASCII string whose length is less than 64.
+            The request will be idempotent if client token is provided.
+        :type client_token: string
+
+        :return:
+            The response body contains requestId(string), orderId(string) and
+            elasticityAssuranceIds(list<string>).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        path = b'/instance/elasticityAssurance/create'
+        params = {}
+        if client_token is not None:
+            params['clientToken'] = client_token
+        body = {
+            'zoneName': zone_name,
+            'spec': spec,
+            'capacity': capacity,
+            'period': period
+        }
+        if elasticity_assurance_name is not None:
+            body['elasticityAssuranceName'] = elasticity_assurance_name
+        if tags is not None:
+            tag_list = [tag if isinstance(tag, dict) else tag.__dict__ for tag in tags]
+            body['tags'] = tag_list
+        if auto_renew is not None:
+            body['autoRenew'] = auto_renew
+        return self._send_request(http_methods.POST, path, json.dumps(body),
+                                  params=params, config=config)
+
+    def list_elasticity_assurances(self, elasticity_assurance_ids=None,
+                                   elasticity_assurance_name=None, spec=None,
+                                   status=None, zone_name=None, marker=None,
+                                   max_keys=None, config=None):
+        """
+        Listing the elasticity assurances owned by the authenticated user.
+        All the parameters, including marker and maxKeys, are carried by the JSON
+        request body instead of the query string.
+
+        :param elasticity_assurance_ids:
+            The optional list of the elasticity assurance id used for exact matching,
+            at most 100 ids.
+        :type elasticity_assurance_ids: list<string>
+
+        :param elasticity_assurance_name:
+            The optional elasticity assurance name used for left-prefix matching.
+        :type elasticity_assurance_name: string
+
+        :param spec:
+            The optional instance specification used for left-prefix matching.
+        :type spec: string
+
+        :param status:
+            The optional list of status used to filter the result.
+            Allowed values are CREATING, ACTIVE and EXPIRED.
+        :type status: list<string>
+
+        :param zone_name:
+            The optional logical availability zone used to filter the result.
+        :type zone_name: string
+
+        :param marker:
+            The optional parameter marker specified in the original request to specify
+            where in the results to begin listing.
+        :type marker: string
+
+        :param max_keys:
+            The optional parameter to specify the max number of list result to return,
+            the maximum value is 1000.
+        :type max_keys: int
+
+        :return:
+            The response body contains requestId(string), isTruncated(bool),
+            nextMarker(string), maxKeys(int) and elasticityAssurances(list).
+            Every item of elasticityAssurances contains elasticityAssuranceId,
+            elasticityAssuranceName, spec, status, zoneName, capacity,
+            usedCapacity, availableCapacity, createTime, expireTime, autoRenew,
+            autoRenewPeriod, tags and the currently bound instances.
+        :rtype baidubce.bce_response.BceResponse
+        """
+        path = b'/instance/elasticityAssurance/list'
+        body = {}
+        if elasticity_assurance_ids is not None:
+            body['elasticityAssuranceIds'] = elasticity_assurance_ids
+        if elasticity_assurance_name is not None:
+            body['elasticityAssuranceName'] = elasticity_assurance_name
+        if spec is not None:
+            body['spec'] = spec
+        if status is not None:
+            body['status'] = status
+        if zone_name is not None:
+            body['zoneName'] = zone_name
+        if marker is not None:
+            body['marker'] = marker
+        if max_keys is not None:
+            body['maxKeys'] = max_keys
+        return self._send_request(http_methods.POST, path, json.dumps(body), config=config)
+
+    @required(elasticity_assurance_ids=list)
+    def release_elasticity_assurance(self, elasticity_assurance_ids, client_token=None, config=None):
+        """
+        Releasing (unsubscribing) the specified elasticity assurances. The refund is
+        calculated by the remaining period, and the unused reserved instances inside
+        the pool are released as well.
+
+        :param elasticity_assurance_ids:
+            The list of the elasticity assurance id which will be released,
+            at most 100 ids.
+        :type elasticity_assurance_ids: list<string>
+
+        :param client_token:
+            An optional ASCII string whose length is less than 64.
+            The request will be idempotent if client token is provided.
+        :type client_token: string
+
+        :return:
+        :rtype baidubce.bce_response.BceResponse
+        """
+        path = b'/instance/elasticityAssurance/delete'
+        params = {}
+        if client_token is not None:
+            params['clientToken'] = client_token
+        body = {
+            'elasticityAssuranceIds': elasticity_assurance_ids
+        }
+        return self._send_request(http_methods.POST, path, json.dumps(body),
+                                  params=params, config=config)
+
+    @required(elasticity_assurance_ids=list, period=int)
+    def renew_elasticity_assurances(self, elasticity_assurance_ids, period, client_token=None, config=None):
+        """
+        Renewing the specified elasticity assurances.
+
+        :param elasticity_assurance_ids:
+            The list of the elasticity assurance id which will be renewed,
+            at most 100 ids.
+        :type elasticity_assurance_ids: list<string>
+
+        :param period:
+            The renew duration in months. Allowed values are 1-9, 12, 24, 36, 48, 60.
+        :type period: int
+
+        :param client_token:
+            An optional ASCII string whose length is less than 64.
+            The request will be idempotent if client token is provided.
+        :type client_token: string
+
+        :return:
+            The response body contains requestId(string), orderId(string) and
+            elasticityAssuranceIds(list<string>).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        path = b'/instance/elasticityAssurance/renew'
+        params = {}
+        if client_token is not None:
+            params['clientToken'] = client_token
+        body = {
+            'elasticityAssuranceIds': elasticity_assurance_ids,
+            'period': period
+        }
+        return self._send_request(http_methods.POST, path, json.dumps(body),
+                                  params=params, config=config)
+
+    @required(elasticity_assurance_ids=list, auto_renew=bool)
+    def modify_elasticity_assurance_auto_renew(self, elasticity_assurance_ids, auto_renew,
+                                               auto_renew_period=None, client_token=None, config=None):
+        """
+        Modifying the auto renew attribute of the specified elasticity assurances.
+
+        :param elasticity_assurance_ids:
+            The list of the elasticity assurance id which will be modified,
+            at most 100 ids.
+        :type elasticity_assurance_ids: list<string>
+
+        :param auto_renew:
+            True to enable or modify the automatic renewal, false to cancel it.
+        :type auto_renew: bool
+
+        :param auto_renew_period:
+            The auto renew duration in months. It is required when auto_renew is True,
+            allowed values are 1-9, 12, 24, 36, 48, 60. It is ignored when auto_renew
+            is False.
+        :type auto_renew_period: int
+
+        :param client_token:
+            An optional ASCII string whose length is less than 64.
+            The request will be idempotent if client token is provided.
+        :type client_token: string
+
+        :return:
+            The response body contains requestId(string).
+        :rtype baidubce.bce_response.BceResponse
+        """
+        path = b'/instance/elasticityAssurance/modifyAutoRenew'
+        params = {}
+        if client_token is not None:
+            params['clientToken'] = client_token
+        body = {
+            'elasticityAssuranceIds': elasticity_assurance_ids,
+            'autoRenew': auto_renew
+        }
+        if auto_renew_period is not None:
+            body['autoRenewPeriod'] = auto_renew_period
         return self._send_request(http_methods.POST, path, json.dumps(body),
                                   params=params, config=config)
 

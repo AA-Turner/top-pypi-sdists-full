@@ -9,8 +9,8 @@ pub use compaction::{
 pub use metrics::{MetricKind, MetricSeriesSnapshot, MetricSnapshot};
 pub use request_trace::{
     FileFormat, HashBytes, RequestFeatures, RequestMetricsFactory, RequestMetricsRequest,
-    RequestMetricsSnapshot, RequestMetricsTotalsSnapshot, RoutedWorkers, ServiceTier,
-    hash_b10_request_id,
+    RequestMetricsSnapshot, RequestMetricsTotalsSnapshot, RequestOptions, RoutedWorkers,
+    ServiceTier, hash_b10_request_id,
 };
 
 #[doc(hidden)]

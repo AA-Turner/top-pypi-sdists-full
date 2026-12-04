@@ -13,7 +13,17 @@ import re
 
 from dreamscale_core import verne_v05_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, Session, cmd
+from dreamscale.deploy_bases import (
+    Adapter,
+    Base,
+    CheckpointImport,
+    DeployBase,
+    ExportedBase,
+    Presentation,
+    Session,
+    cmd,
+    deployment_command,
+)
 from dreamscale.deploy_bases.preset import PresetUnits
 
 NAME = "verne-v05-base"
@@ -127,25 +137,36 @@ def runner(embodiment, checkpoint_id, row, model):
     )
 
 
-def run_command(deployment: dict) -> str:
-    """How to run a deployment: `dreamscale run yam` for the YAM preset, its poses in YAM's
-    frame, else Python."""
-    spec = deployment.get("embodiment") or {}
+def _run_robot(spec: dict) -> str | None:
     if spec.get("preset") == C.PRESET and spec.get("ee_frame") in (None, _YAM_POSE_FRAME):
-        return f"dreamscale run {_YAM} --deployment {deployment['id']}"
-    return f'dreamscale.connect("{NAME}", deployment="{deployment["id"]}")'
+        return _YAM
+    return None
+
+
+run_command = deployment_command(_run_robot, python_model=NAME)
 
 
 BASE = DeployBase(
-    family="verne_v05", name=NAME, label="Verne V0.5", cli=CLI,
-    session=Session(
-        exported=EXPORTED, runner=runner, run_command=run_command,
-        # The bimanual YAM preset's absolute tool poses, turned into joint targets.
-        robots=(_YAM,), robot_adapters={_YAM: "dreamscale.hardware.verne_v05_yam"},
-        # Verne's own RoboTwin and LIBERO checkpoints as catalog models on Dreamscale Labs'
-        # deployments: a session carries its deployment's block (its robot's cameras and arms).
-        catalog_exports={C.VERNE_V05_ROBOTWIN_MODEL: EXPORTED,
-                         C.VERNE_V05_LIBERO_MODEL: EXPORTED},
+    family="verne_v05",
+    name=NAME,
+    label="Verne V0.5",
+    cli=CLI,
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=UNITS.robot_line,
+            found_lines=UNITS.detect_lines,
+        ),
+        runtime=Session(
+            exported=EXPORTED, runner=runner, run_command=run_command,
+            # The bimanual YAM preset's absolute tool poses, turned into joint targets.
+            robots=(_YAM,), robot_adapters={_YAM: "dreamscale.hardware.verne_v05_yam"},
+            # Verne's own RoboTwin and LIBERO checkpoints as catalog models on Dreamscale Labs'
+            # deployments: a session carries its deployment's block (its robot's cameras and arms).
+            catalog_exports={C.VERNE_V05_ROBOTWIN_MODEL: EXPORTED,
+                             C.VERNE_V05_LIBERO_MODEL: EXPORTED},
+        ),
+        checkpoint=CheckpointImport(UNITS.run_add, UNITS.create_options),
+        official=UNITS.create_official,
+        legacy_trained_rtc=True,
     ),
-    **UNITS.sections(),
 )

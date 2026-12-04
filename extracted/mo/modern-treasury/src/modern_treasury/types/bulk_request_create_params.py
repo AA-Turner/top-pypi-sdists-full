@@ -77,14 +77,7 @@ class BulkRequestCreateParams(TypedDict, total=False):
     """One of create, or update."""
 
     resource_type: Required[
-        Literal[
-            "payment_order",
-            "ledger_account",
-            "ledger_transaction",
-            "expected_payment",
-            "transaction",
-            "transaction_line_item",
-        ]
+        Literal["payment_order", "ledger_account", "ledger_transaction", "expected_payment", "transaction"]
     ]
     """One of payment_order, expected_payment, or ledger_transaction."""
 
@@ -210,7 +203,6 @@ class ResourcePaymentOrderAsyncCreateRequestReceivingAccountAccountDetail(TypedD
         "id_number",
         "nz_number",
         "other",
-        "pan",
         "polygon_address",
         "sg_number",
         "solana_address",
@@ -456,6 +448,14 @@ class ResourcePaymentOrderAsyncCreateRequest(TypedDict, total=False):
 
     Defaults to the current business day or the next business day if the current day
     is a bank holiday or weekend. Format: yyyy-mm-dd.
+    """
+
+    end_to_end_id: Optional[str]
+    """A unique identifier passed through to the receiving bank.
+
+    Only supported for `ach` (maximum 15 characters) and `wire` (maximum 35
+    characters). If not provided, Modern Treasury generates one. Some banks may
+    truncate this value or use their own identifier instead.
     """
 
     expires_at: Annotated[Union[str, datetime, None], PropertyInfo(format="iso8601")]
@@ -1028,7 +1028,6 @@ class ResourcePaymentOrderUpdateRequestWithIDReceivingAccountAccountDetail(Typed
         "id_number",
         "nz_number",
         "other",
-        "pan",
         "polygon_address",
         "sg_number",
         "solana_address",
@@ -1234,6 +1233,14 @@ class ResourcePaymentOrderUpdateRequestWithID(TypedDict, total=False):
 
     Defaults to the current business day or the next business day if the current day
     is a bank holiday or weekend. Format: yyyy-mm-dd.
+    """
+
+    end_to_end_id: Optional[str]
+    """A unique identifier passed through to the receiving bank.
+
+    Only supported for `ach` (maximum 15 characters) and `wire` (maximum 35
+    characters). If not provided, Modern Treasury generates one. Some banks may
+    truncate this value or use their own identifier instead.
     """
 
     expires_at: Annotated[Union[str, datetime, None], PropertyInfo(format="iso8601")]

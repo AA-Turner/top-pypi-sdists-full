@@ -683,6 +683,7 @@ class SessionResource(SyncAPIResource):
         | None
         | Omit = omit,
         experimental: session_patch_params.Experimental | None | Omit = omit,
+        expected_config_version: int | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -706,6 +707,7 @@ class SessionResource(SyncAPIResource):
                 "execute": execute,
                 "hooks": hooks,
                 "experimental": experimental,
+                "expected_config_version": expected_config_version,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -1624,6 +1626,7 @@ class AsyncSessionResource(AsyncAPIResource):
         | None
         | Omit = omit,
         experimental: session_patch_params.Experimental | None | Omit = omit,
+        expected_config_version: int | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -1647,6 +1650,7 @@ class AsyncSessionResource(AsyncAPIResource):
                 "execute": execute,
                 "hooks": hooks,
                 "experimental": experimental,
+                "expected_config_version": expected_config_version,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -2555,6 +2559,7 @@ class SessionResourceWithRawResponse:
         | None
         | Omit = omit,
         experimental: session_patch_params.Experimental | None | Omit = omit,
+        expected_config_version: int | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -2578,6 +2583,7 @@ class SessionResourceWithRawResponse:
                 "execute": execute,
                 "hooks": hooks,
                 "experimental": experimental,
+                "expected_config_version": expected_config_version,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -3486,6 +3492,7 @@ class AsyncSessionResourceWithRawResponse:
         | None
         | Omit = omit,
         experimental: session_patch_params.Experimental | None | Omit = omit,
+        expected_config_version: int | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -3509,6 +3516,7 @@ class AsyncSessionResourceWithRawResponse:
                 "execute": execute,
                 "hooks": hooks,
                 "experimental": experimental,
+                "expected_config_version": expected_config_version,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -4441,6 +4449,7 @@ class SessionResourceWithStreamingResponse:
         | None
         | Omit = omit,
         experimental: session_patch_params.Experimental | None | Omit = omit,
+        expected_config_version: int | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -4464,6 +4473,7 @@ class SessionResourceWithStreamingResponse:
                 "execute": execute,
                 "hooks": hooks,
                 "experimental": experimental,
+                "expected_config_version": expected_config_version,
             }
         )
         body_data = merge_body(body, body_fields)
@@ -5411,6 +5421,7 @@ class AsyncSessionResourceWithStreamingResponse:
         | None
         | Omit = omit,
         experimental: session_patch_params.Experimental | None | Omit = omit,
+        expected_config_version: int | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
@@ -5434,6 +5445,7 @@ class AsyncSessionResourceWithStreamingResponse:
                 "execute": execute,
                 "hooks": hooks,
                 "experimental": experimental,
+                "expected_config_version": expected_config_version,
             }
         )
         body_data = merge_body(body, body_fields)

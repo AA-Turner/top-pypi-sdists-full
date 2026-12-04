@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
 from probe.generated.pins import MAX_METRIC_KIND_CHARS, PinAnchorKind, PinKind, PinMetricKind
 
@@ -100,6 +101,27 @@ class ParallelView(PinnedView):
 
 
 @dataclass(frozen=True)
+class RunPinView(PinnedView):
+    """A run linked from its owning project's Pinned area."""
+
+    run_id: str
+
+    def __post_init__(self) -> None:
+        try:
+            run_id = str(UUID(str(self.run_id).strip().removeprefix("id:")))
+        except ValueError:
+            raise ValueError("--run needs a run UUID (id:<uuid> also works)") from None
+        object.__setattr__(self, "run_id", run_id)
+
+    def build_ref(self, client: Any, scope: PinScope) -> dict[str, Any]:
+        if scope.anchor_kind is PinAnchorKind.RUN:
+            raise errors.ValidationError("a run pin goes on its project; use the project as the destination")
+        if not client.supports_feature("project_run_pins"):
+            raise CapabilityUnavailable("project_run_pins", "This Probe server does not accept project run pins yet.")
+        return {"kind": PinKind.RUN.value, "run_id": self.run_id}
+
+
+@dataclass(frozen=True)
 class Pin:
     """One pin as the server keeps it (`PinOut`): the view's ref and where it lives, oldest first. A
     pane pin also names its pane's slug."""
@@ -114,6 +136,7 @@ class Pin:
     position: int
     created_at: str
     pane_slug: str | None = None
+    run: Mapping[str, Any] | None = field(default=None, hash=False)
 
     @classmethod
     def from_answer(cls, answer: Mapping[str, Any]) -> Pin:
@@ -124,7 +147,7 @@ class Pin:
             ref=dict(answer.get("ref") or {}), ref_key=str(answer.get("ref_key") or ""),
             anchor_kind=str(anchor.get("kind") or ""), anchor_id=str(anchor.get("id") or ""),
             position=int(answer.get("position") or 0), created_at=str(answer.get("created_at") or ""),
-            pane_slug=answer.get("pane_slug"),
+            pane_slug=answer.get("pane_slug"), run=answer.get("run"),
         )
 
     def get_page(self) -> tuple[str, str]:
@@ -139,6 +162,7 @@ class Pin:
             "id": self.id, "project_id": self.project_id, "kind": self.kind, "ref": dict(self.ref),
             "ref_key": self.ref_key, "anchor": {"kind": self.anchor_kind, "id": self.anchor_id},
             "pane_slug": self.pane_slug, "position": self.position, "created_at": self.created_at,
+            **({"run": dict(self.run)} if self.run is not None else {}),
         }
 
 
@@ -151,17 +175,17 @@ class PinsMixin:
     # experiments or runs is pinned there with that experiment or run as its
     # anchor (a run's pins show on the run's page, not the project's). `scope` is
     # a project or experiment slug, or a project's, experiment's or run's uuid
-    # (`id:<uuid>` too). Pin only when the researcher asks: pins sit at the top of
+    # (`id:<uuid>` too). Pin rarely, never from a script: pins sit at the top of
     # the page for everyone.
 
     def add_pin(self, scope: str, view: PinnedView) -> Pin:
         """``POST /v1/projects/{P}/pins``: pin ``view`` (a ``PaneView``, ``ChartView``,
-        ``KeyMetricsView`` or ``ParallelView``) of ``scope`` to its project. Pinning a view again
+        ``KeyMetricsView``, ``ParallelView`` or ``RunPinView``) of ``scope`` to its project. Pinning a view again
         returns its existing pin. ``ValidationError``: 422 ``pins_full`` at the cap (24),
         ``unknown_metric`` for a chart no run there draws; ``NotFoundError`` for a pane, project or
         experiment that isn't there."""
         if not isinstance(view, PinnedView):
-            raise TypeError("pin a PaneView, ChartView, KeyMetricsView or ParallelView")
+            raise TypeError("pin a PaneView, ChartView, KeyMetricsView, ParallelView or RunPinView")
         self._require_pins()
         found = self._resolve_pin_scope(scope)
         ref = view.build_ref(self, found)

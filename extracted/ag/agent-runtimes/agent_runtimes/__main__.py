@@ -19,7 +19,7 @@ Usage:
     agent runtimes ls --local --host 0.0.0.0 --port 8080
 
     # List the agent specs of the catalogue
-    agent specs ls
+    agent agentspecs ls
 
 For programmatic usage, import from agent_runtimes.commands:
     from agent_runtimes.commands import serve_server, list_agents_from_server
@@ -250,9 +250,9 @@ def main_callback(
     ),
     agentspec_id: str | None = typer.Option(
         None,
-        "--agentspec-id",
+        "--agentspec",
         "-a",
-        help="Agent spec ID to use when defaulting to chat mode.",
+        help="The agentspec to start, by its id; your default agentspec when omitted (`agent agentspecs get-default`).",
     ),
     port: int | None = typer.Option(
         None,
@@ -260,17 +260,15 @@ def main_callback(
         "-p",
         help="Port for chat runtime server when defaulting to chat mode.",
     ),
-    banner: bool = typer.Option(
+    matrix: bool = typer.Option(
         False,
-        "--banner",
-        "-b",
-        help="Show chat banner when defaulting to chat mode.",
+        "--matrix",
+        help="Play the Matrix rain under the welcome panel.",
     ),
-    banner_all: bool = typer.Option(
+    gif: bool = typer.Option(
         False,
-        "--banner-all",
-        "-B",
-        help="Show full chat banner animations when defaulting to chat mode.",
+        "--gif",
+        help="Play the black hole animation under the welcome panel.",
     ),
     debug: bool = typer.Option(
         False,
@@ -280,7 +278,6 @@ def main_callback(
     ),
     codemode_disabled: bool = typer.Option(
         False,
-        "--codemode-disabled",
         "--no-codemode",
         help="Disable codemode when defaulting to chat mode.",
     ),
@@ -301,8 +298,8 @@ def main_callback(
         help=(
             "Run the agent on Datalayer, in a cloud runtime billed by the second "
             "(chat mode), what `agent` does unless --local: the agent is your "
-            "default agentspec (`agent specs default`) unless -a names another. "
-            "Needs `datalayer signin` or DATALAYER_API_KEY."
+            "default agentspec (`agent agentspecs get-default`) unless -a names another. "
+            "Needs `datalayer sign in` or DATALAYER_API_KEY."
         ),
     ),
     runtime: str | None = typer.Option(
@@ -330,7 +327,7 @@ def main_callback(
     ),
     environment: str | None = typer.Option(
         None,
-        "--environment",
+        "--env",
         "-e",
         help=(
             "The Datalayer environment of a new cloud runtime, without asking "
@@ -350,12 +347,12 @@ def main_callback(
     ),
     without_mcp_servers: bool = typer.Option(
         False,
-        "--without-mcp-servers",
+        "--no-mcp-servers",
         help="Configure the cloud agent with none of its MCP servers (with --cloud and --prompt).",
     ),
     without_skills: list[str] | None = typer.Option(
         None,
-        "--without-skill",
+        "--no-skills",
         help="Leave this skill of the agent out, by id; repeat for each (with --cloud and --prompt).",
     ),
     prompts: list[str] | None = typer.Option(
@@ -440,7 +437,7 @@ def main_callback(
         if not resolved_token:
             raise typer.BadParameter(
                 "Cannot resolve --billing-entity-handle without authentication. "
-                "Pass --api-key, set DATALAYER_API_KEY, or run `datalayer signin` first."
+                "Pass --api-key, set DATALAYER_API_KEY, or run `datalayer sign in` first."
             )
 
         resolved_from_handle = _lookup_billing_entity_uid_by_handle(
@@ -479,13 +476,13 @@ def main_callback(
         if eggs:
             chat_args.append("--eggs")
         if agentspec_id:
-            chat_args.extend(["--agentspec-id", agentspec_id])
+            chat_args.extend(["--agentspec", agentspec_id])
         if port is not None:
             chat_args.extend(["--port", str(port)])
-        if banner:
-            chat_args.append("--banner")
-        if banner_all:
-            chat_args.append("--banner-all")
+        if matrix:
+            chat_args.append("--matrix")
+        if gif:
+            chat_args.append("--gif")
         if debug:
             chat_args.append("--debug")
         if codemode_disabled:
@@ -504,7 +501,7 @@ def main_callback(
         if resume is not None:
             chat_args.extend(["--resume", resume])
         if environment:
-            chat_args.extend(["--environment", environment])
+            chat_args.extend(["--env", environment])
         if minutes is not None:
             chat_args.extend(["--minutes", str(minutes)])
         if keep:
@@ -512,9 +509,9 @@ def main_callback(
         # Declared here and handed on: an option the group does not know is
         # read as the name of a command.
         if without_mcp_servers:
-            chat_args.append("--without-mcp-servers")
+            chat_args.append("--no-mcp-servers")
         for skill in without_skills or []:
-            chat_args.extend(["--without-skill", skill])
+            chat_args.extend(["--no-skills", skill])
         for prompt in prompts or []:
             chat_args.extend(["--prompt", prompt])
         if harness:
@@ -659,14 +656,14 @@ def serve(
             metavar="[local:|cloud:]SPEC",
             help="Where, and which agentspec: local:<spec> on this machine, local: "
             "with no agent, cloud:<spec> on Datalayer; a spec alone is cloud:<spec>, "
-            "nothing is cloud: with your default agentspec (`agent specs default`).",
+            "nothing is cloud: with your default agentspec (`agent agentspecs get-default`).",
             show_default=False,
         ),
     ] = None,
     environment: Annotated[
         Optional[str],
         typer.Option(
-            "--environment",
+            "--env",
             help="cloud: the Datalayer environment of the runtime "
             "(default: the first that can launch an agent, ai-agents-env).",
         ),
@@ -903,11 +900,11 @@ def serve(
     Serve an agent: on this machine (local:) or on Datalayer (cloud:).
 
     local:<spec> starts the agent-runtimes server here hosting that
-    agentspec, local: alone hosts no agent; every option but --environment
+    agentspec, local: alone hosts no agent; every option but --env
     and --minutes is for local:. cloud:<spec> launches a runtime on Datalayer
     with that agentspec, keeps it and says its address; a spec with no
     prefix is cloud:<spec>, and `agent serve` alone serves your default
-    agentspec (`agent specs default`) on Datalayer.
+    agentspec (`agent agentspecs get-default`) on Datalayer.
 
     Examples:
 

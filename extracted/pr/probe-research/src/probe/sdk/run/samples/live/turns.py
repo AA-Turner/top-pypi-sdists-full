@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .....generated.samples import MAX_LIVE_TURN_BYTES
-from ..wire import cut_tail, replace_nul_text
+from ..wire import cut_tail, to_storable_text
 
 #: One call's turns at most, in bytes of content: a watch's first snapshot keeps its newest turns.
 MAX_SNAPSHOT_BYTES = 1024 * 1024
@@ -82,7 +82,7 @@ class WatchedTurns:
         return kept
 
     def _make_item(self, key: str, turn: Mapping[str, Any]) -> dict:
-        text = cut_tail(replace_nul_text(to_text(turn.get("content"))), _PRE_SCRUB_BYTES)[0]
+        text = cut_tail(to_storable_text(to_text(turn.get("content"))), _PRE_SCRUB_BYTES)[0]
         item: dict[str, Any] = {
             "attempt_key": key,
             "at": _to_iso(turn.get("at")),

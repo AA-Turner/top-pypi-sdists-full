@@ -1,7 +1,7 @@
 Metadata-Version: 2.5
 Name: python-lokalise-api
-Version: 5.0.0
-Summary: Official Python interface for the Lokalise API v2
+Version: 6.0.0
+Summary: Official Python client for the Lokalise Expert and Vantage APIs
 Project-URL: Homepage, https://python-lokalise-api.readthedocs.io/
 Project-URL: Repository, https://github.com/lokalise/python-lokalise-api
 Project-URL: Issues, https://github.com/lokalise/python-lokalise-api/issues
@@ -9,7 +9,7 @@ Project-URL: Documentation, https://python-lokalise-api.readthedocs.io/
 Author-email: Ilya Krukowski <elskruk@proton.me>
 License-Expression: BSD-3-Clause
 License-File: LICENSE
-Keywords: api,client,lokalise
+Keywords: api,client,localization,lokalise,sdk,translation,vantage
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: OS Independent
@@ -19,6 +19,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.11
 Requires-Dist: requests<3,>=2.32.5
@@ -28,7 +29,8 @@ Description-Content-Type: text/markdown
 
 ![PyPI](https://img.shields.io/pypi/v/python-lokalise-api)
 ![CI](https://github.com/lokalise/python-lokalise-api/actions/workflows/ci.yml/badge.svg)
-[![Coverage Status](https://coveralls.io/repos/github/lokalise/python-lokalise-api/badge.svg?branch=master)](https://coveralls.io/github/lokalise/python-lokalise-api?branch=master)
+[![Code Coverage](https://qlty.sh/gh/lokalise/projects/python-lokalise-api/coverage.svg)](https://qlty.sh/gh/lokalise/projects/python-lokalise-api)
+[![Maintainability](https://qlty.sh/gh/lokalise/projects/python-lokalise-api/maintainability.svg)](https://qlty.sh/gh/lokalise/projects/python-lokalise-api)
 [![Downloads](https://pepy.tech/badge/python-lokalise-api)](https://pepy.tech/project/python-lokalise-api)
 [![Docs](https://readthedocs.org/projects/python-lokalise-api/badge/?version=latest&style=flat)](https://python-lokalise-api.readthedocs.io)
 

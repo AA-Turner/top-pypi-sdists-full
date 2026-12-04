@@ -63,12 +63,15 @@ from ._core import (
     calculate_score,
     constraint_costs,
     constraint_info,
+    explain_placements,
     generate_demo_data,
     list_constraints,
+    recommend_placements,
     update_placements,
 )
 from .constraints import get_constraints as _get_constraints
-from .models import ContainerLoadingProblemModel, solve_request, solved_model, with_initial_solution
+from .models import ContainerLoadingProblemModel, disruption, solve_request, solved_model, with_initial_solution
+from .models import disruption_reference as _disruption_reference
 from .models import parameter_uses as _parameter_uses
 
 # The settings by stage of the solve (optimaru._config): config.stop, config.perturbation, ...
@@ -88,8 +91,11 @@ __all__ = [
     "calculate_score",
     "constraint_costs",
     "constraint_info",
+    "disruption",
+    "explain_placements",
     "generate_demo_data",
     "list_constraints",
+    "recommend_placements",
     "solve",
     "solve_request",
     "update_placements",
@@ -164,7 +170,11 @@ def solve(
     if isinstance(problem, ContainerLoadingProblemModel):
         core = problem.to_core()
         constraints = check_parameters(
-            _parameter_uses(problem), constraints, _get_constraints, lambda picks: constraint_costs(core, picks)
+            _parameter_uses(problem),
+            constraints,
+            _get_constraints,
+            lambda picks: constraint_costs(core, picks),
+            reference=lambda plan: _disruption_reference(problem, plan),
         )
         solve_in_place(Solver(cfg), core, constraints)
         return solved_model(problem, core)  # the inputs (initial_items, quantity) stay on the result

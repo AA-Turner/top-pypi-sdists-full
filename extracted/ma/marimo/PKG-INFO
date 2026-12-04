@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: marimo
-Version: 0.26.0
+Version: 0.26.1
 Summary: A library for making reactive notebooks and apps
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -24,7 +24,7 @@ Requires-Dist: pymdown-extensions>=10.21.2,<12
 Requires-Dist: pygments>=2.19,<3
 Requires-Dist: tomlkit>=0.12.0
 Requires-Dist: pyyaml>=6.0.1
-Requires-Dist: uvicorn>=0.23.0 ; sys_platform != 'emscripten'
+Requires-Dist: uvicorn>=0.50.0 ; sys_platform != 'emscripten'
 Requires-Dist: starlette>=0.37.2 ; sys_platform != 'emscripten'
 Requires-Dist: python-multipart>=0.0.18
 Requires-Dist: websockets>=14.2.0 ; sys_platform != 'emscripten'

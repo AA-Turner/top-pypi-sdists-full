@@ -8,13 +8,13 @@ from typing import Any
 
 from dreamscale.control import ControlPlaneClient
 from dreamscale.deploy_bases import (
+    Adapter,
     Base,
-    Create,
+    CheckpointImport,
     DeployBase,
-    Detect,
     ExportedBase,
+    Presentation,
     Session,
-    Show,
     cli,
     cmd,
 )
@@ -33,8 +33,8 @@ def internw0_robot_line(checkpoint: dict) -> str:
     spec = checkpoint.get("embodiment") or {}
     parts = ["InternW0-Δ"]
     if spec.get("state_dim") is not None:
-        parts.append(cmd._widths(spec))
-    rate = f"at {cmd._hz(spec.get('action_hz'))} Hz" if spec.get("action_hz") else ""
+        parts.append(cmd.widths_text(spec))
+    rate = f"at {cmd.hz_text(spec.get('action_hz'))} Hz" if spec.get("action_hz") else ""
     if spec.get("action_horizon") is not None:
         rate = f"{spec.get('executed_actions')} of {spec['action_horizon']} actions {rate}"
     if rate:
@@ -52,24 +52,24 @@ def run_add_internw0(*, repo: str, revision=None, name=None, hf_token=None, path
     none), how many actions it runs per request, (``joint_unit``) that its actions are joint
     positions, and (``cameras``, ``{key, feature}`` in the run's order) the names its cameras
     send under, where they differ from the run's."""
-    region = cmd._check_region(client_factory, NAME, "InternW0-Δ", region, print_fn=print_fn)
+    region = cmd.check_region(client_factory, NAME, "InternW0-Δ", region, print_fn=print_fn)
     folder = cmd.local_checkpoint.scan(repo) if cmd.local_checkpoint.is_local_folder(repo) else None
     if folder and (revision is not None or hf_token is not None):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             "a local folder has no Hub revision or token", "omit --revision and --hf-token"
         )
     token = cmd.hugging_face.token(hf_token) if folder is None else None
     if folder:
-        found = cmd._inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
+        found = cmd.inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME, path=path,
         )
     if found.get("source_format") != "internw0_run":
-        raise cmd._invalid("the server did not read an InternW0 training run",
+        raise cmd.invalid_deployment("the server did not read an InternW0 training run",
                        "update the SDK and retry")
     if "action_hz" in (found.get("missing") or ()) and hz is None:
-        raise cmd._invalid("the run records no action rate",
+        raise cmd.invalid_deployment("the run records no action rate",
                        "pass --hz with the rate your robot runs at")
     embodiment: dict = {"preset": "custom"}
     if hz is not None:
@@ -84,7 +84,7 @@ def run_add_internw0(*, repo: str, revision=None, name=None, hf_token=None, path
     local = {}
     if folder:
         local = {
-            "upload_id": cmd._upload_checkpoint(
+            "upload_id": cmd.upload_checkpoint(
                 client_factory, folder, found, print_fn, base_model=NAME
             ),
             "source_format": "internw0_run", "shown": str(folder.root),
@@ -121,7 +121,7 @@ def _internw0_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> st
         f'deployment="{checkpoint_id}"), then policy.next_action(...)'
     )
     if cmd.RUNNER_PRESETS.get(embodiment.name) != "bimanual_yam":
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is an InternW0-Δ deployment; `dreamscale run` drives those on "
             "Bimanual YAM only", fix,
         )
@@ -131,13 +131,13 @@ def _internw0_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> st
         mapping = " ".join(
             f"--camera {key}={feature}" for key, feature in zip(wire, features, strict=True)
         )
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id}'s cameras are named {', '.join(cameras)}; the YAM sends "
             f"{', '.join(wire)}",
             f"deploy the run again with {mapping} (in the run's camera order)",
             cause="an InternW0-Δ deployment's camera names are the robot's, set when it's created",
         )
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is an InternW0-Δ deployment for a custom robot, not {embodiment.label}",
         fix,
         cause=(
@@ -148,9 +148,8 @@ def _internw0_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> st
 
 
 
-def _create_internw0(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
-                     rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
-                     region_fallback=None) -> None:
+def _create_options(*, given, preset, camera, hz, executed, steps, joint_unit, rtc,
+                    rtc_prefix, region, keep_warm) -> dict:
     unsupported = {key: value for key, value in given.items()
                    if key not in ("path", "executed", "rtc")}
     if (preset is not None or rtc not in (None, "off") or rtc_prefix is not None
@@ -165,16 +164,12 @@ def _create_internw0(*, repo, given, preset, camera, hz, path, executed, steps, 
         cameras = parse_feature_cameras(camera)
     except ValueError as exc:
         raise cli.typer.BadParameter(str(exc), param_hint="'--camera'") from exc
-    result = {}
-    cli._run(
-        lambda **kwargs: result.update(run_add_internw0(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token,
-        path=path, hz=hz, executed=executed, joint_unit=joint_unit, cameras=cameras,
-        region=region or cmd.AUTO_REGION, wait=wait, keep_warm=keep_warm, slug=slug,
-        region_fallback=region_fallback,
-    )
-    if result.get("status") == "failed":
-        raise cli.typer.Exit(code=1)
+    return {
+        "hz": hz,
+        "executed": executed,
+        "joint_unit": joint_unit,
+        "cameras": cameras,
+    }
 
 
 def runner(embodiment, checkpoint_id, row, model):
@@ -188,14 +183,21 @@ EXPORTED = ExportedBase(
     state="convert",
 )
 BASE = DeployBase(
-    family="internw0", name=NAME, label="InternW0-Δ", cli=CLI, aliases=("internw0",),
-    create=Create(command=_create_internw0),
-    show=Show(robot_line=internw0_robot_line),
-    # Rows that carry only the model they serve are InternW0-Δ's.
-    detect=Detect(as_itself=True, claims_model=True),
-    session=Session(
-        exported=EXPORTED, runner=runner,
-        # The robot waits for each chunk (upstream's sync loop).
-        waits_for_each_chunk=True,
+    family="internw0",
+    name=NAME,
+    label="InternW0-Δ",
+    cli=CLI,
+    aliases=("internw0",),
+    adapter=Adapter(
+        presentation=Presentation(
+            robot_line=internw0_robot_line,
+        ),
+        runtime=Session(
+            exported=EXPORTED, runner=runner,
+            # The robot waits for each chunk (upstream's sync loop).
+            waits_for_each_chunk=True,
+        ),
+        checkpoint=CheckpointImport(f"{__name__}:run_add_internw0", _create_options),
+        legacy_model_rows=True,
     ),
 )

@@ -250,6 +250,7 @@ _HOMES = {
     "ChartView": "probe.sdk.client.resources.projects.pins",
     "KeyMetricsView": "probe.sdk.client.resources.projects.pins",
     "ParallelView": "probe.sdk.client.resources.projects.pins",
+    "RunPinView": "probe.sdk.client.resources.projects.pins",
     "Pin": "probe.sdk.client.resources.projects.pins",
     # probe.sdk.client.resources.decisions.decisions: a decision to record (decisions PR2)
     "DecidedBy": "probe.sdk.client.resources.decisions.decisions",

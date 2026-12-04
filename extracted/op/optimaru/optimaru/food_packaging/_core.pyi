@@ -261,6 +261,17 @@ def constraint_costs(schedule: PackagingSchedule, constraints: Iterable[Any] | N
     to the domain), and `optimaru.food_packaging.constraints.score()` applies it. The only
     per-constraint surface."""
 
+def recommend_placements(
+    schedule: PackagingSchedule, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The best `top` places for a job id, best first (optimaru._placements): "list" (a line id;
+    positions count after the line's pinned jobs, and the unassigned jobs are the pool) and
+    "positions", "score", "score_change" and "constraints". Read-only."""
+
+def explain_placements(schedule: PackagingSchedule, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Per placed one, the score with the element taken out (to the unassigned pool where there is
+    one), by constraint; per unplaced one, its best place and "blocked_by". Read-only."""
+
 class ConstraintInfo(NamedTuple):
     """One constraint-catalog row, read off the C++ default assembly."""
 
@@ -275,4 +286,7 @@ def constraint_info() -> list[ConstraintInfo]:
     """The constraint catalog, in list_constraints() order: each component's default
     level and weight (in units of that level; after_ideal_end_time_cost and
     unassigned_jobs_cost are medium, weight 1), whether its level may be flipped,
-    whether it is a reward, and whether it is scored when no constraints are given."""
+    whether it is a reward, and whether it is scored when no constraints are given.
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""

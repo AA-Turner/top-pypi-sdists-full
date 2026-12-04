@@ -33,11 +33,12 @@ class DescribeDBInstanceSSLResponseBody(DaraModel):
         # - **cert**
         # - **prefer**
         # - **verify-ca**
-        # - **verify-full** (supported by ApsaraDB RDS for PostgreSQL 12 and later)
+        # - **verify-full**: Supported by ApsaraDB RDS for PostgreSQL 12 and later.
         self.acl = acl
-        # The type of the server certificate for an ApsaraDB RDS for PostgreSQL instance with cloud disks. Valid values:
-        # - **aliyun**: cloud certificate.
-        # - **custom**: custom certificate.
+        # The server certificate type for an ApsaraDB RDS for PostgreSQL instance with cloud disks. Valid values:
+        # - **aliyun**: Cloud certificate.
+        # - **custom**: Custom certificate.
+        # - **self-signed**: self-signing certificate. This value is returned for existing instances that use self-signing certificates.
         self.catype = catype
         # The public key of the client certificate authority (CA) for an ApsaraDB RDS for PostgreSQL instance with cloud disks.
         self.client_cacert = client_cacert
@@ -49,64 +50,64 @@ class DescribeDBInstanceSSLResponseBody(DaraModel):
         self.client_cert_revocation_list = client_cert_revocation_list
         # The SSL-protected endpoint.
         self.connection_string = connection_string
-        # Indicates whether the [forced SSL encryption](https://help.aliyun.com/document_detail/95715.html) feature is enabled for an ApsaraDB RDS for SQL Server instance. Valid values:
+        # Specifies whether the [forced SSL encryption](https://help.aliyun.com/document_detail/95715.html) feature is enabled for an ApsaraDB RDS for SQL Server instance. Valid values:
         # 
-        # - **1**: enabled.
-        # - **0**: disabled.
+        # - **1**: Enabled.
+        # - **0**: Disabled.
         self.force_encryption = force_encryption
-        # The current SSL configuration status for an ApsaraDB RDS for PostgreSQL instance with cloud disks. Valid values:
+        # The current SSL link configuration status for an ApsaraDB RDS for PostgreSQL instance with cloud disks. Valid values:
         # 
-        # - **success**: successful.
-        # - **setting**: configuring.
-        # - **failed**: failed.
+        # - **success**: Successful.
+        # - **setting**: Configuring.
+        # - **failed**: Failed.
         self.last_modify_status = last_modify_status
-        # The reason for the current SSL configuration status of an ApsaraDB RDS for PostgreSQL instance with cloud disks.
+        # The reason for the current SSL link configuration status of an ApsaraDB RDS for PostgreSQL instance with cloud disks.
         self.modify_status_reason = modify_status_reason
         # The authentication method for the replication permission of an ApsaraDB RDS for PostgreSQL instance with cloud disks. Valid values:
         # - **cert**
         # - **prefer**
         # - **verify-ca**
-        # - **verify-full** (supported by ApsaraDB RDS for PostgreSQL 12 and later)
+        # - **verify-full**: Supported by ApsaraDB RDS for PostgreSQL 12 and later.
         self.replication_acl = replication_acl
-        # The ID of the request.
+        # The request ID.
         self.request_id = request_id
-        # Indicates whether the SSL certificate needs to be updated. Valid values:
+        # Specifies whether the SSL certificate needs to be updated. Valid values:
         # 
-        # > The validity period of an SSL certificate is one year. If you do not update the certificate after it expires, client programs that use encrypted connections cannot connect to the instance.
+        # > An SSL certificate is valid for one year. If the certificate is not updated after it expires, client programs that use encrypted connections cannot connect to the instance.
         # <details>
         # <summary>MySQL and SQL Server</summary>
         # 
-        # - **No**: The certificate does not need to be updated.
-        # - **Yes**: The certificate needs to be updated.
+        # - **No**: No update is required.
+        # - **Yes**: An update is required.
         # </details>
         # 
         # <details>
         # <summary>PostgreSQL</summary>
         # 
-        # - **0**: The certificate does not need to be updated.
-        # - **1**: The certificate needs to be updated.
+        # - **0**: No update is required.
+        # - **1**: An update is required.
         # 
         # </details>
         self.require_update = require_update
-        # The list of server certificates that need to be updated for an ApsaraDB RDS for PostgreSQL instance with cloud disks.
+        # The server certificate item that needs to be updated for an ApsaraDB RDS for PostgreSQL instance with cloud disks. If an update is required, ServerCert is returned. If no update is required, this parameter is empty.
         self.require_update_item = require_update_item
         # The reason why the certificate needs to be updated for an ApsaraDB RDS for PostgreSQL instance with cloud disks.
         self.require_update_reason = require_update_reason
-        # The time when the server certificate was created for an ApsaraDB RDS for PostgreSQL instance with cloud disks. This parameter is valid only when CAType is set to aliyun.
+        # The time when the server certificate was created for an ApsaraDB RDS for PostgreSQL instance with cloud disks. This parameter is valid only when CAType is set to aliyun. The time follows the ISO 8601 standard in the yyyy-MM-ddTHH:mm:ssZ format. The time is displayed in UTC.
         self.sslcreate_time = sslcreate_time
         # The SSL encryption status. Valid values:
         # <details>
         # <summary>MySQL and SQL Server</summary>
         # 
-        # - **Yes**: enabled.
-        # - **No**: disabled.
+        # - **Yes**: Enabled.
+        # - **No**: Disabled.
         # </details>
         # 
         # <details>
         # <summary>PostgreSQL</summary>
         # 
-        # - **on**: enabled.
-        # - **off**: disabled.
+        # - **on**: Enabled.
+        # - **off**: Disabled.
         # 
         # </details>
         self.sslenabled = sslenabled

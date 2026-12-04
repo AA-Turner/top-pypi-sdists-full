@@ -256,6 +256,16 @@ def constraint_costs(problem: BinPackingProblem, constraints: Iterable[Any] | No
     optimaru.bin_packing.constraints.score() turns it into a score. Raises ValueError for the
     same facts as calculate_score."""
 
+def recommend_placements(
+    problem: BinPackingProblem, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The best `top` places for an item id, best first (optimaru._placements): "value" (a bin number),
+    "score", "score_change" and "constraints". Read-only."""
+
+def explain_placements(problem: BinPackingProblem, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+    """Per placed one, the score with the entity moved to its best other value ("alternative"), by
+    constraint; per unplaced one, its best place and "blocked_by". Read-only."""
+
 class ConstraintInfo(NamedTuple):
     """One constraint-catalog row, read off the C++ default assembly."""
 
@@ -270,4 +280,7 @@ def constraint_info() -> list[ConstraintInfo]:
     """The constraint catalog, in list_constraints() order:
     bin_capacity_cost (hard, 1), color_conflict_cost (hard, 1),
     item_conflict_cost (hard, 1), used_bins_cost (soft, 1); all flippable, none a
-    reward, all scored by default (default_enabled)."""
+    reward, all scored by default (default_enabled).
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""

@@ -460,6 +460,7 @@ from openapi_client.models.debug_evidence_locator import DebugEvidenceLocator
 from openapi_client.models.debug_evidence_series import DebugEvidenceSeries
 from openapi_client.models.debug_finding_kind import DebugFindingKind
 from openapi_client.models.debug_issue import DebugIssue
+from openapi_client.models.debug_log_access import DebugLogAccess
 from openapi_client.models.debug_message_request import DebugMessageRequest
 from openapi_client.models.debug_message_result import DebugMessageResult
 from openapi_client.models.debug_report import DebugReport
@@ -483,10 +484,13 @@ from openapi_client.models.debug_session_context import DebugSessionContext
 from openapi_client.models.debug_session_info import DebugSessionInfo
 from openapi_client.models.debug_step import DebugStep
 from openapi_client.models.debug_step_action import DebugStepAction
+from openapi_client.models.debug_step_change import DebugStepChange
+from openapi_client.models.debug_step_edit import DebugStepEdit
 from openapi_client.models.debug_step_kind import DebugStepKind
 from openapi_client.models.debug_step_query import DebugStepQuery
 from openapi_client.models.debug_step_state import DebugStepState
 from openapi_client.models.debug_text_span import DebugTextSpan
+from openapi_client.models.debuglogaccess_response import DebuglogaccessResponse
 from openapi_client.models.debugmessageresult_response import DebugmessageresultResponse
 from openapi_client.models.debugrun_response import DebugrunResponse
 from openapi_client.models.debugruneventpage_response import DebugruneventpageResponse

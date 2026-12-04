@@ -21,7 +21,8 @@ class InvoiceLine:
 
         Attributes:
             id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            description (str):
+            description (str): The line as issued. On a line for a plan the leading plan name is served in the caller's
+                stored interface language (DAY-0860); the issued document and its PDF keep the text as issued.
             quantity (int):
             unit_amount_minor (int):
             discount_minor (int):

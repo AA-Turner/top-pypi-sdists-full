@@ -21,42 +21,59 @@ T = TypeVar("T", bound="CreateCampaignSiteSourceBody")
 class CreateCampaignSiteSourceBody:
     """
     Attributes:
-        site_id (UUID):
         contact_list_id (UUID):
-        mapping (CampaignSiteSourceMapping): Which table and columns of the site hold the people. `id` and either
-            `email` or `json` are required; `json_*` name keys inside the JSON column; `eav` joins a key/value table
+        site_id (UUID | Unset): A site you host. Exactly one of `site_id` or `connection_id`.
+        connection_id (UUID | Unset): A connected external database (`/v1/email-marketing/db-connections`). Exactly one
+            of `site_id` or `connection_id`.
+        kind (CreateCampaignSiteSourceBodyKind | Unset): `site_forms` (a hosted site only): the site's platform form
+            handler. A submission whose visitor ticked the site's own `_subscribe` box joins the list as it arrives; nothing
+            is read on a schedule, `mapping` is not needed (it is required for every other kind).
+        mapping (CampaignSiteSourceMapping | Unset): Which table and columns of the site hold the people. `id` and
+            either `email` or `json` are required; `json_*` name keys inside the JSON column; `eav` joins a key/value table
             (Gravity Forms). Every identifier is checked against the site's real schema.
-        kind (CreateCampaignSiteSourceBodyKind | Unset):
     """
 
-    site_id: UUID
     contact_list_id: UUID
-    mapping: CampaignSiteSourceMapping
+    site_id: UUID | Unset = UNSET
+    connection_id: UUID | Unset = UNSET
     kind: CreateCampaignSiteSourceBodyKind | Unset = UNSET
+    mapping: CampaignSiteSourceMapping | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        site_id = str(self.site_id)
-
         contact_list_id = str(self.contact_list_id)
 
-        mapping = self.mapping.to_dict()
+        site_id: str | Unset = UNSET
+        if not isinstance(self.site_id, Unset):
+            site_id = str(self.site_id)
+
+        connection_id: str | Unset = UNSET
+        if not isinstance(self.connection_id, Unset):
+            connection_id = str(self.connection_id)
 
         kind: str | Unset = UNSET
         if not isinstance(self.kind, Unset):
             kind = self.kind.value
 
+        mapping: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.mapping, Unset):
+            mapping = self.mapping.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "site_id": site_id,
                 "contact_list_id": contact_list_id,
-                "mapping": mapping,
             }
         )
+        if site_id is not UNSET:
+            field_dict["site_id"] = site_id
+        if connection_id is not UNSET:
+            field_dict["connection_id"] = connection_id
         if kind is not UNSET:
             field_dict["kind"] = kind
+        if mapping is not UNSET:
+            field_dict["mapping"] = mapping
 
         return field_dict
 
@@ -65,11 +82,21 @@ class CreateCampaignSiteSourceBody:
         from ..models.campaign_site_source_mapping import CampaignSiteSourceMapping  # noqa: PLC0415
 
         d = dict(src_dict)
-        site_id = UUID(d.pop("site_id"))
-
         contact_list_id = UUID(d.pop("contact_list_id"))
 
-        mapping = CampaignSiteSourceMapping.from_dict(d.pop("mapping"))
+        _site_id = d.pop("site_id", UNSET)
+        site_id: UUID | Unset
+        if isinstance(_site_id, Unset):
+            site_id = UNSET
+        else:
+            site_id = UUID(_site_id)
+
+        _connection_id = d.pop("connection_id", UNSET)
+        connection_id: UUID | Unset
+        if isinstance(_connection_id, Unset):
+            connection_id = UNSET
+        else:
+            connection_id = UUID(_connection_id)
 
         _kind = d.pop("kind", UNSET)
         kind: CreateCampaignSiteSourceBodyKind | Unset
@@ -78,11 +105,19 @@ class CreateCampaignSiteSourceBody:
         else:
             kind = CreateCampaignSiteSourceBodyKind(_kind)
 
+        _mapping = d.pop("mapping", UNSET)
+        mapping: CampaignSiteSourceMapping | Unset
+        if isinstance(_mapping, Unset):
+            mapping = UNSET
+        else:
+            mapping = CampaignSiteSourceMapping.from_dict(_mapping)
+
         create_campaign_site_source_body = cls(
-            site_id=site_id,
             contact_list_id=contact_list_id,
-            mapping=mapping,
+            site_id=site_id,
+            connection_id=connection_id,
             kind=kind,
+            mapping=mapping,
         )
 
         create_campaign_site_source_body.additional_properties = d

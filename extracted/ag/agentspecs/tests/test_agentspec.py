@@ -438,18 +438,18 @@ def test_an_example_is_offered_where_its_agent_works_and_says_why_otherwise() ->
         # Their agent, data-analyst, is enabled (the seventh seed agent, offered by
         # the pickers): nothing to set up.
         assert agent_setup(AGENT_CATALOGUE[identity]) == [], identity
-    # Customer Interview extends the Customer Interviewer, which is not offered on its own:
+    # The Customer Researcher extends the Customer Interviewer, which is not offered on its own:
     # said as setup.
     assert agent_setup(AGENT_CATALOGUE["customer-interview"]) == [
         "The agent 'customer-interviewer:0.0.1' it extends is not enabled."
     ]
     # Decide's agent, chat-agent, the neutral default, likewise.
     assert agent_setup(AGENT_CATALOGUE["decide"]) == []
-    # Support Desk's agent, Document Q&A, is not enabled: the agent is still offered,
+    # Support Desk's agent, the Document Librarian, is not enabled: the agent is still offered,
     # and says so as setup.
     support = AGENT_CATALOGUE["support-desk"]
     assert support.enabled and support.unavailable_because == ""
-    assert agent_setup(support) == ["The agent 'document-qa:0.0.1' it extends is not enabled."]
+    assert agent_setup(support) == ["The agent 'document-qa:0.0.2' it extends is not enabled."]
     # A reason on one that is offered is refused; off without a reason is an agent of the
     # catalogue that is not offered yet (most agents that were never applications say none).
     assert agent(enabled=False).unavailable_because == ""
@@ -671,7 +671,7 @@ def test_the_support_desk_answers_from_two_sample_documents() -> None:
 
 
 def test_a_report_from_a_file_test_gives_it_its_file() -> None:
-    """Each test of Report from a File that is about a CSV gives it
+    """Each test of the File Reporter that is about a CSV gives it
     the CSV, as its page would; the PDF it refuses is named, not given."""
     cases = AGENT_CATALOGUE["report-from-a-file"].evals.cases
     given = {case.ask: [file.name for file in case.files] for case in cases}
@@ -743,7 +743,7 @@ def test_a_test_s_conversation_is_refused_when_it_does_not_hold(case: dict, says
 
 
 def test_customer_interview_s_tests_are_conversations_its_code_can_pass() -> None:
-    """Customer Interview asks for consent (a choice), then the goal,
+    """The Customer Researcher asks for consent (a choice), then the goal,
     and keeps an insight and its result by its actions — one message could test
     only that it asks for consent first. Its tests answer its questions and press
     the actions its app.py defines."""
@@ -912,7 +912,7 @@ EXAMPLES = {
     "support-desk": AgentKind.CHAT,
     "web-research": AgentKind.CHAT,
     # The Marketer: X, Bluesky and Discord, with a memory.
-    "marketer-campaigns": AgentKind.CHAT,
+    "marketer": AgentKind.CHAT,
     "decide": AgentKind.CHAT,
     "sales": AgentKind.CHAT,
     "accounting": AgentKind.CHAT,
@@ -956,15 +956,15 @@ EXAMPLES = {
     "shop-at-online-shop": AgentKind.CHAT,
     # The home page's live demos: chats on
     # example data that a visitor signed out may talk to, each its agent's variant.
-    "marketer-anonymous-shared": AgentKind.CHAT,
+    "marketer-demo": AgentKind.CHAT,
     "online-shop": AgentKind.CHAT,
-    "shopper-anonymous-shared": AgentKind.CHAT,
-    "terra-anonymous-shared": AgentKind.CHAT,
-    "traveller-anonymous-shared": AgentKind.CHAT,
-    "accountant-anonymous-shared": AgentKind.CHAT,
-    "aws-steward-anonymous-shared": AgentKind.CHAT,
-    "data-analyst-anonymous-shared": AgentKind.CHAT,
-    "functional-analyst-anonymous-shared": AgentKind.CHAT,
+    "shopper-demo": AgentKind.CHAT,
+    "terra-demo": AgentKind.CHAT,
+    "traveller-demo": AgentKind.CHAT,
+    "accountant-demo": AgentKind.CHAT,
+    "clouder-demo": AgentKind.CHAT,
+    "data-analyst-demo": AgentKind.CHAT,
+    "functional-analyst-demo": AgentKind.CHAT,
 }
 
 #: Each of the SDK's seven recorded Poppy journeys (agent-runtimes' trace examples) and the example it became.
@@ -978,7 +978,7 @@ PAP_JOURNEYS = {
 }
 
 #: The journeys drilled live at the hosted Manzanita, and switched on:
-#: Shop Concierge (nobody at the test company), Live Shop Chat (replies read whole), Returns Desk (returns and
+#: Shop Concierge (nobody at the test company), Live Shop Messenger (replies read whole), Returns Desk (returns and
 #: repairs only through the company's API) and Bookkeeping Desk (no hosted counterpart) say why not.
 PAP_JOURNEYS_LIVE = {
     "order-desk",
@@ -1135,12 +1135,12 @@ def test_accounting_only_reads_the_books_and_asks_before_anything_that_would_cha
 
 def test_the_python_examples_sit_beside_their_spec() -> None:
     """An example built in Python keeps its `app.py` in a folder named
-    for it, and its spec is the one `agent specs build` wrote from it."""
+    for it, and its spec is the one `agent agentspecs build` wrote from it."""
     built = sorted(path.parent.name for path in AGENTS_DIR.glob("*/app.py"))
     assert built == ["customer-interview", "exchange-desk", "report-from-a-file"]
     for identity in built:
         text = (AGENTS_DIR / f"{identity}.yaml").read_text()
-        assert text.startswith("# Built from app.py by `agent specs build`"), identity
+        assert text.startswith("# Built from app.py by `agent agentspecs build`"), identity
         assert "# agent:code " in text, identity
 
 
@@ -2999,14 +2999,14 @@ def test_a_lent_repository_is_a_public_url_at_one_commit() -> None:
 #: Data Analyst name no server, nor does the Analyst, whose tools all run in the page. The Traveller's Google Maps is optional: started only
 #: with the billed GOOGLE_MAPS_API_KEY among the platform account's secrets.
 DEMO_CONNECTIONS = {
-    "shopper-anonymous-shared": ["shopify:0.0.1"],
-    "accountant-anonymous-shared": ["odoo-accounting:0.0.1"],
-    "terra-anonymous-shared": ["earthdata:0.0.1"],
-    "traveller-anonymous-shared": ["kiwi:0.0.1", "overture:0.0.1", "google-maps:0.0.1"],
-    "marketer-anonymous-shared": [],
-    "aws-steward-anonymous-shared": [],
-    "data-analyst-anonymous-shared": [],
-    "functional-analyst-anonymous-shared": [],
+    "shopper-demo": ["shopify:0.0.1"],
+    "accountant-demo": ["odoo-accounting:0.0.1"],
+    "terra-demo": ["earthdata:0.0.1"],
+    "traveller-demo": ["kiwi:0.0.1", "overture:0.0.1", "google-maps:0.0.1"],
+    "marketer-demo": [],
+    "clouder-demo": [],
+    "data-analyst-demo": [],
+    "functional-analyst-demo": [],
 }
 
 
@@ -3027,7 +3027,7 @@ def test_the_demos_connect_to_every_server_they_can_and_only_read() -> None:
         assert agent_problems(found) == [], identity
         assert agent_setup(found) == [], identity
     # The Traveller's Kiwi.com: its search alone, never the feedback form that sends to Kiwi.
-    traveller = resolve_agent(AGENT_CATALOGUE["traveller-anonymous-shared"])
+    traveller = resolve_agent(AGENT_CATALOGUE["traveller-demo"])
     kiwi, overture, maps = traveller.mcp_servers
     starts_without = traveller.optional.mcp_servers
     assert kiwi.only == ["search-flight"] and kiwi.server not in starts_without
@@ -3035,15 +3035,15 @@ def test_the_demos_connect_to_every_server_they_can_and_only_read() -> None:
     # visitor whatever the gateway holds) — as the agent it extends says.
     assert not overture.only and overture.server in starts_without
     # The Shopper still buys its test orders at the Online Shop alone.
-    [shop] = AGENT_CATALOGUE["shopper-anonymous-shared"].pap.connections
+    [shop] = AGENT_CATALOGUE["shopper-demo"].pap.connections
     assert shop.company == "online-shop.agent.datalayer.ai"
 
 
 def test_the_traveller_demo_starts_google_maps_only_with_its_key() -> None:
     # The demo may use Google Maps with the billed key among the demo
     # account's own secrets; without it, Kiwi.com alone, and nothing said about Maps.
-    found = AGENT_CATALOGUE["traveller-anonymous-shared"]
-    assert found.version == "0.0.9"  # Overture optional
+    found = AGENT_CATALOGUE["traveller-demo"]
+    assert found.version == "0.0.12"  # Overture optional; named Traveller Demo, id traveller-demo
     maps = next(c for c in found.mcp_servers if c.server == "google-maps:0.0.1")
     # Optional, so the runtime leaves it off when the account holds no such secret: the agent it
     # extends says it under `optional.mcp_servers`, and it inherits that.
@@ -3061,25 +3061,25 @@ def test_the_traveller_demo_starts_google_maps_only_with_its_key() -> None:
 
 
 def test_the_demos_that_read_live_services_say_so_and_invent_nothing() -> None:
-    accountant = AGENT_CATALOGUE["accountant-anonymous-shared"].system_prompt_append
+    accountant = AGENT_CATALOGUE["accountant-demo"].system_prompt_append
     assert "odoo_accounting_" in accountant and "Harbor & Pine" not in accountant
     assert "Never create, post, reconcile or delete" in accountant
-    assert "search_catalog" in AGENT_CATALOGUE["shopper-anonymous-shared"].system_prompt_append
+    assert "search_catalog" in AGENT_CATALOGUE["shopper-demo"].system_prompt_append
     assert (
         "search_earth_datagranules"
-        in AGENT_CATALOGUE["terra-anonymous-shared"].system_prompt_append
+        in AGENT_CATALOGUE["terra-demo"].system_prompt_append
     )
-    assert "search-flight" in AGENT_CATALOGUE["traveller-anonymous-shared"].system_prompt_append
+    assert "search-flight" in AGENT_CATALOGUE["traveller-demo"].system_prompt_append
     assert (
         "overture_search_places"
-        in AGENT_CATALOGUE["traveller-anonymous-shared"].system_prompt_append
+        in AGENT_CATALOGUE["traveller-demo"].system_prompt_append
     )
 
 
 def test_the_traveller_demo_finds_real_places_with_overture_in_any_city() -> None:
     # Real restaurants and sights in any city from Overture,
     # attributed, on a map; flights from Kiwi.com; the stays stay an example.
-    found = AGENT_CATALOGUE["traveller-anonymous-shared"]
+    found = AGENT_CATALOGUE["traveller-demo"]
     instructions = found.system_prompt_append
     assert "in any city" in instructions
     assert "attribution" in instructions and "Overture Maps" in instructions

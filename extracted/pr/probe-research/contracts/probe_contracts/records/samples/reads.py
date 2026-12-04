@@ -168,6 +168,9 @@ class SampleStats(BaseModel):
     measures: list[str] = Field(default_factory=list)
     rows: list[StatsRow] = Field(default_factory=list)
     is_truncated: bool = False
+    #: One run's read asked with `pin_snapshot`: the snapshot it saw (None if the run moved during it), so
+    #: `/episode-rewards` and another stats read can read the same moment.
+    evidence_snapshot: str | None = None
 
 
 class CurvePoint(BaseModel):

@@ -9,7 +9,7 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import ClassVar, Self, cast
+from typing import ClassVar, Self
 
 from .config import user_cache_path
 from pydantic import Field, computed_field, model_validator
@@ -358,30 +358,24 @@ class PnpmProvider(BinProvider):
         if str(bin_name) == "node":
             provider_names = ("env", "node", "brew", "apt")
             min_version = SemVer.parse("22.12.0")
-            overrides = cast(
-                BinaryOverrides,
-                {
-                    "apt": {
-                        "install_args": ["nodejs"],
-                    },
-                    "brew": {
-                        "install_args": ["node"],
-                    },
+            overrides = {
+                "apt": {
+                    "install_args": ["nodejs"],
                 },
-            )
+                "brew": {
+                    "install_args": ["node"],
+                },
+            }
         elif str(bin_name) == "npm":
             provider_names = ("env", "node", "brew", "apt")
-            overrides = cast(
-                BinaryOverrides,
-                {
-                    "apt": {
-                        "install_args": ["npm"],
-                    },
-                    "brew": {
-                        "install_args": ["node"],
-                    },
+            overrides = {
+                "apt": {
+                    "install_args": ["npm"],
                 },
-            )
+                "brew": {
+                    "install_args": ["node"],
+                },
+            }
         else:
             provider_names = ("env",)
 
@@ -1232,9 +1226,13 @@ class PnpmProvider(BinProvider):
         )
         min_release_age = 7.0 if min_release_age is None else min_release_age
         install_args = install_args or self.get_install_args(bin_name)
-        if min_version:
+        if min_version or min_release_age > 0:
+            # An unversioned name means the latest dist-tag to pnpm. When that
+            # release is too young, a range lets pnpm select an eligible version
+            # without disabling the age restriction or changing explicit pins.
+            version_range = f">={min_version}" if min_version else "*"
             install_args = [
-                f"{arg}@>={min_version}"
+                f"{arg}@{version_range}"
                 if arg
                 and not arg.startswith(("-", ".", "/"))
                 and ":" not in arg.split("/")[0]
@@ -1317,9 +1315,13 @@ class PnpmProvider(BinProvider):
         )
         min_release_age = 7.0 if min_release_age is None else min_release_age
         install_args = install_args or self.get_install_args(bin_name)
-        if min_version:
+        if min_version or min_release_age > 0:
+            # An unversioned name means the latest dist-tag to pnpm. When that
+            # release is too young, a range lets pnpm select an eligible version
+            # without disabling the age restriction or changing explicit pins.
+            version_range = f">={min_version}" if min_version else "*"
             install_args = [
-                f"{arg}@>={min_version}"
+                f"{arg}@{version_range}"
                 if arg
                 and not arg.startswith(("-", ".", "/"))
                 and ":" not in arg.split("/")[0]

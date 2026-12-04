@@ -102,6 +102,11 @@ class LimitlessPlugin(Plugin):
         self._limitless_router_service.establish_connection(self._context)
         connection = self._context.get_connection()
         if connection is not None and not self._plugin_service.driver_dialect.is_closed(connection):
+            # The connection is on a router, not on the shard group endpoint
+            # the caller named.
+            routed_host_info = self._context.get_connection_host_info()
+            if routed_host_info is not None:
+                self._plugin_service.routed_host_info = routed_host_info
             return connection
 
         raise AwsWrapperError(Messages.get_formatted("LimitlessPlugin.FailedToConnectToHost", host_info.host))
@@ -128,7 +133,8 @@ class LimitlessRouterMonitor:
         self._storage_service = services_container.get_storage_service()
 
         self._properties = copy.deepcopy(props)
-        for property_key in self._properties.keys():
+        # Iterate over a snapshot: the loop adds and removes keys, which a live keys view does not allow.
+        for property_key in list(self._properties.keys()):
             if property_key.startswith(self._MONITORING_PROPERTY_PREFIX):
                 self._properties[property_key[len(self._MONITORING_PROPERTY_PREFIX):]] = self._properties[property_key]
                 self._properties.pop(property_key)
@@ -194,13 +200,13 @@ class LimitlessRouterMonitor:
                 sleep(self._interval_ms / 1000)
 
         except InterruptedError as e:
-            logger.debug("LimitlessRouterMonitor.InterruptedExceptionDuringMonitoring", self.host_info.host)
+            logger.debug("LimitlessRouterMonitor.InterruptedErrorDuringMonitoring", self.host_info.host)
             if telemetry_context:
                 telemetry_context.set_exception(e)
                 telemetry_context.set_success(False)
         except Exception as e:
             # this should not be reached; log and exit thread
-            logger.debug("LimitlessRouterMonitor.ExceptionDuringMonitoringStop", self.host_info.host, e)
+            logger.debug("LimitlessRouterMonitor.ErrorDuringMonitoringStop", self.host_info.host, e)
             if telemetry_context:
                 telemetry_context.set_exception(e)
                 telemetry_context.set_success(False)
@@ -291,9 +297,17 @@ class LimitlessContext:
         self._connect_func = connect_func
         self._limitless_routers = limitless_routers
         self._connection_plugin = connection_plugin
+        self._connection_host_info: Optional[HostInfo] = None
 
     def get_host_info(self):
         return self._host_info
+
+    def get_connection_host_info(self) -> Optional[HostInfo]:
+        """The router the connection was actually opened against."""
+        return self._connection_host_info
+
+    def set_connection_host_info(self, host_info: HostInfo):
+        self._connection_host_info = host_info
 
     def get_props(self):
         return self._props
@@ -393,6 +407,7 @@ class LimitlessRouterService:
 
         try:
             context.set_connection(self._plugin_service.connect(selected_host_info, context.get_props(), context.get_connection_plugin()))
+            context.set_connection_host_info(selected_host_info)
         except Exception as e:
             if self._is_login_exception(e):
                 raise e
@@ -452,6 +467,7 @@ class LimitlessRouterService:
             try:
                 context.set_connection(self._plugin_service.connect(selected_host_info, context.get_props(), context.get_connection_plugin()))
                 if context.get_connection() is not None:
+                    context.set_connection_host_info(selected_host_info)
                     return
 
             except Exception as e:

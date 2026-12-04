@@ -151,6 +151,9 @@ def push(
                               existing item
                               'UpdateOnly' - only overwrite, do
                               not create
+        Previous Data ID      The item's Data ID before a rename.  Si,Sc,C,A,M
+                              The existing item is renamed instead
+                              of a new one being created
         ===================== ==================================== ============
 
     replace : dict, default None
@@ -356,6 +359,13 @@ def push(
                                         push_metadata_status, sync_token=sync_token,
                                         row_filter=_metadata_push_second_pass_filter, cleanse_df_first=False,
                                         state_file=metadata_state_file, planning_to_archive=archive)
+
+    if archive and 'Previous Data ID' in push_result_df.columns and (
+            push_result_df['Previous Data ID'].notna()
+            & ~push_result_df['Push Result'].astype(str).str.startswith('Success')).any():
+        status.warn('Some renamed items failed to push, so obsolete items were not archived. Push again once '
+                    'they succeed.')
+        archive = False
 
     if archive:
         status.update(f'Archiving obsolete items in Asset Tree <strong>{tree_root}</strong> scoped to '

@@ -51,6 +51,12 @@ class DetailedPipelineRunResponse:
             tables are ignored).
         is_empty_run (bool | None | Unset): True when the run did not fail and extract produced no load packages.
             Default: False.
+        is_total_rows_extracted_partial (bool | Unset): True when a resource of this run was extracted without a row
+            count (see `is_rows_extracted_unknown`): `total_rows_extracted` then covers only the resources that were
+            counted, a lower bound. Default: False.
+        is_total_rows_loaded_partial (bool | Unset): True when a table of this run was loaded without a row count (see
+            `is_row_count_unknown`): `total_rows_loaded` then covers only the tables that were counted, a lower bound.
+            Default: False.
         job_run_id (None | Unset | UUID): Job run that sent this run's telemetry.
         load_duration_ms (int | None | Unset): Duration of the load step in milliseconds; `null` when it did not run.
         load_package_count (int | None | Unset): Number of load packages reported by the last step the run reached.
@@ -67,9 +73,10 @@ class DetailedPipelineRunResponse:
         total_bytes_extracted (int | Unset): Size of the intermediate files written by the extract step. Default: 0.
         total_bytes_loaded (int | Unset): Bytes that dlt prepared for loading in this run (size of the normalized
             files). dlt does not report per-row load counts, so this is set even when loading failed. Default: 0.
-        total_rows_extracted (int | Unset): Rows written by the extract step. Default: 0.
-        total_rows_loaded (int | Unset): Rows that dlt prepared for loading in this run (normalized rows). dlt does not
-            report per-row load counts, so this is set even when loading failed. Default: 0.
+        total_rows_extracted (int | Unset): Rows written by the extract step, without SQL model items. Default: 0.
+        total_rows_loaded (int | Unset): Rows that dlt prepared for loading in this run (normalized rows), without the
+            tables a SQL model loaded, which dlt counts as one item each. dlt does not report per-row load counts, so this
+            is set even when loading failed. Default: 0.
     """
 
     created_at: datetime.datetime
@@ -92,6 +99,8 @@ class DetailedPipelineRunResponse:
     has_pending_packages: bool | None | Unset = False
     has_schema_migration: bool | None | Unset = UNSET
     is_empty_run: bool | None | Unset = False
+    is_total_rows_extracted_partial: bool | Unset = False
+    is_total_rows_loaded_partial: bool | Unset = False
     job_run_id: None | Unset | UUID = UNSET
     load_duration_ms: int | None | Unset = UNSET
     load_package_count: int | None | Unset = 0
@@ -211,6 +220,10 @@ class DetailedPipelineRunResponse:
             is_empty_run = UNSET
         else:
             is_empty_run = self.is_empty_run
+
+        is_total_rows_extracted_partial = self.is_total_rows_extracted_partial
+
+        is_total_rows_loaded_partial = self.is_total_rows_loaded_partial
 
         job_run_id: None | str | Unset
         if isinstance(self.job_run_id, Unset):
@@ -333,6 +346,12 @@ class DetailedPipelineRunResponse:
             field_dict["has_schema_migration"] = has_schema_migration
         if is_empty_run is not UNSET:
             field_dict["is_empty_run"] = is_empty_run
+        if is_total_rows_extracted_partial is not UNSET:
+            field_dict["is_total_rows_extracted_partial"] = (
+                is_total_rows_extracted_partial
+            )
+        if is_total_rows_loaded_partial is not UNSET:
+            field_dict["is_total_rows_loaded_partial"] = is_total_rows_loaded_partial
         if job_run_id is not UNSET:
             field_dict["job_run_id"] = job_run_id
         if load_duration_ms is not UNSET:
@@ -542,6 +561,12 @@ class DetailedPipelineRunResponse:
 
         is_empty_run = _parse_is_empty_run(d.pop("is_empty_run", UNSET))
 
+        is_total_rows_extracted_partial = d.pop(
+            "is_total_rows_extracted_partial", UNSET
+        )
+
+        is_total_rows_loaded_partial = d.pop("is_total_rows_loaded_partial", UNSET)
+
         def _parse_job_run_id(data: object) -> None | Unset | UUID:
             if data is None:
                 return data
@@ -694,6 +719,8 @@ class DetailedPipelineRunResponse:
             has_pending_packages=has_pending_packages,
             has_schema_migration=has_schema_migration,
             is_empty_run=is_empty_run,
+            is_total_rows_extracted_partial=is_total_rows_extracted_partial,
+            is_total_rows_loaded_partial=is_total_rows_loaded_partial,
             job_run_id=job_run_id,
             load_duration_ms=load_duration_ms,
             load_package_count=load_package_count,

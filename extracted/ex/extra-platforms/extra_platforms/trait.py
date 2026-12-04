@@ -37,8 +37,8 @@ from operator import attrgetter
 from os import environ
 
 from ._docstrings import get_attribute_docstring
-from ._utils import _recursive_update, _remove_blanks
-from .platform_info import linux_info, macos_info, windows_info
+from ._utils import recursive_update, remove_blanks
+from .platform_info import linux_info, macos_info, webos_info, windows_info
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -289,8 +289,8 @@ def _check_alternative_names(trait: Trait, kind: str, names: tuple[str, ...]) ->
 
 
 @dataclass(frozen=True)
-class Trait(_Identifiable):
-    """Base class for system traits like platforms and architectures.
+class Trait(_Identifiable, doc_page="trait.md"):
+    """Base class for system traits like architectures and platforms.
 
     A trait is a distinguishing characteristic of the runtime environment that can
     be detected and identified.
@@ -425,13 +425,25 @@ class Architecture(Trait):
     """
 
     def info(self) -> dict[str, str | bool | None]:
-        """Returns all architecture attributes we can gather."""
+        """Returns all architecture attributes we can gather.
+
+        The `machine` and `processor` fields hold the raw values of
+        {func}`platform.machine` and {func}`platform.processor`. They are filled
+        for the architecture of the interpreter, and for the one
+        {func}`~extra_platforms.machine_architecture` returns when it differs.
+        Rosetta 2 translates both values: under it, the info of
+        {data}`~extra_platforms.AARCH64` reports the `x86_64` machine of the
+        interpreter.
+        """
+        # Avoid circular import.
+        from .detection import machine_architecture
+
         info: dict[str, str | bool | None] = {
             **super().info(),
             "machine": None,
             "processor": None,
         }
-        if self.current:
+        if self.current or self is machine_architecture():
             info["machine"] = platform.machine() or None
             info["processor"] = platform.processor() or None
         return info
@@ -473,11 +485,13 @@ class Platform(Trait):
             # Its ID is renamed so it does not clash with the trait's own ID.
             os_release = dict(linux_info())
             os_release["distro_id"] = os_release.pop("id")
-            info = _recursive_update(info, _remove_blanks(os_release), strict=True)
+            info = recursive_update(info, remove_blanks(os_release), strict=True)
             if self.id == "macos":
-                info = _recursive_update(info, macos_info(), strict=True)
+                info = recursive_update(info, macos_info(), strict=True)
+            elif self.id == "webos":
+                info = recursive_update(info, webos_info(), strict=True)
             elif self.id == "windows":
-                info = _recursive_update(info, windows_info(), strict=True)
+                info = recursive_update(info, windows_info(), strict=True)
         return info
 
 

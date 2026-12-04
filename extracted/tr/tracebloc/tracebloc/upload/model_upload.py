@@ -10,6 +10,7 @@ from typing import IO, TYPE_CHECKING, Any
 from termcolor import colored
 from tqdm import tqdm
 
+from tracebloc.api.responses import with_session_hint
 from tracebloc.client import TraceblocClient
 from tracebloc.console.logger import say
 from tracebloc.exceptions import APIError, ModelValidationError, UnsupportedModelTypeError
@@ -296,8 +297,9 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
                 # Truncate long bodies (e.g. HTML 500 pages) to keep the
                 # eventual ModelValidationError message readable.
                 body_snippet = r.content.decode("utf-8", errors="replace")[:500]
-                self.failure_reason = (
-                    f"server returned HTTP {r.status_code}: {body_snippet}"
+                self.failure_reason = with_session_hint(
+                    f"server returned HTTP {r.status_code}: {body_snippet}",
+                    r.status_code,
                 )
             if not check_status:
                 tex = colored(

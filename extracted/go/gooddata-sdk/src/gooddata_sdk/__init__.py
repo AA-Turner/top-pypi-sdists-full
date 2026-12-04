@@ -90,6 +90,7 @@ if TYPE_CHECKING:
         ExportRequest,
         ExportSettings,
         GrandTotalsPosition,
+        ImageExportRequest,
         SlidesExportRequest,
         VisualExportRequest,
     )
@@ -214,6 +215,7 @@ if TYPE_CHECKING:
     from gooddata_sdk.catalog.validate_by_item import CatalogValidateByItem
     from gooddata_sdk.catalog.workspace.aac import (
         aac_attribute_hierarchy_to_declarative,
+        aac_computed_attribute_to_declarative,
         aac_dashboard_to_declarative,
         aac_dataset_to_declarative,
         aac_date_dataset_to_declarative,
@@ -221,6 +223,7 @@ if TYPE_CHECKING:
         aac_plugin_to_declarative,
         aac_visualization_to_declarative,
         declarative_attribute_hierarchy_to_aac,
+        declarative_computed_attribute_to_aac,
         declarative_dashboard_to_aac,
         declarative_dataset_to_aac,
         declarative_date_instance_to_aac,
@@ -238,6 +241,8 @@ if TYPE_CHECKING:
     from gooddata_sdk.catalog.workspace.declarative_model.workspace.analytics_model.analytics_model import (
         CatalogAbsolutePublisherDocumentPeriod,
         CatalogDeclarativeAnalytics,
+        CatalogDeclarativeComputedAttribute,
+        CatalogDeclarativeComputedAttributeContent,
         CatalogDeclarativeMemoryItem,
         CatalogDeclarativeMetric,
         CatalogDeclarativeParameter,
@@ -291,6 +296,13 @@ if TYPE_CHECKING:
         CatalogDeclarativeWorkspaceModel,
         CatalogDeclarativeWorkspaces,
     )
+    from gooddata_sdk.catalog.workspace.entity_model.content_objects.computed_attribute import (
+        CatalogComputedAttribute,
+        CatalogComputedAttributeAttributes,
+        CatalogComputedAttributeContent,
+        CatalogComputedAttributeDocument,
+        CatalogComputedAttributePostDocument,
+    )
     from gooddata_sdk.catalog.workspace.entity_model.content_objects.custom_application_setting import (
         CatalogCustomApplicationSetting,
     )
@@ -341,6 +353,7 @@ if TYPE_CHECKING:
     )
     from gooddata_sdk.compute.model.filter import (
         AbsoluteDateFilter,
+        AbsoluteGranularityDateFilter,
         AllMetricValueFilter,
         AllTimeDateFilter,
         AttributeFilter,
@@ -390,6 +403,7 @@ if TYPE_CHECKING:
 # are resolved on first access instead (PEP 562). Do not edit by hand -- see the script.
 _LAZY_IMPORTS: dict[str, str] = {
     "AbsoluteDateFilter": "gooddata_sdk.compute.model.filter",
+    "AbsoluteGranularityDateFilter": "gooddata_sdk.compute.model.filter",
     "AllMetricValueFilter": "gooddata_sdk.compute.model.filter",
     "AllTimeDateFilter": "gooddata_sdk.compute.model.filter",
     "ArithmeticMetric": "gooddata_sdk.compute.model.metric",
@@ -415,6 +429,11 @@ _LAZY_IMPORTS: dict[str, str] = {
     "CatalogBedrockAccessKeyAuth": "gooddata_sdk.catalog.organization.entity_model.llm_provider",
     "CatalogColorPalette": "gooddata_sdk.catalog.appearance.entity_model.color_palette",
     "CatalogColorPaletteAttributes": "gooddata_sdk.catalog.appearance.entity_model.color_palette",
+    "CatalogComputedAttribute": "gooddata_sdk.catalog.workspace.entity_model.content_objects.computed_attribute",
+    "CatalogComputedAttributeAttributes": "gooddata_sdk.catalog.workspace.entity_model.content_objects.computed_attribute",
+    "CatalogComputedAttributeContent": "gooddata_sdk.catalog.workspace.entity_model.content_objects.computed_attribute",
+    "CatalogComputedAttributeDocument": "gooddata_sdk.catalog.workspace.entity_model.content_objects.computed_attribute",
+    "CatalogComputedAttributePostDocument": "gooddata_sdk.catalog.workspace.entity_model.content_objects.computed_attribute",
     "CatalogContentSlideTemplate": "gooddata_sdk.catalog.organization.common.slide_template",
     "CatalogCoverSlideTemplate": "gooddata_sdk.catalog.organization.common.slide_template",
     "CatalogCspDirective": "gooddata_sdk.catalog.organization.entity_model.directive",
@@ -445,6 +464,8 @@ _LAZY_IMPORTS: dict[str, str] = {
     "CatalogDeclarativeAttribute": "gooddata_sdk.catalog.workspace.declarative_model.workspace.logical_model.dataset.dataset",
     "CatalogDeclarativeAutomation": "gooddata_sdk.catalog.workspace.declarative_model.workspace.automation",
     "CatalogDeclarativeColumn": "gooddata_sdk.catalog.data_source.declarative_model.physical_model.table",
+    "CatalogDeclarativeComputedAttribute": "gooddata_sdk.catalog.workspace.declarative_model.workspace.analytics_model.analytics_model",
+    "CatalogDeclarativeComputedAttributeContent": "gooddata_sdk.catalog.workspace.declarative_model.workspace.analytics_model.analytics_model",
     "CatalogDeclarativeDashboardPermissionsForAssignee": "gooddata_sdk.catalog.permission.declarative_model.permission",
     "CatalogDeclarativeDashboardPermissionsForAssigneeRule": "gooddata_sdk.catalog.permission.declarative_model.permission",
     "CatalogDeclarativeDataSource": "gooddata_sdk.catalog.data_source.declarative_model.data_source",
@@ -597,6 +618,7 @@ _LAZY_IMPORTS: dict[str, str] = {
     "HLLType": "gooddata_sdk.catalog.organization.service",
     "HLL_TYPE_SETTING_ID": "gooddata_sdk.catalog.organization.service",
     "HLL_TYPE_SETTING_TYPE": "gooddata_sdk.catalog.organization.service",
+    "ImageExportRequest": "gooddata_sdk.catalog.export.request",
     "InlineFilter": "gooddata_sdk.compute.model.filter",
     "InlineMetric": "gooddata_sdk.compute.model.metric",
     "KeyPairCredentials": "gooddata_sdk.catalog.entity",
@@ -647,6 +669,7 @@ _LAZY_IMPORTS: dict[str, str] = {
     "VisualizationMetric": "gooddata_sdk.visualization",
     "VisualizationService": "gooddata_sdk.visualization",
     "aac_attribute_hierarchy_to_declarative": "gooddata_sdk.catalog.workspace.aac",
+    "aac_computed_attribute_to_declarative": "gooddata_sdk.catalog.workspace.aac",
     "aac_dashboard_to_declarative": "gooddata_sdk.catalog.workspace.aac",
     "aac_dataset_to_declarative": "gooddata_sdk.catalog.workspace.aac",
     "aac_date_dataset_to_declarative": "gooddata_sdk.catalog.workspace.aac",
@@ -654,6 +677,7 @@ _LAZY_IMPORTS: dict[str, str] = {
     "aac_plugin_to_declarative": "gooddata_sdk.catalog.workspace.aac",
     "aac_visualization_to_declarative": "gooddata_sdk.catalog.workspace.aac",
     "declarative_attribute_hierarchy_to_aac": "gooddata_sdk.catalog.workspace.aac",
+    "declarative_computed_attribute_to_aac": "gooddata_sdk.catalog.workspace.aac",
     "declarative_dashboard_to_aac": "gooddata_sdk.catalog.workspace.aac",
     "declarative_dataset_to_aac": "gooddata_sdk.catalog.workspace.aac",
     "declarative_date_instance_to_aac": "gooddata_sdk.catalog.workspace.aac",
@@ -668,6 +692,7 @@ _LAZY_IMPORTS: dict[str, str] = {
 __all__ = [
     "__version__",
     "AbsoluteDateFilter",
+    "AbsoluteGranularityDateFilter",
     "AllMetricValueFilter",
     "AllTimeDateFilter",
     "ArithmeticMetric",
@@ -693,6 +718,11 @@ __all__ = [
     "CatalogBedrockAccessKeyAuth",
     "CatalogColorPalette",
     "CatalogColorPaletteAttributes",
+    "CatalogComputedAttribute",
+    "CatalogComputedAttributeAttributes",
+    "CatalogComputedAttributeContent",
+    "CatalogComputedAttributeDocument",
+    "CatalogComputedAttributePostDocument",
     "CatalogContentSlideTemplate",
     "CatalogCoverSlideTemplate",
     "CatalogCspDirective",
@@ -723,6 +753,8 @@ __all__ = [
     "CatalogDeclarativeAttribute",
     "CatalogDeclarativeAutomation",
     "CatalogDeclarativeColumn",
+    "CatalogDeclarativeComputedAttribute",
+    "CatalogDeclarativeComputedAttributeContent",
     "CatalogDeclarativeDashboardPermissionsForAssignee",
     "CatalogDeclarativeDashboardPermissionsForAssigneeRule",
     "CatalogDeclarativeDataSource",
@@ -875,6 +907,7 @@ __all__ = [
     "HLLType",
     "HLL_TYPE_SETTING_ID",
     "HLL_TYPE_SETTING_TYPE",
+    "ImageExportRequest",
     "InlineFilter",
     "InlineMetric",
     "KeyPairCredentials",
@@ -925,6 +958,7 @@ __all__ = [
     "VisualizationMetric",
     "VisualizationService",
     "aac_attribute_hierarchy_to_declarative",
+    "aac_computed_attribute_to_declarative",
     "aac_dashboard_to_declarative",
     "aac_dataset_to_declarative",
     "aac_date_dataset_to_declarative",
@@ -932,6 +966,7 @@ __all__ = [
     "aac_plugin_to_declarative",
     "aac_visualization_to_declarative",
     "declarative_attribute_hierarchy_to_aac",
+    "declarative_computed_attribute_to_aac",
     "declarative_dashboard_to_aac",
     "declarative_dataset_to_aac",
     "declarative_date_instance_to_aac",

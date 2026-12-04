@@ -91,7 +91,8 @@ def sync_detailed(
     - `end`: the last event, `{"complete": true}` when the whole log was sent, or
       `{"complete": false}` when the run finished without it.
     - `error`: `{"error": "..."}`, which also ends the stream, for example `Run unavailable` when no
-      run is found within about 60 seconds. Unknown run ids therefore return 200 followed by an
+      run is found within about 60 seconds, or that the run is externally controlled, whose logs stay
+      with its external runner. Unknown run ids therefore return 200 followed by an
       `error` event, not 404.
 
     Args:
@@ -138,7 +139,8 @@ def sync(
     - `end`: the last event, `{"complete": true}` when the whole log was sent, or
       `{"complete": false}` when the run finished without it.
     - `error`: `{"error": "..."}`, which also ends the stream, for example `Run unavailable` when no
-      run is found within about 60 seconds. Unknown run ids therefore return 200 followed by an
+      run is found within about 60 seconds, or that the run is externally controlled, whose logs stay
+      with its external runner. Unknown run ids therefore return 200 followed by an
       `error` event, not 404.
 
     Args:
@@ -180,7 +182,8 @@ async def asyncio_detailed(
     - `end`: the last event, `{"complete": true}` when the whole log was sent, or
       `{"complete": false}` when the run finished without it.
     - `error`: `{"error": "..."}`, which also ends the stream, for example `Run unavailable` when no
-      run is found within about 60 seconds. Unknown run ids therefore return 200 followed by an
+      run is found within about 60 seconds, or that the run is externally controlled, whose logs stay
+      with its external runner. Unknown run ids therefore return 200 followed by an
       `error` event, not 404.
 
     Args:
@@ -225,7 +228,8 @@ async def asyncio(
     - `end`: the last event, `{"complete": true}` when the whole log was sent, or
       `{"complete": false}` when the run finished without it.
     - `error`: `{"error": "..."}`, which also ends the stream, for example `Run unavailable` when no
-      run is found within about 60 seconds. Unknown run ids therefore return 200 followed by an
+      run is found within about 60 seconds, or that the run is externally controlled, whose logs stay
+      with its external runner. Unknown run ids therefore return 200 followed by an
       `error` event, not 404.
 
     Args:

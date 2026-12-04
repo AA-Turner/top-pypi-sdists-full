@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from .advanced_threat_protection_onboarding_device_setting_state import AdvancedThreatProtectionOnboardingDeviceSettingState
     from .advanced_threat_protection_onboarding_state_summary import AdvancedThreatProtectionOnboardingStateSummary
     from .agent import Agent
+    from .agentic_security_root import AgenticSecurityRoot
     from .agent_card_manifest import AgentCardManifest
     from .agent_collection import AgentCollection
     from .agent_communication_configuration import AgentCommunicationConfiguration
@@ -68,6 +69,7 @@ if TYPE_CHECKING:
     from .agent_instance import AgentInstance
     from .agent_registration import AgentRegistration
     from .agent_risk_detection import AgentRiskDetection
+    from .agent_run import AgentRun
     from .agent_user import AgentUser
     from .agreement import Agreement
     from .agreement_acceptance import AgreementAcceptance
@@ -223,6 +225,7 @@ if TYPE_CHECKING:
     from .authentication_events_policy import AuthenticationEventsPolicy
     from .authentication_event_listener import AuthenticationEventListener
     from .authentication_failure import AuthenticationFailure
+    from .authentication_feature_toggle_policy import AuthenticationFeatureTogglePolicy
     from .authentication_flows_policy import AuthenticationFlowsPolicy
     from .authentication_listener import AuthenticationListener
     from .authentication_method import AuthenticationMethod
@@ -360,6 +363,7 @@ if TYPE_CHECKING:
     from .checklist_item_v4 import ChecklistItemV4
     from .chrome_o_s_onboarding_settings import ChromeOSOnboardingSettings
     from .claims_mapping_policy import ClaimsMappingPolicy
+    from .classification_grading_job_response import ClassificationGradingJobResponse
     from .classification_job_response import ClassificationJobResponse
     from .cloud_app_security_profile import CloudAppSecurityProfile
     from .cloud_certification_authority import CloudCertificationAuthority
@@ -392,6 +396,7 @@ if TYPE_CHECKING:
     from .cloud_pc_bulk_resize import CloudPcBulkResize
     from .cloud_pc_bulk_restart import CloudPcBulkRestart
     from .cloud_pc_bulk_restore import CloudPcBulkRestore
+    from .cloud_pc_bulk_set_device_name import CloudPcBulkSetDeviceName
     from .cloud_pc_bulk_set_review_status import CloudPcBulkSetReviewStatus
     from .cloud_pc_bulk_troubleshoot import CloudPcBulkTroubleshoot
     from .cloud_pc_cloud_app import CloudPcCloudApp
@@ -429,6 +434,7 @@ if TYPE_CHECKING:
     from .company_subscription import CompanySubscription
     from .compliance_management_partner import ComplianceManagementPartner
     from .conditional_access_root import ConditionalAccessRoot
+    from .conditional_access_settings import ConditionalAccessSettings
     from .conditional_access_template import ConditionalAccessTemplate
     from .configuration_baseline import ConfigurationBaseline
     from .configuration_drift import ConfigurationDrift
@@ -436,6 +442,7 @@ if TYPE_CHECKING:
     from .configuration_monitor import ConfigurationMonitor
     from .configuration_monitoring_result import ConfigurationMonitoringResult
     from .configuration_snapshot_job import ConfigurationSnapshotJob
+    from .configuration_template import ConfigurationTemplate
     from .config_manager_collection import ConfigManagerCollection
     from .connected_organization import ConnectedOrganization
     from .connection_operation import ConnectionOperation
@@ -446,6 +453,7 @@ if TYPE_CHECKING:
     from .contact_merge_suggestions import ContactMergeSuggestions
     from .content_activity import ContentActivity
     from .content_link import ContentLink
+    from .content_management_root import ContentManagementRoot
     from .content_model import ContentModel
     from .content_sharing_session import ContentSharingSession
     from .content_type import ContentType
@@ -473,11 +481,16 @@ if TYPE_CHECKING:
     from .correlated_identity import CorrelatedIdentity
     from .cors_configuration_v2 import CorsConfiguration_v2
     from .cost_management_alert_setting import CostManagementAlertSetting
+    from .cost_management_funding_usage_record import CostManagementFundingUsageRecord
     from .cost_management_root import CostManagementRoot
+    from .cost_management_usage_report_root import CostManagementUsageReportRoot
     from .cost_management_user_balance import CostManagementUserBalance
+    from .cost_management_user_usage_service_detail import CostManagementUserUsageServiceDetail
+    from .cost_management_user_usage_session_detail import CostManagementUserUsageSessionDetail
     from .credential_usage_summary import CredentialUsageSummary
     from .credential_user_registration_count import CredentialUserRegistrationCount
     from .credential_user_registration_details import CredentialUserRegistrationDetails
+    from .credit_request import CreditRequest
     from .cross_tenant_access_policy import CrossTenantAccessPolicy
     from .cross_tenant_access_policy_configuration_default import CrossTenantAccessPolicyConfigurationDefault
     from .cross_tenant_calendar_availability_basic import CrossTenantCalendarAvailabilityBasic
@@ -701,6 +714,7 @@ if TYPE_CHECKING:
     from .drive_protection_units_bulk_addition_job import DriveProtectionUnitsBulkAdditionJob
     from .drive_restore_artifact import DriveRestoreArtifact
     from .drive_restore_artifacts_bulk_addition_request import DriveRestoreArtifactsBulkAdditionRequest
+    from .dynamic_permissions_management_root import DynamicPermissionsManagementRoot
     from .dynamic_rule_activity_log import DynamicRuleActivityLog
     from .eas_email_profile_configuration_base import EasEmailProfileConfigurationBase
     from .edge import Edge
@@ -791,6 +805,7 @@ if TYPE_CHECKING:
     from .entra_protection_policy import EntraProtectionPolicy
     from .entra_recovery_services.recovery import Recovery
     from .entra_recovery_services.recovery_change_object_base import RecoveryChangeObjectBase
+    from .entra_recovery_services.recovery_configuration import RecoveryConfiguration
     from .entra_recovery_services.recovery_job import RecoveryJob
     from .entra_recovery_services.recovery_job_base import RecoveryJobBase
     from .entra_recovery_services.recovery_preview_job import RecoveryPreviewJob
@@ -987,6 +1002,8 @@ if TYPE_CHECKING:
     from .identity_user_flow import IdentityUserFlow
     from .identity_user_flow_attribute import IdentityUserFlowAttribute
     from .identity_user_flow_attribute_assignment import IdentityUserFlowAttributeAssignment
+    from .identity_verification_event import IdentityVerificationEvent
+    from .identity_verification_status import IdentityVerificationStatus
     from .identity_verified_id_root import IdentityVerifiedIdRoot
     from .impacted_resource import ImpactedResource
     from .imported_apple_device_identity import ImportedAppleDeviceIdentity
@@ -1044,6 +1061,9 @@ if TYPE_CHECKING:
     from .intune_branding_profile_assignment import IntuneBrandingProfileAssignment
     from .invalid_license_alert_configuration import InvalidLicenseAlertConfiguration
     from .invalid_license_alert_incident import InvalidLicenseAlertIncident
+    from .investigation_input import InvestigationInput
+    from .investigation_output import InvestigationOutput
+    from .investigation_session import InvestigationSession
     from .invitation import Invitation
     from .invite_participants_operation import InviteParticipantsOperation
     from .invoke_user_flow_listener import InvokeUserFlowListener
@@ -1363,6 +1383,9 @@ if TYPE_CHECKING:
     from .networkaccess.tls_termination import TlsTermination
     from .networkaccess.url_destination_filtering_rule import UrlDestinationFilteringRule
     from .networkaccess.web_category_filtering_rule import WebCategoryFilteringRule
+    from .networkaccess.web_filtering_policy import WebFilteringPolicy
+    from .networkaccess.web_filtering_policy_link import WebFilteringPolicyLink
+    from .networkaccess.web_filtering_rule import WebFilteringRule
     from .news_link_page import NewsLinkPage
     from .note import Note
     from .notebook import Notebook
@@ -1544,6 +1567,7 @@ if TYPE_CHECKING:
     from .planner_user import PlannerUser
     from .plan_context_link import PlanContextLink
     from .platform_credential_authentication_method import PlatformCredentialAuthenticationMethod
+    from .playbook_definition import PlaybookDefinition
     from .play_prompt_operation import PlayPromptOperation
     from .policy_base import PolicyBase
     from .policy_deletable_root import PolicyDeletableRoot
@@ -1619,6 +1643,8 @@ if TYPE_CHECKING:
     from .provisioning_object_summary import ProvisioningObjectSummary
     from .public_key_infrastructure_root import PublicKeyInfrastructureRoot
     from .published_resource import PublishedResource
+    from .pull_print_printer import PullPrintPrinter
+    from .pull_print_printer_create_operation import PullPrintPrinterCreateOperation
     from .purchase_invoice_line import PurchaseInvoiceLine
     from .qr_code import QrCode
     from .qr_code_pin_authentication_method import QrCodePinAuthenticationMethod
@@ -1657,6 +1683,10 @@ if TYPE_CHECKING:
     from .reseller_delegated_admin_relationship import ResellerDelegatedAdminRelationship
     from .resource_account_key_authentication_method import ResourceAccountKeyAuthenticationMethod
     from .resource_operation import ResourceOperation
+    from .resource_policy_configuration import ResourcePolicyConfiguration
+    from .resource_policy_deletable_root import ResourcePolicyDeletableRoot
+    from .resource_policy_evaluation_event import ResourcePolicyEvaluationEvent
+    from .resource_policy_root import ResourcePolicyRoot
     from .resource_specific_permission_grant import ResourceSpecificPermissionGrant
     from .restore_artifacts_bulk_request_base import RestoreArtifactsBulkRequestBase
     from .restore_artifact_base import RestoreArtifactBase
@@ -1752,6 +1782,7 @@ if TYPE_CHECKING:
     from .security.citation_template import CitationTemplate
     from .security.cloud_app_discovery_report import CloudAppDiscoveryReport
     from .security.collaboration_root import CollaborationRoot
+    from .security.content_management.content_management_repository import ContentManagementRepository
     from .security.data_discovery_report import DataDiscoveryReport
     from .security.data_discovery_root import DataDiscoveryRoot
     from .security.data_set import DataSet
@@ -1811,6 +1842,7 @@ if TYPE_CHECKING:
     from .security.host_reputation import HostReputation
     from .security.host_ssl_certificate import HostSslCertificate
     from .security.host_tracker import HostTracker
+    from .security.hunting_saved_function import HuntingSavedFunction
     from .security.identity_accounts import IdentityAccounts
     from .security.identity_container import IdentityContainer
     from .security.incident import Incident
@@ -2028,6 +2060,7 @@ if TYPE_CHECKING:
     from .teams_template import TeamsTemplate
     from .teamwork import Teamwork
     from .teamwork_bot import TeamworkBot
+    from .teamwork_channel_tag import TeamworkChannelTag
     from .teamwork_custom_emoji import TeamworkCustomEmoji
     from .teamwork_device import TeamworkDevice
     from .teamwork_device_activity import TeamworkDeviceActivity
@@ -2324,6 +2357,8 @@ if TYPE_CHECKING:
     from .windows_management_app_health_summary import WindowsManagementAppHealthSummary
     from .windows_microsoft_edge_app import WindowsMicrosoftEdgeApp
     from .windows_mobile_m_s_i import WindowsMobileMSI
+    from .windows_msi_product_code_discovery import WindowsMsiProductCodeDiscovery
+    from .windows_package_full_name_discovery import WindowsPackageFullNameDiscovery
     from .windows_phone81_app_x import WindowsPhone81AppX
     from .windows_phone81_app_x_bundle import WindowsPhone81AppXBundle
     from .windows_phone81_certificate_profile_base import WindowsPhone81CertificateProfileBase
@@ -2345,8 +2380,11 @@ if TYPE_CHECKING:
     from .windows_quality_update_profile import WindowsQualityUpdateProfile
     from .windows_quality_update_profile_assignment import WindowsQualityUpdateProfileAssignment
     from .windows_restore_device_enrollment_configuration import WindowsRestoreDeviceEnrollmentConfiguration
+    from .windows_restricted_software import WindowsRestrictedSoftware
     from .windows_setting import WindowsSetting
     from .windows_setting_instance import WindowsSettingInstance
+    from .windows_software_compliance_policy import WindowsSoftwareCompliancePolicy
+    from .windows_software_discovery import WindowsSoftwareDiscovery
     from .windows_store_app import WindowsStoreApp
     from .windows_universal_app_x import WindowsUniversalAppX
     from .windows_universal_app_x_contained_app import WindowsUniversalAppXContainedApp
@@ -2714,6 +2752,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .agent_communication_configuration import AgentCommunicationConfiguration
 
             return AgentCommunicationConfiguration()
+        if mapping_value.casefold() == "#microsoft.graph.agenticSecurityRoot".casefold():
+            from .agentic_security_root import AgenticSecurityRoot
+
+            return AgenticSecurityRoot()
         if mapping_value.casefold() == "#microsoft.graph.agentIdentity".casefold():
             from .agent_identity import AgentIdentity
 
@@ -2738,6 +2780,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .agent_risk_detection import AgentRiskDetection
 
             return AgentRiskDetection()
+        if mapping_value.casefold() == "#microsoft.graph.agentRun".casefold():
+            from .agent_run import AgentRun
+
+            return AgentRun()
         if mapping_value.casefold() == "#microsoft.graph.agentUser".casefold():
             from .agent_user import AgentUser
 
@@ -3359,6 +3405,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .authentication_failure import AuthenticationFailure
 
             return AuthenticationFailure()
+        if mapping_value.casefold() == "#microsoft.graph.authenticationFeatureTogglePolicy".casefold():
+            from .authentication_feature_toggle_policy import AuthenticationFeatureTogglePolicy
+
+            return AuthenticationFeatureTogglePolicy()
         if mapping_value.casefold() == "#microsoft.graph.authenticationFlowsPolicy".casefold():
             from .authentication_flows_policy import AuthenticationFlowsPolicy
 
@@ -3913,6 +3963,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .claims_mapping_policy import ClaimsMappingPolicy
 
             return ClaimsMappingPolicy()
+        if mapping_value.casefold() == "#microsoft.graph.classificationGradingJobResponse".casefold():
+            from .classification_grading_job_response import ClassificationGradingJobResponse
+
+            return ClassificationGradingJobResponse()
         if mapping_value.casefold() == "#microsoft.graph.classificationJobResponse".casefold():
             from .classification_job_response import ClassificationJobResponse
 
@@ -4046,6 +4100,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .cloud_pc_bulk_restore import CloudPcBulkRestore
 
             return CloudPcBulkRestore()
+        if mapping_value.casefold() == "#microsoft.graph.cloudPcBulkSetDeviceName".casefold():
+            from .cloud_pc_bulk_set_device_name import CloudPcBulkSetDeviceName
+
+            return CloudPcBulkSetDeviceName()
         if mapping_value.casefold() == "#microsoft.graph.cloudPcBulkSetReviewStatus".casefold():
             from .cloud_pc_bulk_set_review_status import CloudPcBulkSetReviewStatus
 
@@ -4190,6 +4248,11 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .conditional_access_root import ConditionalAccessRoot
 
             return ConditionalAccessRoot()
+        if mapping_value.casefold() == "#microsoft.graph.conditionalAccessSettings".casefold():
+            from .conditional_access_settings import ConditionalAccessSettings
+            from .networkaccess.conditional_access_settings import ConditionalAccessSettings
+
+            return ConditionalAccessSettings()
         if mapping_value.casefold() == "#microsoft.graph.conditionalAccessTemplate".casefold():
             from .conditional_access_template import ConditionalAccessTemplate
 
@@ -4222,6 +4285,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .configuration_snapshot_job import ConfigurationSnapshotJob
 
             return ConfigurationSnapshotJob()
+        if mapping_value.casefold() == "#microsoft.graph.configurationTemplate".casefold():
+            from .configuration_template import ConfigurationTemplate
+
+            return ConfigurationTemplate()
         if mapping_value.casefold() == "#microsoft.graph.connectedOrganization".casefold():
             from .connected_organization import ConnectedOrganization
 
@@ -4259,6 +4326,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .content_link import ContentLink
 
             return ContentLink()
+        if mapping_value.casefold() == "#microsoft.graph.contentManagementRoot".casefold():
+            from .content_management_root import ContentManagementRoot
+
+            return ContentManagementRoot()
         if mapping_value.casefold() == "#microsoft.graph.contentModel".casefold():
             from .content_model import ContentModel
 
@@ -4367,14 +4438,30 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .cost_management_alert_setting import CostManagementAlertSetting
 
             return CostManagementAlertSetting()
+        if mapping_value.casefold() == "#microsoft.graph.costManagementFundingUsageRecord".casefold():
+            from .cost_management_funding_usage_record import CostManagementFundingUsageRecord
+
+            return CostManagementFundingUsageRecord()
         if mapping_value.casefold() == "#microsoft.graph.costManagementRoot".casefold():
             from .cost_management_root import CostManagementRoot
 
             return CostManagementRoot()
+        if mapping_value.casefold() == "#microsoft.graph.costManagementUsageReportRoot".casefold():
+            from .cost_management_usage_report_root import CostManagementUsageReportRoot
+
+            return CostManagementUsageReportRoot()
         if mapping_value.casefold() == "#microsoft.graph.costManagementUserBalance".casefold():
             from .cost_management_user_balance import CostManagementUserBalance
 
             return CostManagementUserBalance()
+        if mapping_value.casefold() == "#microsoft.graph.costManagementUserUsageServiceDetail".casefold():
+            from .cost_management_user_usage_service_detail import CostManagementUserUsageServiceDetail
+
+            return CostManagementUserUsageServiceDetail()
+        if mapping_value.casefold() == "#microsoft.graph.costManagementUserUsageSessionDetail".casefold():
+            from .cost_management_user_usage_session_detail import CostManagementUserUsageSessionDetail
+
+            return CostManagementUserUsageSessionDetail()
         if mapping_value.casefold() == "#microsoft.graph.credentialUsageSummary".casefold():
             from .credential_usage_summary import CredentialUsageSummary
 
@@ -4387,6 +4474,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .credential_user_registration_details import CredentialUserRegistrationDetails
 
             return CredentialUserRegistrationDetails()
+        if mapping_value.casefold() == "#microsoft.graph.creditRequest".casefold():
+            from .credit_request import CreditRequest
+
+            return CreditRequest()
         if mapping_value.casefold() == "#microsoft.graph.crossTenantAccessPolicy".casefold():
             from .cross_tenant_access_policy import CrossTenantAccessPolicy
 
@@ -5281,6 +5372,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .drive_restore_artifacts_bulk_addition_request import DriveRestoreArtifactsBulkAdditionRequest
 
             return DriveRestoreArtifactsBulkAdditionRequest()
+        if mapping_value.casefold() == "#microsoft.graph.dynamicPermissionsManagementRoot".casefold():
+            from .dynamic_permissions_management_root import DynamicPermissionsManagementRoot
+
+            return DynamicPermissionsManagementRoot()
         if mapping_value.casefold() == "#microsoft.graph.dynamicRuleActivityLog".casefold():
             from .dynamic_rule_activity_log import DynamicRuleActivityLog
 
@@ -5654,6 +5749,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .entra_recovery_services.recovery_change_object_base import RecoveryChangeObjectBase
 
             return RecoveryChangeObjectBase()
+        if mapping_value.casefold() == "#microsoft.graph.entraRecoveryServices.recoveryConfiguration".casefold():
+            from .entra_recovery_services.recovery_configuration import RecoveryConfiguration
+
+            return RecoveryConfiguration()
         if mapping_value.casefold() == "#microsoft.graph.entraRecoveryServices.recoveryJob".casefold():
             from .entra_recovery_services.recovery_job import RecoveryJob
 
@@ -6448,6 +6547,14 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .identity_user_flow_attribute_assignment import IdentityUserFlowAttributeAssignment
 
             return IdentityUserFlowAttributeAssignment()
+        if mapping_value.casefold() == "#microsoft.graph.identityVerificationEvent".casefold():
+            from .identity_verification_event import IdentityVerificationEvent
+
+            return IdentityVerificationEvent()
+        if mapping_value.casefold() == "#microsoft.graph.identityVerificationStatus".casefold():
+            from .identity_verification_status import IdentityVerificationStatus
+
+            return IdentityVerificationStatus()
         if mapping_value.casefold() == "#microsoft.graph.identityVerifiedIdRoot".casefold():
             from .identity_verified_id_root import IdentityVerifiedIdRoot
 
@@ -6677,6 +6784,18 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .invalid_license_alert_incident import InvalidLicenseAlertIncident
 
             return InvalidLicenseAlertIncident()
+        if mapping_value.casefold() == "#microsoft.graph.investigationInput".casefold():
+            from .investigation_input import InvestigationInput
+
+            return InvestigationInput()
+        if mapping_value.casefold() == "#microsoft.graph.investigationOutput".casefold():
+            from .investigation_output import InvestigationOutput
+
+            return InvestigationOutput()
+        if mapping_value.casefold() == "#microsoft.graph.investigationSession".casefold():
+            from .investigation_session import InvestigationSession
+
+            return InvestigationSession()
         if mapping_value.casefold() == "#microsoft.graph.invitation".casefold():
             from .invitation import Invitation
 
@@ -7793,6 +7912,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
 
             return ConditionalAccessPolicy()
         if mapping_value.casefold() == "#microsoft.graph.networkaccess.conditionalAccessSettings".casefold():
+            from .conditional_access_settings import ConditionalAccessSettings
             from .networkaccess.conditional_access_settings import ConditionalAccessSettings
 
             return ConditionalAccessSettings()
@@ -7962,6 +8082,18 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .networkaccess.web_category_filtering_rule import WebCategoryFilteringRule
 
             return WebCategoryFilteringRule()
+        if mapping_value.casefold() == "#microsoft.graph.networkaccess.webFilteringPolicy".casefold():
+            from .networkaccess.web_filtering_policy import WebFilteringPolicy
+
+            return WebFilteringPolicy()
+        if mapping_value.casefold() == "#microsoft.graph.networkaccess.webFilteringPolicyLink".casefold():
+            from .networkaccess.web_filtering_policy_link import WebFilteringPolicyLink
+
+            return WebFilteringPolicyLink()
+        if mapping_value.casefold() == "#microsoft.graph.networkaccess.webFilteringRule".casefold():
+            from .networkaccess.web_filtering_rule import WebFilteringRule
+
+            return WebFilteringRule()
         if mapping_value.casefold() == "#microsoft.graph.newsLinkPage".casefold():
             from .news_link_page import NewsLinkPage
 
@@ -8689,6 +8821,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .platform_credential_authentication_method import PlatformCredentialAuthenticationMethod
 
             return PlatformCredentialAuthenticationMethod()
+        if mapping_value.casefold() == "#microsoft.graph.playbookDefinition".casefold():
+            from .playbook_definition import PlaybookDefinition
+
+            return PlaybookDefinition()
         if mapping_value.casefold() == "#microsoft.graph.playPromptOperation".casefold():
             from .play_prompt_operation import PlayPromptOperation
 
@@ -8991,6 +9127,14 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .published_resource import PublishedResource
 
             return PublishedResource()
+        if mapping_value.casefold() == "#microsoft.graph.pullPrintPrinter".casefold():
+            from .pull_print_printer import PullPrintPrinter
+
+            return PullPrintPrinter()
+        if mapping_value.casefold() == "#microsoft.graph.pullPrintPrinterCreateOperation".casefold():
+            from .pull_print_printer_create_operation import PullPrintPrinterCreateOperation
+
+            return PullPrintPrinterCreateOperation()
         if mapping_value.casefold() == "#microsoft.graph.purchaseInvoiceLine".casefold():
             from .purchase_invoice_line import PurchaseInvoiceLine
 
@@ -9143,6 +9287,22 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .resource_operation import ResourceOperation
 
             return ResourceOperation()
+        if mapping_value.casefold() == "#microsoft.graph.resourcePolicyConfiguration".casefold():
+            from .resource_policy_configuration import ResourcePolicyConfiguration
+
+            return ResourcePolicyConfiguration()
+        if mapping_value.casefold() == "#microsoft.graph.resourcePolicyDeletableRoot".casefold():
+            from .resource_policy_deletable_root import ResourcePolicyDeletableRoot
+
+            return ResourcePolicyDeletableRoot()
+        if mapping_value.casefold() == "#microsoft.graph.resourcePolicyEvaluationEvent".casefold():
+            from .resource_policy_evaluation_event import ResourcePolicyEvaluationEvent
+
+            return ResourcePolicyEvaluationEvent()
+        if mapping_value.casefold() == "#microsoft.graph.resourcePolicyRoot".casefold():
+            from .resource_policy_root import ResourcePolicyRoot
+
+            return ResourcePolicyRoot()
         if mapping_value.casefold() == "#microsoft.graph.resourceSpecificPermissionGrant".casefold():
             from .resource_specific_permission_grant import ResourceSpecificPermissionGrant
 
@@ -9537,6 +9697,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .security.collaboration_root import CollaborationRoot
 
             return CollaborationRoot()
+        if mapping_value.casefold() == "#microsoft.graph.security.contentManagement.contentManagementRepository".casefold():
+            from .security.content_management.content_management_repository import ContentManagementRepository
+
+            return ContentManagementRepository()
         if mapping_value.casefold() == "#microsoft.graph.security.dataDiscoveryReport".casefold():
             from .security.data_discovery_report import DataDiscoveryReport
 
@@ -9775,6 +9939,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .security.host_tracker import HostTracker
 
             return HostTracker()
+        if mapping_value.casefold() == "#microsoft.graph.security.huntingSavedFunction".casefold():
+            from .security.hunting_saved_function import HuntingSavedFunction
+
+            return HuntingSavedFunction()
         if mapping_value.casefold() == "#microsoft.graph.security.identityAccounts".casefold():
             from .security.identity_accounts import IdentityAccounts
 
@@ -10669,6 +10837,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .teamwork_bot import TeamworkBot
 
             return TeamworkBot()
+        if mapping_value.casefold() == "#microsoft.graph.teamworkChannelTag".casefold():
+            from .teamwork_channel_tag import TeamworkChannelTag
+
+            return TeamworkChannelTag()
         if mapping_value.casefold() == "#microsoft.graph.teamworkCustomEmoji".casefold():
             from .teamwork_custom_emoji import TeamworkCustomEmoji
 
@@ -11846,6 +12018,14 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .windows_mobile_m_s_i import WindowsMobileMSI
 
             return WindowsMobileMSI()
+        if mapping_value.casefold() == "#microsoft.graph.windowsMsiProductCodeDiscovery".casefold():
+            from .windows_msi_product_code_discovery import WindowsMsiProductCodeDiscovery
+
+            return WindowsMsiProductCodeDiscovery()
+        if mapping_value.casefold() == "#microsoft.graph.windowsPackageFullNameDiscovery".casefold():
+            from .windows_package_full_name_discovery import WindowsPackageFullNameDiscovery
+
+            return WindowsPackageFullNameDiscovery()
         if mapping_value.casefold() == "#microsoft.graph.windowsPhone81AppX".casefold():
             from .windows_phone81_app_x import WindowsPhone81AppX
 
@@ -11931,6 +12111,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .windows_restore_device_enrollment_configuration import WindowsRestoreDeviceEnrollmentConfiguration
 
             return WindowsRestoreDeviceEnrollmentConfiguration()
+        if mapping_value.casefold() == "#microsoft.graph.windowsRestrictedSoftware".casefold():
+            from .windows_restricted_software import WindowsRestrictedSoftware
+
+            return WindowsRestrictedSoftware()
         if mapping_value.casefold() == "#microsoft.graph.windowsSetting".casefold():
             from .windows_setting import WindowsSetting
 
@@ -11939,6 +12123,14 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
             from .windows_setting_instance import WindowsSettingInstance
 
             return WindowsSettingInstance()
+        if mapping_value.casefold() == "#microsoft.graph.windowsSoftwareCompliancePolicy".casefold():
+            from .windows_software_compliance_policy import WindowsSoftwareCompliancePolicy
+
+            return WindowsSoftwareCompliancePolicy()
+        if mapping_value.casefold() == "#microsoft.graph.windowsSoftwareDiscovery".casefold():
+            from .windows_software_discovery import WindowsSoftwareDiscovery
+
+            return WindowsSoftwareDiscovery()
         if mapping_value.casefold() == "#microsoft.graph.windowsStoreApp".casefold():
             from .windows_store_app import WindowsStoreApp
 
@@ -12458,6 +12650,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .advanced_threat_protection_onboarding_device_setting_state import AdvancedThreatProtectionOnboardingDeviceSettingState
         from .advanced_threat_protection_onboarding_state_summary import AdvancedThreatProtectionOnboardingStateSummary
         from .agent import Agent
+        from .agentic_security_root import AgenticSecurityRoot
         from .agent_card_manifest import AgentCardManifest
         from .agent_collection import AgentCollection
         from .agent_communication_configuration import AgentCommunicationConfiguration
@@ -12467,6 +12660,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .agent_instance import AgentInstance
         from .agent_registration import AgentRegistration
         from .agent_risk_detection import AgentRiskDetection
+        from .agent_run import AgentRun
         from .agent_user import AgentUser
         from .agreement import Agreement
         from .agreement_acceptance import AgreementAcceptance
@@ -12622,6 +12816,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .authentication_events_policy import AuthenticationEventsPolicy
         from .authentication_event_listener import AuthenticationEventListener
         from .authentication_failure import AuthenticationFailure
+        from .authentication_feature_toggle_policy import AuthenticationFeatureTogglePolicy
         from .authentication_flows_policy import AuthenticationFlowsPolicy
         from .authentication_listener import AuthenticationListener
         from .authentication_method import AuthenticationMethod
@@ -12759,6 +12954,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .checklist_item_v4 import ChecklistItemV4
         from .chrome_o_s_onboarding_settings import ChromeOSOnboardingSettings
         from .claims_mapping_policy import ClaimsMappingPolicy
+        from .classification_grading_job_response import ClassificationGradingJobResponse
         from .classification_job_response import ClassificationJobResponse
         from .cloud_app_security_profile import CloudAppSecurityProfile
         from .cloud_certification_authority import CloudCertificationAuthority
@@ -12791,6 +12987,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .cloud_pc_bulk_resize import CloudPcBulkResize
         from .cloud_pc_bulk_restart import CloudPcBulkRestart
         from .cloud_pc_bulk_restore import CloudPcBulkRestore
+        from .cloud_pc_bulk_set_device_name import CloudPcBulkSetDeviceName
         from .cloud_pc_bulk_set_review_status import CloudPcBulkSetReviewStatus
         from .cloud_pc_bulk_troubleshoot import CloudPcBulkTroubleshoot
         from .cloud_pc_cloud_app import CloudPcCloudApp
@@ -12828,6 +13025,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .company_subscription import CompanySubscription
         from .compliance_management_partner import ComplianceManagementPartner
         from .conditional_access_root import ConditionalAccessRoot
+        from .conditional_access_settings import ConditionalAccessSettings
         from .conditional_access_template import ConditionalAccessTemplate
         from .configuration_baseline import ConfigurationBaseline
         from .configuration_drift import ConfigurationDrift
@@ -12835,6 +13033,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .configuration_monitor import ConfigurationMonitor
         from .configuration_monitoring_result import ConfigurationMonitoringResult
         from .configuration_snapshot_job import ConfigurationSnapshotJob
+        from .configuration_template import ConfigurationTemplate
         from .config_manager_collection import ConfigManagerCollection
         from .connected_organization import ConnectedOrganization
         from .connection_operation import ConnectionOperation
@@ -12845,6 +13044,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .contact_merge_suggestions import ContactMergeSuggestions
         from .content_activity import ContentActivity
         from .content_link import ContentLink
+        from .content_management_root import ContentManagementRoot
         from .content_model import ContentModel
         from .content_sharing_session import ContentSharingSession
         from .content_type import ContentType
@@ -12872,11 +13072,16 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .correlated_identity import CorrelatedIdentity
         from .cors_configuration_v2 import CorsConfiguration_v2
         from .cost_management_alert_setting import CostManagementAlertSetting
+        from .cost_management_funding_usage_record import CostManagementFundingUsageRecord
         from .cost_management_root import CostManagementRoot
+        from .cost_management_usage_report_root import CostManagementUsageReportRoot
         from .cost_management_user_balance import CostManagementUserBalance
+        from .cost_management_user_usage_service_detail import CostManagementUserUsageServiceDetail
+        from .cost_management_user_usage_session_detail import CostManagementUserUsageSessionDetail
         from .credential_usage_summary import CredentialUsageSummary
         from .credential_user_registration_count import CredentialUserRegistrationCount
         from .credential_user_registration_details import CredentialUserRegistrationDetails
+        from .credit_request import CreditRequest
         from .cross_tenant_access_policy import CrossTenantAccessPolicy
         from .cross_tenant_access_policy_configuration_default import CrossTenantAccessPolicyConfigurationDefault
         from .cross_tenant_calendar_availability_basic import CrossTenantCalendarAvailabilityBasic
@@ -13100,6 +13305,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .drive_protection_units_bulk_addition_job import DriveProtectionUnitsBulkAdditionJob
         from .drive_restore_artifact import DriveRestoreArtifact
         from .drive_restore_artifacts_bulk_addition_request import DriveRestoreArtifactsBulkAdditionRequest
+        from .dynamic_permissions_management_root import DynamicPermissionsManagementRoot
         from .dynamic_rule_activity_log import DynamicRuleActivityLog
         from .eas_email_profile_configuration_base import EasEmailProfileConfigurationBase
         from .edge import Edge
@@ -13190,6 +13396,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .entra_protection_policy import EntraProtectionPolicy
         from .entra_recovery_services.recovery import Recovery
         from .entra_recovery_services.recovery_change_object_base import RecoveryChangeObjectBase
+        from .entra_recovery_services.recovery_configuration import RecoveryConfiguration
         from .entra_recovery_services.recovery_job import RecoveryJob
         from .entra_recovery_services.recovery_job_base import RecoveryJobBase
         from .entra_recovery_services.recovery_preview_job import RecoveryPreviewJob
@@ -13386,6 +13593,8 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .identity_user_flow import IdentityUserFlow
         from .identity_user_flow_attribute import IdentityUserFlowAttribute
         from .identity_user_flow_attribute_assignment import IdentityUserFlowAttributeAssignment
+        from .identity_verification_event import IdentityVerificationEvent
+        from .identity_verification_status import IdentityVerificationStatus
         from .identity_verified_id_root import IdentityVerifiedIdRoot
         from .impacted_resource import ImpactedResource
         from .imported_apple_device_identity import ImportedAppleDeviceIdentity
@@ -13443,6 +13652,9 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .intune_branding_profile_assignment import IntuneBrandingProfileAssignment
         from .invalid_license_alert_configuration import InvalidLicenseAlertConfiguration
         from .invalid_license_alert_incident import InvalidLicenseAlertIncident
+        from .investigation_input import InvestigationInput
+        from .investigation_output import InvestigationOutput
+        from .investigation_session import InvestigationSession
         from .invitation import Invitation
         from .invite_participants_operation import InviteParticipantsOperation
         from .invoke_user_flow_listener import InvokeUserFlowListener
@@ -13762,6 +13974,9 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .networkaccess.tls_termination import TlsTermination
         from .networkaccess.url_destination_filtering_rule import UrlDestinationFilteringRule
         from .networkaccess.web_category_filtering_rule import WebCategoryFilteringRule
+        from .networkaccess.web_filtering_policy import WebFilteringPolicy
+        from .networkaccess.web_filtering_policy_link import WebFilteringPolicyLink
+        from .networkaccess.web_filtering_rule import WebFilteringRule
         from .news_link_page import NewsLinkPage
         from .note import Note
         from .notebook import Notebook
@@ -13943,6 +14158,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .planner_user import PlannerUser
         from .plan_context_link import PlanContextLink
         from .platform_credential_authentication_method import PlatformCredentialAuthenticationMethod
+        from .playbook_definition import PlaybookDefinition
         from .play_prompt_operation import PlayPromptOperation
         from .policy_base import PolicyBase
         from .policy_deletable_root import PolicyDeletableRoot
@@ -14018,6 +14234,8 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .provisioning_object_summary import ProvisioningObjectSummary
         from .public_key_infrastructure_root import PublicKeyInfrastructureRoot
         from .published_resource import PublishedResource
+        from .pull_print_printer import PullPrintPrinter
+        from .pull_print_printer_create_operation import PullPrintPrinterCreateOperation
         from .purchase_invoice_line import PurchaseInvoiceLine
         from .qr_code import QrCode
         from .qr_code_pin_authentication_method import QrCodePinAuthenticationMethod
@@ -14056,6 +14274,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .reseller_delegated_admin_relationship import ResellerDelegatedAdminRelationship
         from .resource_account_key_authentication_method import ResourceAccountKeyAuthenticationMethod
         from .resource_operation import ResourceOperation
+        from .resource_policy_configuration import ResourcePolicyConfiguration
+        from .resource_policy_deletable_root import ResourcePolicyDeletableRoot
+        from .resource_policy_evaluation_event import ResourcePolicyEvaluationEvent
+        from .resource_policy_root import ResourcePolicyRoot
         from .resource_specific_permission_grant import ResourceSpecificPermissionGrant
         from .restore_artifacts_bulk_request_base import RestoreArtifactsBulkRequestBase
         from .restore_artifact_base import RestoreArtifactBase
@@ -14151,6 +14373,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .security.citation_template import CitationTemplate
         from .security.cloud_app_discovery_report import CloudAppDiscoveryReport
         from .security.collaboration_root import CollaborationRoot
+        from .security.content_management.content_management_repository import ContentManagementRepository
         from .security.data_discovery_report import DataDiscoveryReport
         from .security.data_discovery_root import DataDiscoveryRoot
         from .security.data_set import DataSet
@@ -14210,6 +14433,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .security.host_reputation import HostReputation
         from .security.host_ssl_certificate import HostSslCertificate
         from .security.host_tracker import HostTracker
+        from .security.hunting_saved_function import HuntingSavedFunction
         from .security.identity_accounts import IdentityAccounts
         from .security.identity_container import IdentityContainer
         from .security.incident import Incident
@@ -14427,6 +14651,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .teams_template import TeamsTemplate
         from .teamwork import Teamwork
         from .teamwork_bot import TeamworkBot
+        from .teamwork_channel_tag import TeamworkChannelTag
         from .teamwork_custom_emoji import TeamworkCustomEmoji
         from .teamwork_device import TeamworkDevice
         from .teamwork_device_activity import TeamworkDeviceActivity
@@ -14723,6 +14948,8 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .windows_management_app_health_summary import WindowsManagementAppHealthSummary
         from .windows_microsoft_edge_app import WindowsMicrosoftEdgeApp
         from .windows_mobile_m_s_i import WindowsMobileMSI
+        from .windows_msi_product_code_discovery import WindowsMsiProductCodeDiscovery
+        from .windows_package_full_name_discovery import WindowsPackageFullNameDiscovery
         from .windows_phone81_app_x import WindowsPhone81AppX
         from .windows_phone81_app_x_bundle import WindowsPhone81AppXBundle
         from .windows_phone81_certificate_profile_base import WindowsPhone81CertificateProfileBase
@@ -14744,8 +14971,11 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .windows_quality_update_profile import WindowsQualityUpdateProfile
         from .windows_quality_update_profile_assignment import WindowsQualityUpdateProfileAssignment
         from .windows_restore_device_enrollment_configuration import WindowsRestoreDeviceEnrollmentConfiguration
+        from .windows_restricted_software import WindowsRestrictedSoftware
         from .windows_setting import WindowsSetting
         from .windows_setting_instance import WindowsSettingInstance
+        from .windows_software_compliance_policy import WindowsSoftwareCompliancePolicy
+        from .windows_software_discovery import WindowsSoftwareDiscovery
         from .windows_store_app import WindowsStoreApp
         from .windows_universal_app_x import WindowsUniversalAppX
         from .windows_universal_app_x_contained_app import WindowsUniversalAppXContainedApp
@@ -14914,6 +15144,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .advanced_threat_protection_onboarding_device_setting_state import AdvancedThreatProtectionOnboardingDeviceSettingState
         from .advanced_threat_protection_onboarding_state_summary import AdvancedThreatProtectionOnboardingStateSummary
         from .agent import Agent
+        from .agentic_security_root import AgenticSecurityRoot
         from .agent_card_manifest import AgentCardManifest
         from .agent_collection import AgentCollection
         from .agent_communication_configuration import AgentCommunicationConfiguration
@@ -14923,6 +15154,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .agent_instance import AgentInstance
         from .agent_registration import AgentRegistration
         from .agent_risk_detection import AgentRiskDetection
+        from .agent_run import AgentRun
         from .agent_user import AgentUser
         from .agreement import Agreement
         from .agreement_acceptance import AgreementAcceptance
@@ -15078,6 +15310,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .authentication_events_policy import AuthenticationEventsPolicy
         from .authentication_event_listener import AuthenticationEventListener
         from .authentication_failure import AuthenticationFailure
+        from .authentication_feature_toggle_policy import AuthenticationFeatureTogglePolicy
         from .authentication_flows_policy import AuthenticationFlowsPolicy
         from .authentication_listener import AuthenticationListener
         from .authentication_method import AuthenticationMethod
@@ -15215,6 +15448,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .checklist_item_v4 import ChecklistItemV4
         from .chrome_o_s_onboarding_settings import ChromeOSOnboardingSettings
         from .claims_mapping_policy import ClaimsMappingPolicy
+        from .classification_grading_job_response import ClassificationGradingJobResponse
         from .classification_job_response import ClassificationJobResponse
         from .cloud_app_security_profile import CloudAppSecurityProfile
         from .cloud_certification_authority import CloudCertificationAuthority
@@ -15247,6 +15481,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .cloud_pc_bulk_resize import CloudPcBulkResize
         from .cloud_pc_bulk_restart import CloudPcBulkRestart
         from .cloud_pc_bulk_restore import CloudPcBulkRestore
+        from .cloud_pc_bulk_set_device_name import CloudPcBulkSetDeviceName
         from .cloud_pc_bulk_set_review_status import CloudPcBulkSetReviewStatus
         from .cloud_pc_bulk_troubleshoot import CloudPcBulkTroubleshoot
         from .cloud_pc_cloud_app import CloudPcCloudApp
@@ -15284,6 +15519,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .company_subscription import CompanySubscription
         from .compliance_management_partner import ComplianceManagementPartner
         from .conditional_access_root import ConditionalAccessRoot
+        from .conditional_access_settings import ConditionalAccessSettings
         from .conditional_access_template import ConditionalAccessTemplate
         from .configuration_baseline import ConfigurationBaseline
         from .configuration_drift import ConfigurationDrift
@@ -15291,6 +15527,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .configuration_monitor import ConfigurationMonitor
         from .configuration_monitoring_result import ConfigurationMonitoringResult
         from .configuration_snapshot_job import ConfigurationSnapshotJob
+        from .configuration_template import ConfigurationTemplate
         from .config_manager_collection import ConfigManagerCollection
         from .connected_organization import ConnectedOrganization
         from .connection_operation import ConnectionOperation
@@ -15301,6 +15538,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .contact_merge_suggestions import ContactMergeSuggestions
         from .content_activity import ContentActivity
         from .content_link import ContentLink
+        from .content_management_root import ContentManagementRoot
         from .content_model import ContentModel
         from .content_sharing_session import ContentSharingSession
         from .content_type import ContentType
@@ -15328,11 +15566,16 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .correlated_identity import CorrelatedIdentity
         from .cors_configuration_v2 import CorsConfiguration_v2
         from .cost_management_alert_setting import CostManagementAlertSetting
+        from .cost_management_funding_usage_record import CostManagementFundingUsageRecord
         from .cost_management_root import CostManagementRoot
+        from .cost_management_usage_report_root import CostManagementUsageReportRoot
         from .cost_management_user_balance import CostManagementUserBalance
+        from .cost_management_user_usage_service_detail import CostManagementUserUsageServiceDetail
+        from .cost_management_user_usage_session_detail import CostManagementUserUsageSessionDetail
         from .credential_usage_summary import CredentialUsageSummary
         from .credential_user_registration_count import CredentialUserRegistrationCount
         from .credential_user_registration_details import CredentialUserRegistrationDetails
+        from .credit_request import CreditRequest
         from .cross_tenant_access_policy import CrossTenantAccessPolicy
         from .cross_tenant_access_policy_configuration_default import CrossTenantAccessPolicyConfigurationDefault
         from .cross_tenant_calendar_availability_basic import CrossTenantCalendarAvailabilityBasic
@@ -15556,6 +15799,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .drive_protection_units_bulk_addition_job import DriveProtectionUnitsBulkAdditionJob
         from .drive_restore_artifact import DriveRestoreArtifact
         from .drive_restore_artifacts_bulk_addition_request import DriveRestoreArtifactsBulkAdditionRequest
+        from .dynamic_permissions_management_root import DynamicPermissionsManagementRoot
         from .dynamic_rule_activity_log import DynamicRuleActivityLog
         from .eas_email_profile_configuration_base import EasEmailProfileConfigurationBase
         from .edge import Edge
@@ -15646,6 +15890,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .entra_protection_policy import EntraProtectionPolicy
         from .entra_recovery_services.recovery import Recovery
         from .entra_recovery_services.recovery_change_object_base import RecoveryChangeObjectBase
+        from .entra_recovery_services.recovery_configuration import RecoveryConfiguration
         from .entra_recovery_services.recovery_job import RecoveryJob
         from .entra_recovery_services.recovery_job_base import RecoveryJobBase
         from .entra_recovery_services.recovery_preview_job import RecoveryPreviewJob
@@ -15842,6 +16087,8 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .identity_user_flow import IdentityUserFlow
         from .identity_user_flow_attribute import IdentityUserFlowAttribute
         from .identity_user_flow_attribute_assignment import IdentityUserFlowAttributeAssignment
+        from .identity_verification_event import IdentityVerificationEvent
+        from .identity_verification_status import IdentityVerificationStatus
         from .identity_verified_id_root import IdentityVerifiedIdRoot
         from .impacted_resource import ImpactedResource
         from .imported_apple_device_identity import ImportedAppleDeviceIdentity
@@ -15899,6 +16146,9 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .intune_branding_profile_assignment import IntuneBrandingProfileAssignment
         from .invalid_license_alert_configuration import InvalidLicenseAlertConfiguration
         from .invalid_license_alert_incident import InvalidLicenseAlertIncident
+        from .investigation_input import InvestigationInput
+        from .investigation_output import InvestigationOutput
+        from .investigation_session import InvestigationSession
         from .invitation import Invitation
         from .invite_participants_operation import InviteParticipantsOperation
         from .invoke_user_flow_listener import InvokeUserFlowListener
@@ -16218,6 +16468,9 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .networkaccess.tls_termination import TlsTermination
         from .networkaccess.url_destination_filtering_rule import UrlDestinationFilteringRule
         from .networkaccess.web_category_filtering_rule import WebCategoryFilteringRule
+        from .networkaccess.web_filtering_policy import WebFilteringPolicy
+        from .networkaccess.web_filtering_policy_link import WebFilteringPolicyLink
+        from .networkaccess.web_filtering_rule import WebFilteringRule
         from .news_link_page import NewsLinkPage
         from .note import Note
         from .notebook import Notebook
@@ -16399,6 +16652,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .planner_user import PlannerUser
         from .plan_context_link import PlanContextLink
         from .platform_credential_authentication_method import PlatformCredentialAuthenticationMethod
+        from .playbook_definition import PlaybookDefinition
         from .play_prompt_operation import PlayPromptOperation
         from .policy_base import PolicyBase
         from .policy_deletable_root import PolicyDeletableRoot
@@ -16474,6 +16728,8 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .provisioning_object_summary import ProvisioningObjectSummary
         from .public_key_infrastructure_root import PublicKeyInfrastructureRoot
         from .published_resource import PublishedResource
+        from .pull_print_printer import PullPrintPrinter
+        from .pull_print_printer_create_operation import PullPrintPrinterCreateOperation
         from .purchase_invoice_line import PurchaseInvoiceLine
         from .qr_code import QrCode
         from .qr_code_pin_authentication_method import QrCodePinAuthenticationMethod
@@ -16512,6 +16768,10 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .reseller_delegated_admin_relationship import ResellerDelegatedAdminRelationship
         from .resource_account_key_authentication_method import ResourceAccountKeyAuthenticationMethod
         from .resource_operation import ResourceOperation
+        from .resource_policy_configuration import ResourcePolicyConfiguration
+        from .resource_policy_deletable_root import ResourcePolicyDeletableRoot
+        from .resource_policy_evaluation_event import ResourcePolicyEvaluationEvent
+        from .resource_policy_root import ResourcePolicyRoot
         from .resource_specific_permission_grant import ResourceSpecificPermissionGrant
         from .restore_artifacts_bulk_request_base import RestoreArtifactsBulkRequestBase
         from .restore_artifact_base import RestoreArtifactBase
@@ -16607,6 +16867,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .security.citation_template import CitationTemplate
         from .security.cloud_app_discovery_report import CloudAppDiscoveryReport
         from .security.collaboration_root import CollaborationRoot
+        from .security.content_management.content_management_repository import ContentManagementRepository
         from .security.data_discovery_report import DataDiscoveryReport
         from .security.data_discovery_root import DataDiscoveryRoot
         from .security.data_set import DataSet
@@ -16666,6 +16927,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .security.host_reputation import HostReputation
         from .security.host_ssl_certificate import HostSslCertificate
         from .security.host_tracker import HostTracker
+        from .security.hunting_saved_function import HuntingSavedFunction
         from .security.identity_accounts import IdentityAccounts
         from .security.identity_container import IdentityContainer
         from .security.incident import Incident
@@ -16883,6 +17145,7 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .teams_template import TeamsTemplate
         from .teamwork import Teamwork
         from .teamwork_bot import TeamworkBot
+        from .teamwork_channel_tag import TeamworkChannelTag
         from .teamwork_custom_emoji import TeamworkCustomEmoji
         from .teamwork_device import TeamworkDevice
         from .teamwork_device_activity import TeamworkDeviceActivity
@@ -17179,6 +17442,8 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .windows_management_app_health_summary import WindowsManagementAppHealthSummary
         from .windows_microsoft_edge_app import WindowsMicrosoftEdgeApp
         from .windows_mobile_m_s_i import WindowsMobileMSI
+        from .windows_msi_product_code_discovery import WindowsMsiProductCodeDiscovery
+        from .windows_package_full_name_discovery import WindowsPackageFullNameDiscovery
         from .windows_phone81_app_x import WindowsPhone81AppX
         from .windows_phone81_app_x_bundle import WindowsPhone81AppXBundle
         from .windows_phone81_certificate_profile_base import WindowsPhone81CertificateProfileBase
@@ -17200,8 +17465,11 @@ class Entity(AdditionalDataHolder, BackedModel, Parsable):
         from .windows_quality_update_profile import WindowsQualityUpdateProfile
         from .windows_quality_update_profile_assignment import WindowsQualityUpdateProfileAssignment
         from .windows_restore_device_enrollment_configuration import WindowsRestoreDeviceEnrollmentConfiguration
+        from .windows_restricted_software import WindowsRestrictedSoftware
         from .windows_setting import WindowsSetting
         from .windows_setting_instance import WindowsSettingInstance
+        from .windows_software_compliance_policy import WindowsSoftwareCompliancePolicy
+        from .windows_software_discovery import WindowsSoftwareDiscovery
         from .windows_store_app import WindowsStoreApp
         from .windows_universal_app_x import WindowsUniversalAppX
         from .windows_universal_app_x_contained_app import WindowsUniversalAppXContainedApp

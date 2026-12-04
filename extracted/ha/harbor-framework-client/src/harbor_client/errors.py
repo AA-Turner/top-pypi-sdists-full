@@ -66,6 +66,18 @@ class ConflictError(ApiError):
         )
 
 
+class GoneError(ApiError):
+    """Raised on HTTP 410 responses."""
+
+    def __init__(self, body: Any = None, headers: Optional[Dict[str, str]] = None):
+        super().__init__(
+            status=410,
+            status_code=410,
+            headers=headers,
+            body=body,
+        )
+
+
 class TooManyRequestsError(ApiError):
     """Raised on HTTP 429 responses."""
 
@@ -90,6 +102,18 @@ class InternalServerError(ApiError):
         )
 
 
+class BadGatewayError(ApiError):
+    """Raised on HTTP 502 responses."""
+
+    def __init__(self, body: Any = None, headers: Optional[Dict[str, str]] = None):
+        super().__init__(
+            status=502,
+            status_code=502,
+            headers=headers,
+            body=body,
+        )
+
+
 class ServiceUnavailableError(ApiError):
     """Raised on HTTP 503 responses."""
 
@@ -102,15 +126,30 @@ class ServiceUnavailableError(ApiError):
         )
 
 
+class GatewayTimeoutError(ApiError):
+    """Raised on HTTP 504 responses."""
+
+    def __init__(self, body: Any = None, headers: Optional[Dict[str, str]] = None):
+        super().__init__(
+            status=504,
+            status_code=504,
+            headers=headers,
+            body=body,
+        )
+
+
 _STATUS_TO_ERROR: Dict[int, Type[ApiError]] = {
     400: BadRequestError,
     401: UnauthorizedError,
     403: ForbiddenError,
     404: NotFoundError,
     409: ConflictError,
+    410: GoneError,
     429: TooManyRequestsError,
     500: InternalServerError,
+    502: BadGatewayError,
     503: ServiceUnavailableError,
+    504: GatewayTimeoutError,
 }
 
 

@@ -5,9 +5,11 @@ from __future__ import annotations
 import difflib
 import random
 import shlex
+import threading
 import time
 import uuid
 import warnings
+import weakref
 from collections.abc import Iterable
 
 from .... import errors
@@ -16,6 +18,9 @@ from .... import errors
 # Late import to avoid a cycle at module load (Run needs Client, Client returns Run).
 from ....run.run import Run  # noqa: E402
 from probe.sdk.client.resources.projects.experiment_locator import _walks_once
+
+#: How often a no-request attach asks again whether the server takes leases, while it cannot answer (N2).
+LEASE_ASK_SECONDS = 5.0
 
 
 class RunAttachMixin:
@@ -173,6 +178,21 @@ class RunAttachMixin:
                 handle._resume_via_attach = armed_by_attach
         return handle
 
+    def attach_run_without_request(self, run_id: str, *, write_epoch: int | None = None) -> Run:
+        """A producer's `rank` handle on ``run_id`` that sends nothing now (N2): its writes journal however slow or
+        down the server is. What `attach_run` asks first (whether the server takes leases, the lease's first beat)
+        runs on a thread of its own, which then starts the beat."""
+        self._mark_run_process()
+        data = {"id": run_id} if write_epoch is None else {"id": run_id, "write_epoch": int(write_epoch)}
+        session_id = str(uuid.uuid4())
+        handle = self._wrap_run(data, heartbeat=True, attached=True, session_id=session_id, should_start_beat=False)
+        handle._sends_terminal_status = False  # a producer's close is its lease release, never a status
+        registration = threading.Thread(target=_register_lease, args=(self, weakref.ref(handle), session_id),
+                                        name=f"probe-producer-lease-{run_id[:8]}", daemon=True)
+        handle._lease_registration = registration  # a close can wait on it (`samples.producer.wait_for_lease`)
+        registration.start()
+        return handle
+
     @_walks_once
     def resolve_or_raise(self, kind: str, slug: str, *, project_id: str | None = None) -> dict:
         """Resolve a slug or raise the error that says what to do about it.
@@ -325,6 +345,37 @@ class RunAttachMixin:
             f"Create it with `probe {kind} create {shlex.quote(slug)}{extra}` "
             "if it is genuinely new."
         )
+
+
+def _register_lease(client, handle_ref: weakref.ref, session_id: str) -> None:
+    """Ask whether the server takes leases until it answers (a failed ask is no answer: a run-level beat on a leases
+    run flips it to legacy for good), register the producer's lease, then start its beat. Stops once the handle
+    closed or is gone."""
+    while True:
+        handle = handle_ref()
+        if handle is None or getattr(handle, "_closed_status", None) is not None:
+            return
+        try:
+            is_leased = client.supports_feature(_LEASES_FEATURE)
+            break
+        except Exception:  # noqa: BLE001 -- no answer yet: ask again
+            del handle
+            time.sleep(LEASE_ASK_SECONDS)
+    if getattr(handle, "_closed_status", None) is not None:
+        return  # closed while it asked: a lease registered now would outlive its writer
+    if is_leased:
+        lease = _writer_lease("rank", session_id)
+        lease.pop("world_size", None)  # a producer is no torch rank (review C4)
+        handle._lease = lease
+        try:
+            handle._note_lease_answer(client.beat_writer(
+                handle.id, session_id, {**lease, "write_epoch": handle.write_epoch or 1, "attached": True}))
+        except Exception:  # noqa: BLE001 -- the beat loop's next beat registers it
+            pass
+    if getattr(handle, "_closed_status", None) is None:
+        handle.start_heartbeat(attached=True)
+
+
 def _is_rank_writer(lease: dict | None, is_attached: bool, row: dict, client) -> bool:
     """Whether this handle writes as a `rank`: its lease says so, or, with no
     lease (an older server, no heartbeat), it is a job attached from inside
@@ -335,4 +386,4 @@ def _is_rank_writer(lease: dict | None, is_attached: bool, row: dict, client) ->
 
 
 from probe.sdk.client.client import Client  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.client.resources.runs.reopen.conflict import _attach_jitter_seconds, _writer_lease  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.client.resources.runs.reopen.conflict import _LEASES_FEATURE, _attach_jitter_seconds, _writer_lease  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -28,6 +28,9 @@ class LoadPackageResponse:
         has_schema_migration (bool | None | Unset): True when loading this package created or changed user tables
             (`_dlt_*` tables are ignored). Default: False.
         is_pending (bool | None | Unset): True when the package is not fully loaded yet. Default: False.
+        is_total_rows_loaded_partial (bool | Unset): True when a table of this package was loaded without a row count
+            (see `is_row_count_unknown`): `total_rows_loaded` then covers only the tables that were counted, a lower bound.
+            Default: False.
         job_count (int | None | Unset): Number of jobs in the package. Default: 0.
         load_status (LoadPackageStatus | None | str | Unset): State dlt reported for the package; `loaded` means fully
             loaded.
@@ -37,8 +40,8 @@ class LoadPackageResponse:
             normalized files, or of the extracted files when normalize reported none). dlt does not report per-row load
             counts, so this is set even when loading failed. Default: 0.
         total_rows_loaded (int | None | Unset): Rows that dlt prepared for loading in this package (normalized rows, or
-            extracted rows when normalize reported none). dlt does not report per-row load counts, so this is set even when
-            loading failed. Default: 0.
+            extracted rows when normalize reported none), without the tables a SQL model loaded, which dlt counts as one
+            item each. dlt does not report per-row load counts, so this is set even when loading failed. Default: 0.
     """
 
     id: UUID
@@ -49,6 +52,7 @@ class LoadPackageResponse:
     has_failed_load_jobs: bool | None | Unset = False
     has_schema_migration: bool | None | Unset = False
     is_pending: bool | None | Unset = False
+    is_total_rows_loaded_partial: bool | Unset = False
     job_count: int | None | Unset = 0
     load_status: LoadPackageStatus | None | str | Unset = UNSET
     schema_hash: None | str | Unset = UNSET
@@ -99,6 +103,8 @@ class LoadPackageResponse:
             is_pending = UNSET
         else:
             is_pending = self.is_pending
+
+        is_total_rows_loaded_partial = self.is_total_rows_loaded_partial
 
         job_count: int | None | Unset
         if isinstance(self.job_count, Unset):
@@ -158,6 +164,8 @@ class LoadPackageResponse:
             field_dict["has_schema_migration"] = has_schema_migration
         if is_pending is not UNSET:
             field_dict["is_pending"] = is_pending
+        if is_total_rows_loaded_partial is not UNSET:
+            field_dict["is_total_rows_loaded_partial"] = is_total_rows_loaded_partial
         if job_count is not UNSET:
             field_dict["job_count"] = job_count
         if load_status is not UNSET:
@@ -248,6 +256,8 @@ class LoadPackageResponse:
 
         is_pending = _parse_is_pending(d.pop("is_pending", UNSET))
 
+        is_total_rows_loaded_partial = d.pop("is_total_rows_loaded_partial", UNSET)
+
         def _parse_job_count(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -321,6 +331,7 @@ class LoadPackageResponse:
             has_failed_load_jobs=has_failed_load_jobs,
             has_schema_migration=has_schema_migration,
             is_pending=is_pending,
+            is_total_rows_loaded_partial=is_total_rows_loaded_partial,
             job_count=job_count,
             load_status=load_status,
             schema_hash=schema_hash,

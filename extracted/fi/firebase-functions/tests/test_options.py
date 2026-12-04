@@ -15,12 +15,21 @@
 Options unit tests.
 """
 
+import pytest
 from pytest import raises
 
-from firebase_functions import https_fn, options, params
+from firebase_functions import alerts_fn, https_fn, options, params
+from firebase_functions.alerts import (
+    app_distribution_fn,
+    billing_fn,
+    crashlytics_fn,
+    performance_fn,
+)
 from firebase_functions.private.serving import functions_as_yaml, merge_required_apis
 
 # pylint: disable=protected-access
+
+ALERT_SECRET = params.SecretParam("GITLAB_PERSONAL_ACCESS_TOKEN")
 
 
 @https_fn.on_call()
@@ -31,6 +40,15 @@ def asamplefunction(_):
 @https_fn.on_call(preserve_external_changes=True)
 def asamplefunctionpreserved(_):
     return "hello world"
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_global_options():
+    """Reset global options so each test runs with a clean state."""
+    original_options = options._GLOBAL_OPTIONS
+    options._GLOBAL_OPTIONS = options.RuntimeOptions()
+    yield
+    options._GLOBAL_OPTIONS = original_options
 
 
 def test_set_global_options():
@@ -53,6 +71,90 @@ def test_global_options_merged_with_provider_options():
     assert "options" not in pubsub_options_dict, "'options' key should not exist in dict"
     assert pubsub_options_dict["max_instances"] == 66, (
         "provider option did not update using the global option"
+    )
+
+
+def _endpoint_cpu(**fn_options):
+    @https_fn.on_request(**fn_options)
+    def fn(_):
+        return "hello world"
+
+    return fn.__firebase_endpoint__.cpu
+
+
+def test_set_global_options_without_cpu_leaves_cpu_unset():
+    options.set_global_options(region="europe-west1")
+
+    assert options._GLOBAL_OPTIONS.cpu is None, "global cpu should not be set"
+    assert "cpu" not in options.HttpsOptions()._asdict_with_global_options()
+    assert _endpoint_cpu() is None, "endpoint cpu should not be set"
+
+
+def test_set_global_options_without_cpu_omits_cpu_from_yaml():
+    options.set_global_options(region="europe-west1")
+
+    @https_fn.on_request()
+    def fn(_):
+        return "hello world"
+
+    assert "cpu" not in functions_as_yaml({"fn": fn})
+
+
+def test_set_global_options_explicit_gcf_gen1_cpu_is_kept():
+    options.set_global_options(cpu="gcf_gen1")
+
+    assert _endpoint_cpu() == "gcf_gen1"
+
+
+def test_set_global_options_numeric_cpu_is_kept():
+    options.set_global_options(cpu=2)
+
+    assert _endpoint_cpu() == 2
+
+
+def test_function_cpu_overrides_global_cpu():
+    options.set_global_options(cpu=2)
+
+    assert _endpoint_cpu(cpu=4) == 4
+    assert _endpoint_cpu(cpu="gcf_gen1") == "gcf_gen1"
+
+
+def test_set_global_options_reset_value_cpu_is_kept():
+    options.set_global_options(cpu=options.RESET_VALUE)
+
+    @https_fn.on_request()
+    def fn(_):
+        return "hello world"
+
+    assert fn.__firebase_endpoint__.cpu == options.RESET_VALUE
+    assert "    cpu: null\n" in functions_as_yaml({"fn": fn})
+
+
+def test_cpu_unset_without_global_options():
+    assert _endpoint_cpu() is None
+
+
+@pytest.mark.parametrize(
+    "vpc_connector_expr_factory",
+    [
+        lambda: params.StringParam("VPC_CONNECTOR"),
+        lambda: params.BoolParam("USE_VPC").equals(True).then("my-vpc", ""),
+    ],
+)
+def test_set_global_options_accepts_vpc_connector_expression(vpc_connector_expr_factory):
+    vpc_connector_expr = vpc_connector_expr_factory()
+    options.set_global_options(vpc_connector=vpc_connector_expr)
+
+    assert options._GLOBAL_OPTIONS.vpc_connector == vpc_connector_expr, (
+        "global vpc_connector expression was not stored"
+    )
+
+    https_options = options.HttpsOptions()
+    endpoint = https_options._endpoint(func_name="test_vpc_global")
+
+    assert endpoint.vpc is not None, "vpc block was not set on endpoint"
+    assert endpoint.vpc["connector"] == str(vpc_connector_expr), (
+        "global vpc_connector Expression[str] was not applied to the endpoint"
     )
 
 
@@ -196,3 +298,169 @@ def test_invoker_with_no_element_throws():
         AssertionError, match="HttpsOptions: Invalid option for invoker - must be a non-empty list."
     ):
         options.HttpsOptions(invoker=[])._endpoint(func_name="test")
+
+
+@pytest.mark.parametrize(
+    "vpc_connector_expr_factory",
+    [
+        lambda: params.StringParam("VPC_CONNECTOR"),
+        lambda: params.BoolParam("USE_VPC").equals(True).then("my-vpc", ""),
+    ],
+)
+def test_vpc_connector_accepts_expression(vpc_connector_expr_factory):
+    vpc_connector_expr = vpc_connector_expr_factory()
+    https_options = options.HttpsOptions(vpc_connector=vpc_connector_expr)
+    https_options_dict = https_options._asdict_with_global_options()
+
+    # The options dict should contain the CEL string representation for the expression.
+    assert https_options_dict["vpc_connector"] == str(vpc_connector_expr), (
+        "vpc_connector expression was not converted to CEL string"
+    )
+
+    # The generated endpoint should map the resolved vpc_connector into the vpc block.
+    endpoint = https_options._endpoint(func_name="test_vpc")
+    assert endpoint.vpc is not None, "vpc block was not set on endpoint"
+    assert endpoint.vpc["connector"] == str(vpc_connector_expr), (
+        "vpc connector was not set from vpc_connector Expression[str]"
+    )
+
+
+def test_vpc_connector_expression_with_egress_settings():
+    vpc_connector_expr = params.StringParam("VPC_CONNECTOR")
+    https_options = options.HttpsOptions(
+        vpc_connector=vpc_connector_expr,
+        vpc_connector_egress_settings=options.VpcEgressSetting.ALL_TRAFFIC,
+    )
+
+    endpoint = https_options._endpoint(func_name="test_vpc_egress")
+    assert endpoint.vpc is not None, "vpc block was not set on endpoint"
+    assert endpoint.vpc["connector"] == str(vpc_connector_expr), (
+        "vpc connector was not set from vpc_connector Expression[str]"
+    )
+    assert endpoint.vpc.get("egressSettings") == options.VpcEgressSetting.ALL_TRAFFIC.value, (
+        "egressSettings was not set alongside an Expression[str] vpc_connector"
+    )
+
+
+def _assert_alert_endpoint_options(endpoint, expected_alert_type, expect_app_id: str | None = None):
+    assert endpoint.region == ["europe-west1"]
+    assert endpoint.maxInstances == 1
+    assert endpoint.secretEnvironmentVariables == [{"key": "GITLAB_PERSONAL_ACCESS_TOKEN"}]
+    assert endpoint.eventTrigger["retry"] is True
+    assert endpoint.eventTrigger["eventFilters"]["alerttype"] == expected_alert_type
+    if expect_app_id is None:
+        assert "appid" not in endpoint.eventTrigger["eventFilters"]
+    else:
+        assert endpoint.eventTrigger["eventFilters"]["appid"] == expect_app_id
+
+
+def test_crashlytics_options_preserved_in_alert_endpoint():
+    @crashlytics_fn.on_new_fatal_issue_published(
+        secrets=[ALERT_SECRET],
+        region="europe-west1",
+        max_instances=1,
+        retry=True,
+        app_id="app-123",
+    )
+    def sample(_event):
+        return None
+
+    _assert_alert_endpoint_options(
+        sample.__firebase_endpoint__,
+        "crashlytics.newFatalIssue",
+        expect_app_id="app-123",
+    )
+
+
+def test_app_distribution_options_preserved_in_alert_endpoint():
+    @app_distribution_fn.on_new_tester_ios_device_published(
+        secrets=[ALERT_SECRET],
+        region="europe-west1",
+        max_instances=1,
+        retry=True,
+        app_id="app-123",
+    )
+    def sample(_event):
+        return None
+
+    _assert_alert_endpoint_options(
+        sample.__firebase_endpoint__,
+        "appDistribution.newTesterIosDevice",
+        expect_app_id="app-123",
+    )
+
+
+def test_performance_options_preserved_in_alert_endpoint():
+    @performance_fn.on_threshold_alert_published(
+        secrets=[ALERT_SECRET],
+        region="europe-west1",
+        max_instances=1,
+        retry=True,
+        app_id="app-123",
+    )
+    def sample(_event):
+        return None
+
+    _assert_alert_endpoint_options(
+        sample.__firebase_endpoint__,
+        "performance.threshold",
+        expect_app_id="app-123",
+    )
+
+
+def test_billing_options_preserved_in_alert_endpoint():
+    @billing_fn.on_plan_update_published(
+        secrets=[ALERT_SECRET],
+        region="europe-west1",
+        max_instances=1,
+        retry=True,
+    )
+    def sample(_event):
+        return None
+
+    _assert_alert_endpoint_options(
+        sample.__firebase_endpoint__,
+        "billing.planUpdate",
+    )
+
+
+def test_firebase_alert_options_preserved_in_alert_endpoint():
+    @alerts_fn.on_alert_published(
+        alert_type=alerts_fn.AlertType.CRASHLYTICS_NEW_FATAL_ISSUE,
+        secrets=[ALERT_SECRET],
+        region="europe-west1",
+        max_instances=1,
+        retry=True,
+        app_id="app-123",
+    )
+    def sample(_event):
+        return None
+
+    _assert_alert_endpoint_options(
+        sample.__firebase_endpoint__,
+        "crashlytics.newFatalIssue",
+        expect_app_id="app-123",
+    )
+
+
+def test_auth_options_preserved_in_endpoint():
+    from firebase_functions import identity_fn
+
+    @identity_fn.on_user_created(
+        secrets=[ALERT_SECRET],
+        region="europe-west1",
+        max_instances=1,
+        retry=True,
+        tenant_id="tenant-123",
+    )
+    def sample(_event):
+        return None
+
+    endpoint = sample.__firebase_endpoint__
+    assert endpoint.region == ["europe-west1"]
+    assert endpoint.maxInstances == 1
+    assert endpoint.secretEnvironmentVariables == [{"key": "GITLAB_PERSONAL_ACCESS_TOKEN"}]
+    assert endpoint.eventTrigger["retry"] is True
+    assert endpoint.eventTrigger["region"] == "global"
+    assert endpoint.eventTrigger["eventType"] == "google.firebase.auth.user.v2.created"
+    assert endpoint.eventTrigger["eventFilters"]["tenantid"] == "tenant-123"

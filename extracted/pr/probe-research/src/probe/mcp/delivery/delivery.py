@@ -176,6 +176,8 @@ def decode(cursor: str | None, request: str | Request) -> dict:
             raise ValueError
         if state.get("after") is not None and not isinstance(state["after"], str):
             raise ValueError
+        if state.get("source_pin") is not None and not isinstance(state["source_pin"], str):
+            raise ValueError
         if "source_budget" in state:
             Budget(state["source_budget"])
         return state
@@ -316,7 +318,7 @@ def _advance_state(state: dict, native: str) -> dict:
     advanced = {
         k: v
         for k, v in state.items()
-        if k not in {"offset", "length", "hash", "format", "path", "after", "source_budget"}
+        if k not in {"offset", "length", "hash", "format", "path", "after", "source_budget", "source_pin"}
     }
     advanced["native"] = native
     return advanced
@@ -334,7 +336,9 @@ def _read(
     # `request` rides along so a source that sizes its page around a stand-in
     # cursor encodes that stand-in exactly as delivery will encode the real one;
     # `reserve`, so one that fits exactly leaves room for a batch's wrapper.
-    with delivery_context(state.get("source_snapshot"), request, reserve, is_batch) as delivery:
+    with delivery_context(
+        state.get("source_snapshot"), request, reserve, is_batch, page_pin=state.get("source_pin")
+    ) as delivery:
         payload = call(arguments)
     if delivery.snapshot is not None:
         state["source_snapshot"] = delivery.snapshot
@@ -342,6 +346,11 @@ def _read(
         # The source cleared it (only the decisions view does, past its first page; with no snapshot in, this
         # is a no-op): later cursors stop carrying it.
         state.pop("source_snapshot", None)
+    # A fragment re-reads this page: the pin makes it read what the first fragment did (`_advance_state` drops it).
+    if delivery.page_pin is not None:
+        state["source_pin"] = delivery.page_pin
+    else:
+        state.pop("source_pin", None)
     return payload
 
 
@@ -564,6 +573,11 @@ def page(
             result["data"]["context"] = context
         return wrap(_get_compact_unless_verbose(result, args))
 
+    # A page pin is best-effort: one that leaves no room for a fragment (a small budget, a long snapshot, a native
+    # cursor already holding it) is dropped, and the walk is as without it (changed bytes end it as `source_changed`).
+    if "source_pin" in state and not _fits(budget, candidate, offset + 1):
+        state.pop("source_pin")
+
     # Optional first-page orientation must not strand the requested document.
     # Reserve its exact wrapped cost once before sizing the text. A giant
     # identity/caveat gets an explicit card door, never a silently partial copy.
@@ -597,6 +611,14 @@ def page(
                 "Request metadata exceeds this budget; use a larger token_budget."
             )
     return best
+
+
+def _fits(budget: Budget, candidate: Callable[[int], dict], end: int) -> bool:
+    """Whether the fragment ending at `end` fits; one whose cursor passes the size caps does not."""
+    try:
+        return budget.fits(candidate(end))
+    except ContinuationError:
+        return False
 
 
 def _sql_page(arguments: dict, call: Callable[[dict], dict]) -> dict:

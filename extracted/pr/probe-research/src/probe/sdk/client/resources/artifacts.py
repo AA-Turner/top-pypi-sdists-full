@@ -316,15 +316,17 @@ class ArtifactsMixin:
         if not presign.get("have"):
             # Stream the file (an anchored artifact can be model weights); never read
             # it whole into memory. size is the fingerprinted length the presign signed.
+            from ...artifact.storage_handlers import r2 as upload_many
+
             try:
-                self.transport.put_file(
-                    presign["upload_url"],
-                    path,
-                    content_type=content_type or "application/octet-stream",
-                    headers=presign.get("upload_headers") or presign.get("headers"),
-                )
+                with upload_many.hold_upload_slot():  # one cap per process (D10)
+                    self.transport.put_file(
+                        presign["upload_url"],
+                        path,
+                        content_type=content_type or "application/octet-stream",
+                        headers=presign.get("upload_headers") or presign.get("headers"),
+                    )
             except (errors.UploadRefused, errors.TransportError) as exc:
-                from ...artifact.storage_handlers import r2 as upload_many
 
                 unreachable = direct and upload_many._direct_unreachable(
                     self, presign["upload_url"], exc
@@ -353,12 +355,13 @@ class ArtifactsMixin:
                     direct=direct and not unreachable,
                 )
                 if not presign.get("have"):
-                    self.transport.put_file(
-                        presign["upload_url"],
-                        path,
-                        content_type=content_type or "application/octet-stream",
-                        headers=presign.get("upload_headers") or presign.get("headers"),
-                    )
+                    with upload_many.hold_upload_slot():
+                        self.transport.put_file(
+                            presign["upload_url"],
+                            path,
+                            content_type=content_type or "application/octet-stream",
+                            headers=presign.get("upload_headers") or presign.get("headers"),
+                        )
         # Confirmed unconditionally, including on the `have` path: the server's confirm
         # returns an already-complete row unchanged (uploads_router.py `_confirm_pending_row`
         # is explicitly idempotent), so this costs one call and buys a single uniform

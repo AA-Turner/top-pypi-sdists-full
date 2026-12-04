@@ -11,7 +11,7 @@ class SampleHardwareWriter:
         self._run = run
 
     def log_readings(self, sample_key: str, readings) -> None:
-        sample_id = str(derive_sample_id(UUID(str(self._run.id)), self._run.write_epoch, sample_key))
+        sample_id = str(derive_sample_id(UUID(str(self._run.id)), self._run.write_epoch or 1, sample_key))
         for value in readings:
             reading = GpuReading.model_validate(value)
             metrics = {f"rollout/{key}": number for key, number in reading.metrics.items()}

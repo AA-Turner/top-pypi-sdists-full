@@ -34,6 +34,7 @@ from typing import TypeVar
 
 from .. import _api
 from .._config import grouped as _grouped
+from .._placements import wrap as _wrap_placements
 from .._solve import check_parameters, solve_in_place, solver_config
 from . import _core
 from ._core import (
@@ -59,9 +60,12 @@ from .constraints import get_constraints as _get_constraints
 from .models import (
     AssignmentModel,
     SemiconductorScheduleModel,
+    disruption,
+    search_values,
     solve_request,
     with_initial_solution,
 )
+from .models import disruption_reference as _disruption_reference
 from .models import parameter_uses as _parameter_uses
 
 # The settings by stage of the solve (optimaru._config): config.stop, config.perturbation, ...
@@ -87,7 +91,10 @@ __all__ = [
     "constraint_costs",
     "constraint_info",
     "constraint_items",
+    "disruption",
+    "explain_placements",
     "list_constraints",
+    "recommend_placements",
     "solve",
     "solve_request",
     "with_initial_solution",
@@ -188,7 +195,11 @@ def solve(
     core, model = _core_of(problem)
     if model is not None:
         constraints = check_parameters(
-            _parameter_uses(model), constraints, _get_constraints, lambda picks: _core.constraint_costs(core, picks)
+            _parameter_uses(model),
+            constraints,
+            _get_constraints,
+            lambda picks: _core.constraint_costs(core, picks),
+            reference=lambda plan: _disruption_reference(model, plan),
         )
     solve_in_place(Solver(cfg), core, constraints)
     if model is None:
@@ -226,6 +237,12 @@ def constraint_costs(problem, constraints=None) -> dict:
     lists are `constraint_items`)."""
     core, _model = _core_of(problem)
     return _core.constraint_costs(core, constraints)
+
+
+# Recommend and explain placements (optimaru._placements): they take the model or the engine object.
+recommend_placements, explain_placements = _wrap_placements(
+    lambda problem: _core_of(problem)[0], _core.recommend_placements, _core.explain_placements, __name__
+)
 
 
 def constraint_items(problem) -> dict[str, list[int]]:

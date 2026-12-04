@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field, fields, replace
 from typing import Any, Literal
 
 from dreamscale_core import families as public
@@ -60,9 +60,15 @@ class ExportedBase:
 
     label: str
     deployment: str
-    contract: str
+    contract: str = ""
     pad_episode_start_commands: bool = False
     state: Literal["send", "convert", "refuse"] = "send"
+
+    def __post_init__(self) -> None:
+        if not self.contract:
+            object.__setattr__(
+                self, "contract", self.deployment.partition(":")[0] + ":runtime_contract",
+            )
 
     def parse(self, data: Any) -> Any:
         return _load(self.deployment).from_json(data)
@@ -114,6 +120,57 @@ class Create:
     own_flags: tuple[str, ...] = ()
 
 
+def execute_create(add: Callable[..., dict], **kwargs: Any) -> None:
+    """Run the create command and exit unsuccessfully if its build failed."""
+    result = {}
+    cli.run_or_exit(lambda **options: result.update(add(**options)), **kwargs)
+    if result.get("status") == "failed":
+        raise cli.typer.Exit(code=1)
+
+
+@dataclass(frozen=True)
+class CheckpointImport:
+    """Import a checkpoint with the base's robot and sampler options."""
+
+    add: Callable[..., dict] | str
+    options: Callable[..., dict]
+    accepts_path: bool = True
+
+    def create(self, *, repo, revision, name, hf_token, path, region, wait, keep_warm, slug,
+               region_fallback=None, **flags: Any) -> None:
+        options = self.options(region=region, keep_warm=keep_warm, **flags)
+        region = options.pop("region", region or cmd.AUTO_REGION)
+        if self.accepts_path:
+            options["path"] = path
+        add = _load(self.add) if isinstance(self.add, str) else self.add
+        execute_create(
+            add, repo=repo, revision=revision, name=name, hf_token=hf_token, region=region,
+            wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback, **options,
+        )
+
+
+def option_flag(name: str) -> str:
+    """Spell a Python option name the way it appears on the command line."""
+    return cli._flag(name)
+
+
+def deployment_command(
+    pick: Callable[[dict], public.CliRunner | str | None], *, python_model: str | None = None,
+) -> Callable[[dict], str | None]:
+    """Use the selected robot's command, or show how to connect from Python."""
+    def command(deployment: dict) -> str | None:
+        robot = pick(deployment.get("embodiment") or {})
+        if isinstance(robot, str):
+            robot = public.CliRunner(robot, robot)
+        if robot is not None:
+            return robot.command(deployment["id"])
+        if python_model is None:
+            return None
+        return f'dreamscale.connect("{python_model}", deployment="{deployment["id"]}")'
+
+    return command
+
+
 @dataclass(frozen=True)
 class Fact:
     """One fact `deployments show` prints of a row: a stable key, its label and its text."""
@@ -138,6 +195,18 @@ class Show:
     # ``(row, build steps)`` -> the build steps of a row it claims (``Detect.claims_rows``), as
     # its build's progress shows them.
     row_steps: Callable[[dict, tuple], tuple] | None = None
+
+
+@dataclass(frozen=True)
+class Presentation:
+    """The labels and formatters not covered by the declaration or the CLI tables."""
+
+    robot_line: Callable[[dict], str]
+    found_lines: Callable[[dict], list[str]] | None = None
+    facts: Callable[[dict], list[Fact]] | None = None
+    describe_rtc: Callable[[dict], str | None] | None = None
+    row_steps: Callable[[dict, tuple], tuple] | None = None
+    lists_rtc: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -218,6 +287,28 @@ class Upload:
 
 
 @dataclass(frozen=True)
+class Adapter:
+    """Client hooks that fit inside the shared deployment sections."""
+
+    presentation: Presentation
+    runtime: Session
+    checkpoint: CheckpointImport | None = None
+    official: Callable[..., None] | None = None
+    refuse_import: Callable[..., None] | None = None
+    inspect: Callable[..., Any] | None = None
+    legacy_model_rows: bool = False
+    rtc_setter: Callable[..., dict] | None = None
+    rtc_label: str | None = None
+    legacy_trained_rtc: bool = False
+    bound_prefix: bool = False
+    recorded_runners: bool = False
+    local_archive: bool = False
+
+
+_SECTIONS = ("create", "show", "detect", "rtc", "session", "upload")
+
+
+@dataclass(frozen=True)
 class DeployBase:
     """One deployment base, as the SDK runs it: what names it, then its sections, each the
     shared default where the base gives none of its own (opt_outs' ``deploy_base.<section>``
@@ -243,6 +334,68 @@ class DeployBase:
     rtc: Rtc = field(default_factory=Rtc)
     session: Session = field(default_factory=Session)
     upload: Upload = field(default_factory=Upload)
+    adapter: InitVar[Adapter | None] = None
+    bespoke_sections: frozenset[str] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self, adapter: Adapter | None) -> None:
+        bespoke = frozenset(
+            section.name for section in fields(self)
+            if section.name in _SECTIONS
+            and getattr(self, section.name) != section.default_factory()
+        )
+        object.__setattr__(self, "bespoke_sections", bespoke)
+        if adapter is None:
+            return
+
+        descriptor = self.descriptor
+        sources = descriptor.source_kinds
+        if "hub" in sources or "upload" in sources:
+            command = adapter.checkpoint.create if adapter.checkpoint else None
+        elif adapter.refuse_import is not None:
+            def command(*, repo: str, **_: Any) -> None:
+                cli.run_or_exit(adapter.refuse_import, repo=repo)
+        else:
+            command = None
+        presentation = adapter.presentation
+        bounds = descriptor.rtc
+        trained = "trained" in bounds.methods if bounds is not None else adapter.legacy_trained_rtc
+        set_rtc = adapter.rtc_setter
+        if set_rtc is None and trained:
+            def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn):
+                return cmd.set_prefix_rtc(
+                    row, checkpoint_id, method, max_delay, client_factory, print_fn,
+                    label=adapter.rtc_label or self.label,
+                    bound=bounds.delay_max if adapter.bound_prefix and bounds is not None else None,
+                )
+        runtime = adapter.runtime
+        if adapter.recorded_runners and descriptor.cli_runners is not None:
+            runtime = replace(
+                runtime, robots=tuple(runner.robot for runner in descriptor.cli_runners),
+            )
+        defaults = {
+            "create": Create(command, adapter.official if "official" in sources else None),
+            "show": Show(
+                robot_line=presentation.robot_line, facts=presentation.facts,
+                describe_rtc=presentation.describe_rtc, row_steps=presentation.row_steps,
+                lists_rtc=trained if presentation.lists_rtc is None else presentation.lists_rtc,
+            ),
+            "detect": Detect(
+                as_itself=bool(descriptor.source_formats) and adapter.inspect is None,
+                found_lines=presentation.found_lines, inspect=adapter.inspect,
+                claims_model=adapter.legacy_model_rows, claims_rows=self.default,
+            ),
+            "rtc": Rtc(set=set_rtc),
+            "session": runtime,
+            "upload": Upload(local_archive="upload" in sources and adapter.local_archive),
+        }
+        for section, value in defaults.items():
+            if section not in bespoke:
+                object.__setattr__(self, section, value)
+
+    @property
+    def descriptor(self) -> public.DeploymentDescriptor:
+        """The deployment declaration installed with this base."""
+        return manifest.family(self.family).deploy
 
     @property
     def listed_as(self) -> str | None:
@@ -304,7 +457,7 @@ def of_model(model: str | None) -> DeployBase | None:
     """The base whose sessions a model name opens: its manifest id or public name (never a CLI
     alias), else None."""
     for base in bases():
-        deploy = manifest.family(base.family).deploy
+        deploy = base.descriptor
         if model in (base.name, deploy.base, deploy.public_id):
             return base
     return None
@@ -316,7 +469,7 @@ def claiming(row: dict) -> DeployBase | None:
 
     model = row.get("base_model") or row.get("model") or ""
     for base in bases():
-        deploy = manifest.family(base.family).deploy
+        deploy = base.descriptor
         if base.detect.claims_rows and (internal_model(str(model)) == deploy.base
                                  or row.get("source_format") in deploy.source_formats):
             return base

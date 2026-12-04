@@ -1593,6 +1593,9 @@ from .brand_serp_result_sentiment import BrandSerpResultSentiment
 from .build_log import BuildLog
 from .build_log_line import BuildLogLine
 from .build_mode import BuildMode
+from .build_seo_desk_report_body import BuildSeoDeskReportBody
+from .build_seo_desk_report_response_202 import BuildSeoDeskReportResponse202
+from .build_seo_desk_report_response_202_status import BuildSeoDeskReportResponse202Status
 from .bulk_error_code import BulkErrorCode
 from .bulk_installed_plugin import BulkInstalledPlugin
 from .bulk_installed_plugins import BulkInstalledPlugins
@@ -1657,6 +1660,15 @@ from .cache_purge_request import CachePurgeRequest
 from .cache_purge_result import CachePurgeResult
 from .campaign import Campaign
 from .campaign_control_result import CampaignControlResult
+from .campaign_db_connection import CampaignDbConnection
+from .campaign_db_connection_check import CampaignDbConnectionCheck
+from .campaign_db_connection_checked import CampaignDbConnectionChecked
+from .campaign_db_connection_engine import CampaignDbConnectionEngine
+from .campaign_db_connection_page import CampaignDbConnectionPage
+from .campaign_db_connection_tls_mode import CampaignDbConnectionTlsMode
+from .campaign_db_connection_write import CampaignDbConnectionWrite
+from .campaign_db_connection_write_engine import CampaignDbConnectionWriteEngine
+from .campaign_db_connection_write_tls_mode import CampaignDbConnectionWriteTlsMode
 from .campaign_delivery_counts import CampaignDeliveryCounts
 from .campaign_input import CampaignInput
 from .campaign_input_channels_item import CampaignInputChannelsItem
@@ -1728,6 +1740,7 @@ from .cart_line import CartLine
 from .cart_line_create import CartLineCreate
 from .cart_line_create_aged_destination import CartLineCreateAgedDestination
 from .cart_line_create_aged_destination_kind import CartLineCreateAgedDestinationKind
+from .cart_line_create_requirements import CartLineCreateRequirements
 from .cart_line_metadata import CartLineMetadata
 from .cart_status import CartStatus
 from .cart_summary import CartSummary
@@ -2271,11 +2284,14 @@ from .control_campaign_body_action import ControlCampaignBodyAction
 from .converted_purse import ConvertedPurse
 from .coupon_quote import CouponQuote
 from .coupon_quote_item import CouponQuoteItem
+from .coupon_quote_item_interval import CouponQuoteItemInterval
 from .coupon_quote_item_kind import CouponQuoteItemKind
 from .coupon_quote_items_item import CouponQuoteItemsItem
 from .coupon_quote_kind_type_1 import CouponQuoteKindType1
 from .coupon_quote_kind_type_2_type_1 import CouponQuoteKindType2Type1
 from .coupon_quote_kind_type_3_type_1 import CouponQuoteKindType3Type1
+from .coupon_quote_offer import CouponQuoteOffer
+from .coupon_quote_offer_tier_type_1 import CouponQuoteOfferTierType1
 from .coupon_quote_request import CouponQuoteRequest
 from .coupon_quote_scope_type_1 import CouponQuoteScopeType1
 from .coupon_quote_scope_type_2_type_1 import CouponQuoteScopeType2Type1
@@ -2433,6 +2449,7 @@ from .delete_media_offload_objects_body import DeleteMediaOffloadObjectsBody
 from .delete_media_offload_objects_response_200 import DeleteMediaOffloadObjectsResponse200
 from .delete_notification_connection_response_200 import DeleteNotificationConnectionResponse200
 from .delete_push_device_response_200 import DeletePushDeviceResponse200
+from .delete_seo_desk_client_response_200 import DeleteSeoDeskClientResponse200
 from .delete_site_body import DeleteSiteBody
 from .deleted_site import DeletedSite
 from .deleted_site_page import DeletedSitePage
@@ -2682,6 +2699,26 @@ from .email_marketing_cold_warmup_paused_code import EmailMarketingColdWarmupPau
 from .email_marketing_cold_warmup_series_item import EmailMarketingColdWarmupSeriesItem
 from .email_marketing_cold_warmup_state import EmailMarketingColdWarmupState
 from .email_marketing_cold_warmup_window import EmailMarketingColdWarmupWindow
+from .email_marketing_connect_lead_result import EmailMarketingConnectLeadResult
+from .email_marketing_connect_lead_result_outcome import EmailMarketingConnectLeadResultOutcome
+from .email_marketing_connect_lead_result_status import EmailMarketingConnectLeadResultStatus
+from .email_marketing_connect_server_lead_body import EmailMarketingConnectServerLeadBody
+from .email_marketing_connect_server_lead_body_fields import EmailMarketingConnectServerLeadBodyFields
+from .email_marketing_connect_server_lead_x_zinn_source import EmailMarketingConnectServerLeadXZinnSource
+from .email_marketing_connect_snippet_lead_json_body import EmailMarketingConnectSnippetLeadJsonBody
+from .email_marketing_connect_snippet_lead_json_body_fields import EmailMarketingConnectSnippetLeadJsonBodyFields
+from .email_marketing_connect_snippet_lead_response_202 import EmailMarketingConnectSnippetLeadResponse202
+from .email_marketing_connect_snippet_lead_response_202_status import EmailMarketingConnectSnippetLeadResponse202Status
+from .email_marketing_connector import EmailMarketingConnector
+from .email_marketing_connector_lead import EmailMarketingConnectorLead
+from .email_marketing_connector_lead_consent import EmailMarketingConnectorLeadConsent
+from .email_marketing_connector_lead_fields import EmailMarketingConnectorLeadFields
+from .email_marketing_connector_lead_outcome import EmailMarketingConnectorLeadOutcome
+from .email_marketing_connector_lead_page import EmailMarketingConnectorLeadPage
+from .email_marketing_connector_lead_via import EmailMarketingConnectorLeadVia
+from .email_marketing_connector_page import EmailMarketingConnectorPage
+from .email_marketing_connector_with_secret import EmailMarketingConnectorWithSecret
+from .email_marketing_connector_write import EmailMarketingConnectorWrite
 from .email_marketing_contact import EmailMarketingContact
 from .email_marketing_contact_attributes import EmailMarketingContactAttributes
 from .email_marketing_contact_page import EmailMarketingContactPage
@@ -2880,6 +2917,9 @@ from .extra_purchase_create import ExtraPurchaseCreate
 from .extra_purchase_create_pay_with import ExtraPurchaseCreatePayWith
 from .extra_purchase_create_settle import ExtraPurchaseCreateSettle
 from .extra_purchase_create_term import ExtraPurchaseCreateTerm
+from .extra_purchase_failure_class_type_1 import ExtraPurchaseFailureClassType1
+from .extra_purchase_failure_class_type_2_type_1 import ExtraPurchaseFailureClassType2Type1
+from .extra_purchase_failure_class_type_3_type_1 import ExtraPurchaseFailureClassType3Type1
 from .extra_purchase_page import ExtraPurchasePage
 from .extra_purchase_recurrence import ExtraPurchaseRecurrence
 from .extra_purchase_renews_as_type_1 import ExtraPurchaseRenewsAsType1
@@ -3348,6 +3388,22 @@ from .launch_ads_launch_brief_body_networks_item import LaunchAdsLaunchBriefBody
 from .launch_network_card import LaunchNetworkCard
 from .launch_network_card_launch_on import LaunchNetworkCardLaunchOn
 from .launch_network_card_newest_item import LaunchNetworkCardNewestItem
+from .lead_purchase import LeadPurchase
+from .lead_purchase_filters import LeadPurchaseFilters
+from .lead_purchase_item import LeadPurchaseItem
+from .lead_purchase_item_found_via import LeadPurchaseItemFoundVia
+from .lead_purchase_item_page import LeadPurchaseItemPage
+from .lead_purchase_page import LeadPurchasePage
+from .leads_filters import LeadsFilters
+from .leads_live_query import LeadsLiveQuery
+from .leads_purchase_create import LeadsPurchaseCreate
+from .leads_purchase_create_kind import LeadsPurchaseCreateKind
+from .leads_purchase_to_cold_body import LeadsPurchaseToColdBody
+from .leads_search_request import LeadsSearchRequest
+from .leads_search_result import LeadsSearchResult
+from .leads_search_result_currency import LeadsSearchResultCurrency
+from .leads_search_sample import LeadsSearchSample
+from .leads_taxonomy import LeadsTaxonomy
 from .line_kind import LineKind
 from .line_trial import LineTrial
 from .line_trial_list import LineTrialList
@@ -3959,6 +4015,10 @@ from .marketplace_public_field import MarketplacePublicField
 from .marketplace_public_listing import MarketplacePublicListing
 from .marketplace_public_listing_guarantee_type_0 import MarketplacePublicListingGuaranteeType0
 from .marketplace_public_listing_hosted_with_zinn import MarketplacePublicListingHostedWithZinn
+from .marketplace_public_listing_requirements_item import MarketplacePublicListingRequirementsItem
+from .marketplace_public_listing_requirements_item_options_item import (
+    MarketplacePublicListingRequirementsItemOptionsItem,
+)
 from .marketplace_public_schema import MarketplacePublicSchema
 from .marketplace_purchase import MarketplacePurchase
 from .marketplace_purchase_guarantee_type_0 import MarketplacePurchaseGuaranteeType0
@@ -4116,6 +4176,8 @@ from .move_site_for_storage_body import MoveSiteForStorageBody
 from .move_site_for_storage_body_pack_code import MoveSiteForStorageBodyPackCode
 from .my_seo_engagement import MySeoEngagement
 from .my_seo_engagement_list import MySeoEngagementList
+from .my_seo_engagement_messages_item import MySeoEngagementMessagesItem
+from .my_seo_engagement_messages_item_from import MySeoEngagementMessagesItemFrom
 from .my_seo_engagement_periods_item import MySeoEngagementPeriodsItem
 from .my_seo_engagement_periods_item_status import MySeoEngagementPeriodsItemStatus
 from .my_seo_engagement_reports_item import MySeoEngagementReportsItem
@@ -4554,6 +4616,7 @@ from .post_lead_store_share_events_body_events_item import PostLeadStoreShareEve
 from .post_lead_store_share_events_body_events_item_event import PostLeadStoreShareEventsBodyEventsItemEvent
 from .post_lead_store_share_events_project import PostLeadStoreShareEventsProject
 from .post_lead_store_share_events_response_200 import PostLeadStoreShareEventsResponse200
+from .post_my_seo_message_body import PostMySeoMessageBody
 from .post_placement import PostPlacement
 from .post_placement_create import PostPlacementCreate
 from .post_placement_page import PostPlacementPage
@@ -4598,6 +4661,8 @@ from .preview_campaign_site_source_response_200_rows_item import PreviewCampaign
 from .preview_campaign_site_source_response_200_rows_item_consent import (
     PreviewCampaignSiteSourceResponse200RowsItemConsent,
 )
+from .preview_promotions_interval import PreviewPromotionsInterval
+from .preview_public_promotions_interval import PreviewPublicPromotionsInterval
 from .preview_site_word_press_search_replace_body import PreviewSiteWordPressSearchReplaceBody
 from .preview_site_word_press_search_replace_response_200 import PreviewSiteWordPressSearchReplaceResponse200
 from .preview_site_word_press_search_replace_response_200_matches_item import (
@@ -4637,9 +4702,14 @@ from .promo_code_set import PromoCodeSet
 from .promotion_benefit import PromotionBenefit
 from .promotion_benefit_credit_type_0 import PromotionBenefitCreditType0
 from .promotion_benefit_free_plugin_type_0 import PromotionBenefitFreePluginType0
+from .promotion_benefit_tier_type_0 import PromotionBenefitTierType0
 from .promotion_feed import PromotionFeed
 from .promotion_item import PromotionItem
 from .promotion_item_trial_state import PromotionItemTrialState
+from .promotion_preview import PromotionPreview
+from .promotion_preview_item import PromotionPreviewItem
+from .promotion_preview_item_conditions_item import PromotionPreviewItemConditionsItem
+from .promotion_preview_item_tier_type_1 import PromotionPreviewItemTierType1
 from .proposal import Proposal
 from .proposal_event import ProposalEvent
 from .proposal_input import ProposalInput
@@ -4660,11 +4730,16 @@ from .public_cart_extra_create import PublicCartExtraCreate
 from .public_cart_extra_create_interval import PublicCartExtraCreateInterval
 from .public_cart_item import PublicCartItem
 from .public_cart_item_allowed_years_type_0 import PublicCartItemAllowedYearsType0
+from .public_cart_item_brief_type_0 import PublicCartItemBriefType0
+from .public_cart_item_brief_type_0_answers import PublicCartItemBriefType0Answers
+from .public_cart_item_brief_type_0_questions_item import PublicCartItemBriefType0QuestionsItem
+from .public_cart_item_brief_type_0_questions_item_options_item import PublicCartItemBriefType0QuestionsItemOptionsItem
 from .public_cart_item_create import PublicCartItemCreate
 from .public_cart_item_create_kind import PublicCartItemCreateKind
 from .public_cart_item_interval import PublicCartItemInterval
 from .public_cart_item_kind import PublicCartItemKind
 from .public_cart_item_update import PublicCartItemUpdate
+from .public_cart_item_update_requirements import PublicCartItemUpdateRequirements
 from .public_cart_marketplace_create import PublicCartMarketplaceCreate
 from .public_cart_plan_create import PublicCartPlanCreate
 from .public_cart_plan_create_interval import PublicCartPlanCreateInterval
@@ -5227,6 +5302,40 @@ from .seo_business_reviews import SeoBusinessReviews
 from .seo_business_reviews_reviews_item import SeoBusinessReviewsReviewsItem
 from .seo_business_reviews_reviews_item_rating import SeoBusinessReviewsReviewsItemRating
 from .seo_cdn import SeoCdn
+from .seo_client_delete_input import SeoClientDeleteInput
+from .seo_client_detail import SeoClientDetail
+from .seo_client_detail_baseline import SeoClientDetailBaseline
+from .seo_client_detail_contact_method import SeoClientDetailContactMethod
+from .seo_client_detail_keyword_types import SeoClientDetailKeywordTypes
+from .seo_client_detail_messages_item import SeoClientDetailMessagesItem
+from .seo_client_detail_messages_item_from import SeoClientDetailMessagesItemFrom
+from .seo_client_detail_search_console import SeoClientDetailSearchConsole
+from .seo_client_detail_tasks_item import SeoClientDetailTasksItem
+from .seo_client_keyword import SeoClientKeyword
+from .seo_client_keyword_difficulty_type import SeoClientKeywordDifficultyType
+from .seo_client_order_input import SeoClientOrderInput
+from .seo_client_order_input_contact_method import SeoClientOrderInputContactMethod
+from .seo_client_order_input_payment_method import SeoClientOrderInputPaymentMethod
+from .seo_client_order_input_search_console import SeoClientOrderInputSearchConsole
+from .seo_client_order_input_search_engines_item import SeoClientOrderInputSearchEnginesItem
+from .seo_client_pause_input import SeoClientPauseInput
+from .seo_client_pause_input_action import SeoClientPauseInputAction
+from .seo_client_period import SeoClientPeriod
+from .seo_client_period_status import SeoClientPeriodStatus
+from .seo_client_report_row import SeoClientReportRow
+from .seo_client_report_row_deliveries_item import SeoClientReportRowDeliveriesItem
+from .seo_client_report_row_deliveries_item_channel import SeoClientReportRowDeliveriesItemChannel
+from .seo_client_report_row_status import SeoClientReportRowStatus
+from .seo_client_summary import SeoClientSummary
+from .seo_client_summary_payment_method import SeoClientSummaryPaymentMethod
+from .seo_client_summary_state import SeoClientSummaryState
+from .seo_client_update_input import SeoClientUpdateInput
+from .seo_client_update_input_contact_method import SeoClientUpdateInputContactMethod
+from .seo_client_update_input_search_console import SeoClientUpdateInputSearchConsole
+from .seo_client_work_input import SeoClientWorkInput
+from .seo_client_work_input_kind import SeoClientWorkInputKind
+from .seo_client_work_row import SeoClientWorkRow
+from .seo_client_work_row_kind import SeoClientWorkRowKind
 from .seo_connect_answer import SeoConnectAnswer
 from .seo_connect_device_code import SeoConnectDeviceCode
 from .seo_connect_request import SeoConnectRequest
@@ -5294,6 +5403,10 @@ from .seo_data_sources_latest_additional_property_additional_property import (
 )
 from .seo_data_target import SeoDataTarget
 from .seo_data_target_role import SeoDataTargetRole
+from .seo_desk_client_detail import SeoDeskClientDetail
+from .seo_desk_client_list import SeoDeskClientList
+from .seo_desk_price import SeoDeskPrice
+from .seo_desk_settings import SeoDeskSettings
 from .seo_edge import SeoEdge
 from .seo_edge_ai_bots_type_0 import SeoEdgeAiBotsType0
 from .seo_edge_ai_bots_type_0_mode_type_1 import SeoEdgeAiBotsType0ModeType1
@@ -5488,6 +5601,8 @@ from .set_seo_data_targets_body import SetSeoDataTargetsBody
 from .set_seo_data_targets_body_competitors_item import SetSeoDataTargetsBodyCompetitorsItem
 from .set_seo_data_targets_response_200 import SetSeoDataTargetsResponse200
 from .set_seo_offer_placement_body import SetSeoOfferPlacementBody
+from .set_site_application_switch_body import SetSiteApplicationSwitchBody
+from .set_site_application_switch_body_name import SetSiteApplicationSwitchBodyName
 from .set_site_blocked_addresses_body import SetSiteBlockedAddressesBody
 from .set_site_blocked_countries_body import SetSiteBlockedCountriesBody
 from .set_site_cdn_profile_managed_body import SetSiteCdnProfileManagedBody
@@ -5614,6 +5729,9 @@ from .site_application_reinstall_run_type_0_outcome_type_3_type_1 import (
     SiteApplicationReinstallRunType0OutcomeType3Type1,
 )
 from .site_application_reinstall_start import SiteApplicationReinstallStart
+from .site_application_switches import SiteApplicationSwitches
+from .site_application_switches_application_type_0 import SiteApplicationSwitchesApplicationType0
+from .site_application_switches_switches import SiteApplicationSwitchesSwitches
 from .site_backup import SiteBackup
 from .site_backup_kind import SiteBackupKind
 from .site_backup_restore_failure import SiteBackupRestoreFailure
@@ -6010,6 +6128,16 @@ from .site_notification_channels_update import SiteNotificationChannelsUpdate
 from .site_object_storage import SiteObjectStorage
 from .site_offsite import SiteOffsite
 from .site_offsite_policy_type_0 import SiteOffsitePolicyType0
+from .site_optin_config import SiteOptinConfig
+from .site_optin_ingest_result import SiteOptinIngestResult
+from .site_optin_ingest_result_reason import SiteOptinIngestResultReason
+from .site_optin_state import SiteOptinState
+from .site_optin_state_changed_via import SiteOptinStateChangedVia
+from .site_optin_state_mode import SiteOptinStateMode
+from .site_optin_tick import SiteOptinTick
+from .site_optin_update import SiteOptinUpdate
+from .site_optin_update_mode import SiteOptinUpdateMode
+from .site_optin_wording import SiteOptinWording
 from .site_origin_host import SiteOriginHost
 from .site_origin_host_mode import SiteOriginHostMode
 from .site_origin_host_record import SiteOriginHostRecord
@@ -6495,6 +6623,8 @@ from .subscription_cheaper_plan_offer import SubscriptionCheaperPlanOffer
 from .subscription_cheaper_plans import SubscriptionCheaperPlans
 from .subscription_debt import SubscriptionDebt
 from .subscription_entitlements import SubscriptionEntitlements
+from .subscription_free_months import SubscriptionFreeMonths
+from .subscription_free_months_renewal_charge_type_0 import SubscriptionFreeMonthsRenewalChargeType0
 from .subscription_included_domains_locked_item import SubscriptionIncludedDomainsLockedItem
 from .subscription_included_domains_locked_item_release import SubscriptionIncludedDomainsLockedItemRelease
 from .subscription_interval import SubscriptionInterval
@@ -6517,6 +6647,8 @@ from .support_recommendation_kind import SupportRecommendationKind
 from .support_recommendation_state import SupportRecommendationState
 from .survey import Survey
 from .survey_answer import SurveyAnswer
+from .survey_dismissal_ack import SurveyDismissalAck
+from .survey_dismissal_create import SurveyDismissalCreate
 from .survey_question import SurveyQuestion
 from .survey_question_scale import SurveyQuestionScale
 from .survey_question_type import SurveyQuestionType
@@ -6815,6 +6947,7 @@ from .update_notification_routes_body import UpdateNotificationRoutesBody
 from .update_notification_routes_body_routes_item import UpdateNotificationRoutesBodyRoutesItem
 from .update_notification_routes_response_200 import UpdateNotificationRoutesResponse200
 from .update_push_device_body import UpdatePushDeviceBody
+from .update_seo_desk_settings_body import UpdateSeoDeskSettingsBody
 from .update_seo_google_body import UpdateSeoGoogleBody
 from .update_site_app_auto_update_body import UpdateSiteAppAutoUpdateBody
 from .update_site_moodle_auto_update_body import UpdateSiteMoodleAutoUpdateBody
@@ -8625,6 +8758,9 @@ __all__ = (
     "BuildLog",
     "BuildLogLine",
     "BuildMode",
+    "BuildSeoDeskReportBody",
+    "BuildSeoDeskReportResponse202",
+    "BuildSeoDeskReportResponse202Status",
     "BulkErrorCode",
     "BulkInstalledPlugin",
     "BulkInstalledPlugins",
@@ -8689,6 +8825,15 @@ __all__ = (
     "CachePurgeResult",
     "Campaign",
     "CampaignControlResult",
+    "CampaignDbConnection",
+    "CampaignDbConnectionCheck",
+    "CampaignDbConnectionChecked",
+    "CampaignDbConnectionEngine",
+    "CampaignDbConnectionPage",
+    "CampaignDbConnectionTlsMode",
+    "CampaignDbConnectionWrite",
+    "CampaignDbConnectionWriteEngine",
+    "CampaignDbConnectionWriteTlsMode",
     "CampaignDeliveryCounts",
     "CampaignInput",
     "CampaignInputChannelsItem",
@@ -8760,6 +8905,7 @@ __all__ = (
     "CartLineCreate",
     "CartLineCreateAgedDestination",
     "CartLineCreateAgedDestinationKind",
+    "CartLineCreateRequirements",
     "CartLineMetadata",
     "CartStatus",
     "CartSummary",
@@ -9303,11 +9449,14 @@ __all__ = (
     "ConvertedPurse",
     "CouponQuote",
     "CouponQuoteItem",
+    "CouponQuoteItemInterval",
     "CouponQuoteItemKind",
     "CouponQuoteItemsItem",
     "CouponQuoteKindType1",
     "CouponQuoteKindType2Type1",
     "CouponQuoteKindType3Type1",
+    "CouponQuoteOffer",
+    "CouponQuoteOfferTierType1",
     "CouponQuoteRequest",
     "CouponQuoteScopeType1",
     "CouponQuoteScopeType2Type1",
@@ -9465,6 +9614,7 @@ __all__ = (
     "DeleteMediaOffloadObjectsResponse200",
     "DeleteNotificationConnectionResponse200",
     "DeletePushDeviceResponse200",
+    "DeleteSeoDeskClientResponse200",
     "DeleteSiteBody",
     "DeliverMarketplaceSaleBody",
     "DemoBudgetReport",
@@ -9708,6 +9858,26 @@ __all__ = (
     "EmailMarketingColdWarmupSeriesItem",
     "EmailMarketingColdWarmupState",
     "EmailMarketingColdWarmupWindow",
+    "EmailMarketingConnectLeadResult",
+    "EmailMarketingConnectLeadResultOutcome",
+    "EmailMarketingConnectLeadResultStatus",
+    "EmailMarketingConnector",
+    "EmailMarketingConnectorLead",
+    "EmailMarketingConnectorLeadConsent",
+    "EmailMarketingConnectorLeadFields",
+    "EmailMarketingConnectorLeadOutcome",
+    "EmailMarketingConnectorLeadPage",
+    "EmailMarketingConnectorLeadVia",
+    "EmailMarketingConnectorPage",
+    "EmailMarketingConnectorWithSecret",
+    "EmailMarketingConnectorWrite",
+    "EmailMarketingConnectServerLeadBody",
+    "EmailMarketingConnectServerLeadBodyFields",
+    "EmailMarketingConnectServerLeadXZinnSource",
+    "EmailMarketingConnectSnippetLeadJsonBody",
+    "EmailMarketingConnectSnippetLeadJsonBodyFields",
+    "EmailMarketingConnectSnippetLeadResponse202",
+    "EmailMarketingConnectSnippetLeadResponse202Status",
     "EmailMarketingContact",
     "EmailMarketingContactAttributes",
     "EmailMarketingContactPage",
@@ -9898,6 +10068,9 @@ __all__ = (
     "ExtraPurchaseCreatePayWith",
     "ExtraPurchaseCreateSettle",
     "ExtraPurchaseCreateTerm",
+    "ExtraPurchaseFailureClassType1",
+    "ExtraPurchaseFailureClassType2Type1",
+    "ExtraPurchaseFailureClassType3Type1",
     "ExtraPurchasePage",
     "ExtraPurchaseRecurrence",
     "ExtraPurchaseRenewsAsType1",
@@ -10322,6 +10495,22 @@ __all__ = (
     "LaunchNetworkCard",
     "LaunchNetworkCardLaunchOn",
     "LaunchNetworkCardNewestItem",
+    "LeadPurchase",
+    "LeadPurchaseFilters",
+    "LeadPurchaseItem",
+    "LeadPurchaseItemFoundVia",
+    "LeadPurchaseItemPage",
+    "LeadPurchasePage",
+    "LeadsFilters",
+    "LeadsLiveQuery",
+    "LeadsPurchaseCreate",
+    "LeadsPurchaseCreateKind",
+    "LeadsPurchaseToColdBody",
+    "LeadsSearchRequest",
+    "LeadsSearchResult",
+    "LeadsSearchResultCurrency",
+    "LeadsSearchSample",
+    "LeadsTaxonomy",
     "LineKind",
     "LineTrial",
     "LineTrialList",
@@ -10896,6 +11085,8 @@ __all__ = (
     "MarketplacePublicListing",
     "MarketplacePublicListingGuaranteeType0",
     "MarketplacePublicListingHostedWithZinn",
+    "MarketplacePublicListingRequirementsItem",
+    "MarketplacePublicListingRequirementsItemOptionsItem",
     "MarketplacePublicSchema",
     "MarketplacePurchase",
     "MarketplacePurchaseGuaranteeType0",
@@ -11054,6 +11245,8 @@ __all__ = (
     "MoveSiteForStorageBodyPackCode",
     "MySeoEngagement",
     "MySeoEngagementList",
+    "MySeoEngagementMessagesItem",
+    "MySeoEngagementMessagesItemFrom",
     "MySeoEngagementPeriodsItem",
     "MySeoEngagementPeriodsItemStatus",
     "MySeoEngagementReportsItem",
@@ -11480,6 +11673,7 @@ __all__ = (
     "PostLeadStoreShareEventsBodyEventsItemEvent",
     "PostLeadStoreShareEventsProject",
     "PostLeadStoreShareEventsResponse200",
+    "PostMySeoMessageBody",
     "PostPlacement",
     "PostPlacementCreate",
     "PostPlacementPage",
@@ -11518,6 +11712,8 @@ __all__ = (
     "PreviewCampaignSiteSourceResponse200",
     "PreviewCampaignSiteSourceResponse200RowsItem",
     "PreviewCampaignSiteSourceResponse200RowsItemConsent",
+    "PreviewPromotionsInterval",
+    "PreviewPublicPromotionsInterval",
     "PreviewSiteWordPressSearchReplaceBody",
     "PreviewSiteWordPressSearchReplaceResponse200",
     "PreviewSiteWordPressSearchReplaceResponse200MatchesItem",
@@ -11555,9 +11751,14 @@ __all__ = (
     "PromotionBenefit",
     "PromotionBenefitCreditType0",
     "PromotionBenefitFreePluginType0",
+    "PromotionBenefitTierType0",
     "PromotionFeed",
     "PromotionItem",
     "PromotionItemTrialState",
+    "PromotionPreview",
+    "PromotionPreviewItem",
+    "PromotionPreviewItemConditionsItem",
+    "PromotionPreviewItemTierType1",
     "Proposal",
     "ProposalEvent",
     "ProposalInput",
@@ -11578,11 +11779,16 @@ __all__ = (
     "PublicCartExtraCreateInterval",
     "PublicCartItem",
     "PublicCartItemAllowedYearsType0",
+    "PublicCartItemBriefType0",
+    "PublicCartItemBriefType0Answers",
+    "PublicCartItemBriefType0QuestionsItem",
+    "PublicCartItemBriefType0QuestionsItemOptionsItem",
     "PublicCartItemCreate",
     "PublicCartItemCreateKind",
     "PublicCartItemInterval",
     "PublicCartItemKind",
     "PublicCartItemUpdate",
+    "PublicCartItemUpdateRequirements",
     "PublicCartMarketplaceCreate",
     "PublicCartPlanCreate",
     "PublicCartPlanCreateInterval",
@@ -12129,6 +12335,40 @@ __all__ = (
     "SeoBusinessReviewsReviewsItem",
     "SeoBusinessReviewsReviewsItemRating",
     "SeoCdn",
+    "SeoClientDeleteInput",
+    "SeoClientDetail",
+    "SeoClientDetailBaseline",
+    "SeoClientDetailContactMethod",
+    "SeoClientDetailKeywordTypes",
+    "SeoClientDetailMessagesItem",
+    "SeoClientDetailMessagesItemFrom",
+    "SeoClientDetailSearchConsole",
+    "SeoClientDetailTasksItem",
+    "SeoClientKeyword",
+    "SeoClientKeywordDifficultyType",
+    "SeoClientOrderInput",
+    "SeoClientOrderInputContactMethod",
+    "SeoClientOrderInputPaymentMethod",
+    "SeoClientOrderInputSearchConsole",
+    "SeoClientOrderInputSearchEnginesItem",
+    "SeoClientPauseInput",
+    "SeoClientPauseInputAction",
+    "SeoClientPeriod",
+    "SeoClientPeriodStatus",
+    "SeoClientReportRow",
+    "SeoClientReportRowDeliveriesItem",
+    "SeoClientReportRowDeliveriesItemChannel",
+    "SeoClientReportRowStatus",
+    "SeoClientSummary",
+    "SeoClientSummaryPaymentMethod",
+    "SeoClientSummaryState",
+    "SeoClientUpdateInput",
+    "SeoClientUpdateInputContactMethod",
+    "SeoClientUpdateInputSearchConsole",
+    "SeoClientWorkInput",
+    "SeoClientWorkInputKind",
+    "SeoClientWorkRow",
+    "SeoClientWorkRowKind",
     "SeoConnectAnswer",
     "SeoConnectDeviceCode",
     "SeoConnectionOrg",
@@ -12194,6 +12434,10 @@ __all__ = (
     "SeoDataSourceSpecTier",
     "SeoDataTarget",
     "SeoDataTargetRole",
+    "SeoDeskClientDetail",
+    "SeoDeskClientList",
+    "SeoDeskPrice",
+    "SeoDeskSettings",
     "SeoEdge",
     "SeoEdgeAiBotsType0",
     "SeoEdgeAiBotsType0ModeType1",
@@ -12382,6 +12626,8 @@ __all__ = (
     "SetSeoDataTargetsBodyCompetitorsItem",
     "SetSeoDataTargetsResponse200",
     "SetSeoOfferPlacementBody",
+    "SetSiteApplicationSwitchBody",
+    "SetSiteApplicationSwitchBodyName",
     "SetSiteBlockedAddressesBody",
     "SetSiteBlockedCountriesBody",
     "SetSiteCdnProfileManagedBody",
@@ -12498,6 +12744,9 @@ __all__ = (
     "SiteApplicationReinstallRunType0OutcomeType2Type1",
     "SiteApplicationReinstallRunType0OutcomeType3Type1",
     "SiteApplicationReinstallStart",
+    "SiteApplicationSwitches",
+    "SiteApplicationSwitchesApplicationType0",
+    "SiteApplicationSwitchesSwitches",
     "SiteBackup",
     "SiteBackupKind",
     "SiteBackupRestoreFailure",
@@ -12882,6 +13131,16 @@ __all__ = (
     "SiteObjectStorage",
     "SiteOffsite",
     "SiteOffsitePolicyType0",
+    "SiteOptinConfig",
+    "SiteOptinIngestResult",
+    "SiteOptinIngestResultReason",
+    "SiteOptinState",
+    "SiteOptinStateChangedVia",
+    "SiteOptinStateMode",
+    "SiteOptinTick",
+    "SiteOptinUpdate",
+    "SiteOptinUpdateMode",
+    "SiteOptinWording",
     "SiteOriginHost",
     "SiteOriginHostMode",
     "SiteOriginHostRecord",
@@ -13361,6 +13620,8 @@ __all__ = (
     "SubscriptionCheaperPlans",
     "SubscriptionDebt",
     "SubscriptionEntitlements",
+    "SubscriptionFreeMonths",
+    "SubscriptionFreeMonthsRenewalChargeType0",
     "SubscriptionIncludedDomainsLockedItem",
     "SubscriptionIncludedDomainsLockedItemRelease",
     "SubscriptionInterval",
@@ -13383,6 +13644,8 @@ __all__ = (
     "SupportRecommendationState",
     "Survey",
     "SurveyAnswer",
+    "SurveyDismissalAck",
+    "SurveyDismissalCreate",
     "SurveyQuestion",
     "SurveyQuestionScale",
     "SurveyQuestionType",
@@ -13681,6 +13944,7 @@ __all__ = (
     "UpdateNotificationRoutesBodyRoutesItem",
     "UpdateNotificationRoutesResponse200",
     "UpdatePushDeviceBody",
+    "UpdateSeoDeskSettingsBody",
     "UpdateSeoGoogleBody",
     "UpdateSiteAppAutoUpdateBody",
     "UpdateSiteMoodleAutoUpdateBody",

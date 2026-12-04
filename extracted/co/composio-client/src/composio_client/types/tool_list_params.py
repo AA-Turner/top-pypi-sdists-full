@@ -31,6 +31,7 @@ class ToolListParams(TypedDict, total=False):
     include_pricing: NotRequired[bool]
     toolkit_versions: Union[str, Dict[str, str]]
     "Toolkit version specification.\n\nUse \"latest\" for latest versions or bracket notation for specific versions per\ntoolkit."
+    user_id: NotRequired[str]
     limit: Optional[float]
     "Number of items per page, max allowed is 1000"
     cursor: str

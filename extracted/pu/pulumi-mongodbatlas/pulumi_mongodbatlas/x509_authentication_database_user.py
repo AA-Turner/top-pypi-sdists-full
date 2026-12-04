@@ -285,11 +285,13 @@ class X509AuthenticationDatabaseUser(pulumi.CustomResource):
 
         ## Import
 
-        X.509 Certificates for a User can be imported using project ID and username, in the format `project_id-username`, e.g.
+        X.509 Certificates for a User can be imported using project ID and username, in the format `{project_id}/{username}`, e.g.
 
         ```sh
-        $ pulumi import mongodbatlas:index/x509AuthenticationDatabaseUser:X509AuthenticationDatabaseUser test 1112222b3bf99403840e8934-myUsername
+        $ pulumi import mongodbatlas:index/x509AuthenticationDatabaseUser:X509AuthenticationDatabaseUser test 1112222b3bf99403840e8934/myUsername
         ```
+
+        The legacy `{project_id}-{username}` format is still accepted but deprecated.
 
         For more information see: [MongoDB Atlas API Reference.](https://www.mongodb.com/docs/atlas/reference/api/x509-configuration-get-certificates/)
 
@@ -394,11 +396,13 @@ class X509AuthenticationDatabaseUser(pulumi.CustomResource):
 
         ## Import
 
-        X.509 Certificates for a User can be imported using project ID and username, in the format `project_id-username`, e.g.
+        X.509 Certificates for a User can be imported using project ID and username, in the format `{project_id}/{username}`, e.g.
 
         ```sh
-        $ pulumi import mongodbatlas:index/x509AuthenticationDatabaseUser:X509AuthenticationDatabaseUser test 1112222b3bf99403840e8934-myUsername
+        $ pulumi import mongodbatlas:index/x509AuthenticationDatabaseUser:X509AuthenticationDatabaseUser test 1112222b3bf99403840e8934/myUsername
         ```
+
+        The legacy `{project_id}-{username}` format is still accepted but deprecated.
 
         For more information see: [MongoDB Atlas API Reference.](https://www.mongodb.com/docs/atlas/reference/api/x509-configuration-get-certificates/)
 
@@ -490,6 +494,24 @@ class X509AuthenticationDatabaseUser(pulumi.CustomResource):
         __props__.__dict__["project_id"] = project_id
         __props__.__dict__["username"] = username
         return X509AuthenticationDatabaseUser(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            certificates: pulumi.Input[Optional[Sequence[pulumi.Input[Union['X509AuthenticationDatabaseUserCertificateArgs', 'X509AuthenticationDatabaseUserCertificateArgsDict', 'outputs.X509AuthenticationDatabaseUserCertificate']]]]] = None,
+            current_certificate: pulumi.Input[Optional[_builtins.str]] = None,
+            customer_x509_cas: pulumi.Input[Optional[_builtins.str]] = None,
+            months_until_expiration: pulumi.Input[Optional[_builtins.int]] = None,
+            project_id: pulumi.Input[Optional[_builtins.str]] = None,
+            username: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["certificates"] = certificates
+        __props__["currentCertificate"] = current_certificate
+        __props__["customerX509Cas"] = customer_x509_cas
+        __props__["monthsUntilExpiration"] = months_until_expiration
+        __props__["projectId"] = project_id
+        __props__["username"] = username
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/x509AuthenticationDatabaseUser:X509AuthenticationDatabaseUser', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter

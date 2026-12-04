@@ -153,12 +153,31 @@ class ToolDefinition(BaseModel):
     parameters: dict[str, Any] | None = None
 
 
+def _measure_tool(tool: ToolDefinition) -> int:
+    return len(json.dumps(tool.model_dump(exclude_none=True), default=str))  # ASCII (`ensure_ascii`): chars = bytes
+
+
 def check_tools(tools: list[ToolDefinition]) -> list[ToolDefinition]:
-    if len(tools) > MAX_TOOLS:
-        raise ValueError(f"over {MAX_TOOLS} tools: send the first {MAX_TOOLS}")
-    size = len(json.dumps([tool.model_dump(exclude_none=True) for tool in tools], default=str).encode("utf-8"))
-    if size > MAX_TOOLS_BYTES:
-        raise ValueError("tool definitions are over 32 KiB: drop the last tools' parameters")
+    """Cut, never refused (D20), as the SDK cuts them: the first `MAX_TOOLS`, then past `MAX_TOOLS_BYTES` the last
+    tools' parameters dropped, then the last tools. Each tool is measured once (a list's JSON is its items' plus `[]`
+    and a `, ` between each)."""
+    tools = tools[:MAX_TOOLS]
+    sizes = [_measure_tool(tool) for tool in tools]
+    total = sum(sizes) + 2 * len(tools)
+    if total <= MAX_TOOLS_BYTES:
+        return tools
+    tools = [tool.model_copy() for tool in tools]
+    for index in range(len(tools) - 1, -1, -1):
+        if total <= MAX_TOOLS_BYTES:
+            break
+        if tools[index].parameters is not None:
+            tools[index].parameters = None
+            total -= sizes[index]
+            sizes[index] = _measure_tool(tools[index])
+            total += sizes[index]
+    while tools and total > MAX_TOOLS_BYTES:
+        tools.pop()
+        total -= sizes.pop() + 2
     return tools
 
 

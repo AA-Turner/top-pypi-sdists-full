@@ -5,6 +5,7 @@ hook to each of those trials, so a trial and SkyRL's rows for it merge into one 
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import functools
 import sys
@@ -15,6 +16,7 @@ from typing import Any
 from probe.sdk.catalog.environments import SAMPLE_LABEL_NAME, SAMPLE_LABEL_VERSION
 
 from .. import _rl_owner
+from .staging import TrialStaging
 
 #: SkyRL's Harbor generator (`harbor_generator.py:223`) and the method that runs one trajectory's trials (`:360`).
 GENERATOR_CLASS = "HarborGenerator"
@@ -53,11 +55,13 @@ def is_harbor_generator(generator: Any) -> bool:
 
 class HarborJoin:
     """Wires one `HarborGenerator`. Trials' parts go through ``sink`` (`SkyrlRecorder.record_parts`, so they are
-    stamped with the step whose seal is next); `take` hands SkyRL's mapper each trajectory's trial."""
+    stamped with the step whose seal is next); `take` hands SkyRL's mapper each trajectory's trial. With ``run``,
+    each trial is staged and uploaded once it ran (`staging.TrialStaging`, H8)."""
 
-    def __init__(self, sink: Any, guard: _rl_owner.HookGuard, live: Any = None) -> None:
+    def __init__(self, sink: Any, guard: _rl_owner.HookGuard, live: Any = None, run: Any = None) -> None:
         self._sink = sink
         self._guard = guard
+        self.staging = TrialStaging(run, sink) if run is not None else None
         #: Each try as a live sample keyed by its `TrialResult.id` (`live.SkyrlLive.watch_try`), when recorded.
         self._live = live
         #: id(TrajectoryID) -> (the TrajectoryID, its trials' outcome): the same object rides from the input batch
@@ -107,10 +111,26 @@ class HarborJoin:
         if binding is None:
             return
         before = binding.hooks[-1].key if binding.hooks else None
-        hook = _load_trial_hook()(trial, None, role="harbor", samples=self._sink, supersedes_key=before)
+        hook = _load_trial_hook()(trial, None, role="harbor", samples=self.staging or self._sink,
+                                  supersedes_key=before)
         binding.hooks.append(hook)
+        if self.staging is not None:
+            self._wrap_run(trial, hook)
         if self._live is not None:
             self._guard.call("a live Harbor try", self._live.watch_try, trial, hook)
+
+    def _wrap_run(self, trial: Any, hook: Any) -> None:
+        """This trial's `run`, then (Harbor's scrub done) its folder staged off the loop and its upload queued."""
+        original, staging = trial.run, self.staging
+
+        @functools.wraps(original)
+        async def run_and_stage(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await original(*args, **kwargs)
+            finally:
+                await asyncio.to_thread(self._guard.call, "a Harbor trial's files", staging.stage, hook.attempt)
+
+        object.__setattr__(trial, "run", run_and_stage)
 
     def _keep(self, trajectory_id: Any, binding: _Trajectory) -> None:
         last = next((hook for hook in reversed(binding.hooks) if hook.attempt is not None), None)

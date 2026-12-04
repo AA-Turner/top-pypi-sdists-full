@@ -15,6 +15,7 @@ def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
     product_line: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -25,6 +26,8 @@ def _get_kwargs(
     params["org_id"] = json_org_id
 
     params["product_line"] = product_line
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -75,6 +78,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     product_line: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | TrialEnvelope]:
     """This organization's free trial, if it has one.
 
@@ -85,6 +89,7 @@ def sync_detailed(
     Args:
         org_id (UUID | Unset):
         product_line (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -97,6 +102,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         product_line=product_line,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -111,6 +117,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     product_line: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | TrialEnvelope | None:
     """This organization's free trial, if it has one.
 
@@ -121,6 +128,7 @@ def sync(
     Args:
         org_id (UUID | Unset):
         product_line (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,6 +142,7 @@ def sync(
         client=client,
         org_id=org_id,
         product_line=product_line,
+        locale=locale,
     ).parsed
 
 
@@ -142,6 +151,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     product_line: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | TrialEnvelope]:
     """This organization's free trial, if it has one.
 
@@ -152,6 +162,7 @@ async def asyncio_detailed(
     Args:
         org_id (UUID | Unset):
         product_line (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,6 +175,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         product_line=product_line,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -176,6 +188,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     product_line: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | TrialEnvelope | None:
     """This organization's free trial, if it has one.
 
@@ -186,6 +199,7 @@ async def asyncio(
     Args:
         org_id (UUID | Unset):
         product_line (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -200,5 +214,6 @@ async def asyncio(
             client=client,
             org_id=org_id,
             product_line=product_line,
+            locale=locale,
         )
     ).parsed

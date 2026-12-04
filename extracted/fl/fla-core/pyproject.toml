@@ -1,15 +1,25 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "fla-core"
-version = "0.6.0"
+version = "0.6.1"
 description = "Core operations for flash-linear-attention"
 readme = "README.md"
-license = {file = "LICENSE"}
+authors = [
+    { name = "Songlin Yang", email = "yangsl66@mit.edu" },
+    { name = "Yu Zhang", email = "yzhang.cs@outlook.com" },
+]
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 requires-python = ">=3.10"
-dependencies = ["einops"]
+dependencies = ["einops", "packaging"]
 
 [project.urls]
 Homepage = "https://github.com/fla-org/flash-linear-attention"
@@ -21,6 +31,8 @@ rocm = ["torch>=2.7.0"]
 xpu = ["torch>=2.7.0"]
 npu = ["torch==2.10.0", "torch_npu==2.10.0.post7", "torchvision==0.25.0", "triton-ascend==3.6.0"]
 cpu = ["torch>=2.7.0", "triton>=3.3"]
+tilelang = ["tilelang>=0.1.9"]
+conv1d = ["causal-conv1d>=1.7.0"]
 
 
 [tool.setuptools.packages.find]

@@ -691,7 +691,7 @@ def run_cloud_agent_chat(
     timeout: int = 300,
     chat_id: str = "",
 ) -> dict[str, Any]:
-    """Send a single prompt to a cloud runtime agent via Vercel AI.
+    """Send a single prompt to an agent on a cloud runtime via Vercel AI.
 
     ``chat_id`` names the chat — the session an agent records the
     turn under — for a caller that reads that record afterwards.
@@ -1161,10 +1161,10 @@ class AgentClient(
         agentspec : Optional[dict[str, Any]], optional
             The agent spec of the agent the runtime is launched for: its
             connections' secrets are given to it before its agent is made,
-            as `agent specs run --cloud` launches one.
+            as `agent agentspecs run --cloud` launches one.
         agent_setup : Optional[dict[str, Any]], optional
             How its agent is configured at launch: ``without_mcp_servers``,
-            ``without_skills`` (``agent --without-mcp-servers``).
+            ``without_skills`` (``agent --no-mcp-servers``).
         client_id : Optional[str], optional
             What asked for the runtime, and ``agent_uid`` the agent it runs
             for in that client's naming (``kagent`` and
@@ -2034,7 +2034,7 @@ class AgentClient(
         token: Optional[str] = None,
         timeout: int = 300,
     ) -> dict[str, Any]:
-        """Send a single prompt to a cloud runtime agent via Vercel AI.
+        """Send a single prompt to an agent on a cloud runtime via Vercel AI.
 
         Parameters
         ----------

@@ -290,12 +290,15 @@ class PuppeteerProvider(BinProvider):
         )
 
     def exec_env_providers(self) -> list[BinProvider]:
-        providers = super().exec_env_providers()
-        if self.install_root is not None:
-            # A cached browsers CLI can be rediscovered through EnvProvider.
-            # Its pnpm-owned Node runtime must remain available after reload.
-            for provider in self._cli_provider().exec_env_providers():
-                self._append_unique_provider(providers, provider)
+        resolved = super().exec_env_providers()
+        if self.install_root is None:
+            return resolved
+        # Reloading a managed browsers CLI can discover its executable through
+        # EnvProvider. Its host PATH may contain an older node than the runtime
+        # that installed the CLI, so place pnpm's execution paths first.
+        providers = self._cli_provider().exec_env_providers()
+        for provider in resolved:
+            self._append_unique_provider(providers, provider)
         return providers
 
     def _cli_binary(
@@ -760,6 +763,11 @@ class PuppeteerProvider(BinProvider):
                     for entry in created:
                         if entry.is_file() and entry.suffix == ".zip":
                             entry.unlink()
+                        elif entry.is_dir() and entry.name.startswith(".install-tmp-"):
+                            # Puppeteer stages downloads and extraction here
+                            # before renaming the completed build into place.
+                            # A killed installer cannot run its own finally block.
+                            shutil.rmtree(entry)
                         elif entry in incomplete and entry.is_dir():
                             shutil.rmtree(entry)
                 except Exception as error:

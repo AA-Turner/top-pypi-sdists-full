@@ -605,6 +605,11 @@ def main() -> int:
     except KeyError as exc:
         from . import helpers
 
+        mismatch = _state_mismatch(exc)
+        if mismatch is not None:
+            print(json.dumps({"error": mismatch}))
+            return 1
+
         variable = helpers.environment_variable_missing(exc)
         advice = (
             helpers.environment_read_advice(variable)
@@ -630,6 +635,36 @@ def main() -> int:
             )
         )
     return 1
+
+
+def _state_mismatch(exc: KeyError) -> str | None:
+    """The refusal for a ``KeyError`` DSPy raised loading a saved state into other predictors.
+
+    ``load_state`` indexes the saved state by each predictor of the program it loads
+    into, so a program rebuilt with a predictor the state lacks raises ``KeyError`` there.
+    The outermost ``load_state`` frame holds the program and the state, which name both
+    sides.
+    """
+    import dspy
+
+    from . import packaging
+
+    traceback_ = exc.__traceback__
+    while traceback_ is not None:
+        frame = traceback_.tb_frame
+        program = frame.f_locals.get("self")
+        state = frame.f_locals.get("state")
+        if (
+            frame.f_code.co_name == "load_state"
+            and isinstance(program, dspy.Module)
+            and isinstance(state, dict)
+            and "dspy" in Path(frame.f_code.co_filename).parts
+        ):
+            rebuilt = [name for name, _ in program.named_parameters()]
+            saved = [str(name) for name in state if name != "metadata"]
+            return packaging.predictor_mismatch(rebuilt, saved)
+        traceback_ = traceback_.tb_next
+    return None
 
 
 def _concise_traceback() -> str:

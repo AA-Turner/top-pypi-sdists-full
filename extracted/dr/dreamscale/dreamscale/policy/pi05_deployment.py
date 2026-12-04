@@ -24,6 +24,7 @@ from dreamscale_core.pi05_deploy import (
     MAX_CAMERAS,
     MAX_HORIZON,
     MAX_HZ,
+    MAX_STATE_DIM,
     PI05_DEPLOY_SLOTS,
     RTC_METHODS,
     rtc_contract_for,
@@ -36,7 +37,7 @@ from dreamscale_core.pi05_rtc import (
 )
 
 from dreamscale.policy.deployment import PresetLayout, joint_actions
-from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
+from dreamscale.policy.runtime.contract import RuntimeContract, optional_attr
 
 # Public names of the base (the internal id is PI05_BASE_MODEL).
 PI05_PUBLIC_BASE = "pi0.5"
@@ -151,7 +152,7 @@ class SessionDeployment:
                 id=str(data["id"]),
                 preset=str(data.get("preset") or "custom"),
                 cameras=cameras,
-                state_dim=_whole(data["state_dim"], 1, MAX_ACTION_DIM),
+                state_dim=_whole(data["state_dim"], 1, MAX_STATE_DIM),
                 action_dim=_whole(data["action_dim"], 1, MAX_ACTION_DIM),
                 executed_actions=_whole(data["executed_actions"], 1, MAX_HORIZON),
                 action_hz=_rate(data["action_hz"]),
@@ -243,19 +244,19 @@ def runtime_contract(
     if not isinstance(deployment, SessionDeployment):
         deployment = SessionDeployment.from_json(deployment)
     space = "absolute_joint_position" if deployment.joints else "model_defined"
-    served = _optional_attr(resolved_config, "action_space")
+    served = optional_attr(resolved_config, "action_space")
     # Either kind, with its hold, is a complete contract; the wrong kind for this
     # deployment fails below, as a contract that doesn't match it.
     expected = {"backend": "jax", "hold_behavior": PI05_DEPLOYMENT_HOLDS.get(served)}
-    dim = _optional_attr(resolved_config, "action_dim")
-    chunk = _optional_attr(resolved_config, "chunk_size")
-    execution = _optional_attr(resolved_config, "execution_horizon")
-    rate = _optional_attr(resolved_config, "action_hz")
-    rtc = _optional_attr(resolved_config, "rtc")
-    rtc_contract = _optional_attr(resolved_config, "rtc_contract")
+    dim = optional_attr(resolved_config, "action_dim")
+    chunk = optional_attr(resolved_config, "chunk_size")
+    execution = optional_attr(resolved_config, "execution_horizon")
+    rate = optional_attr(resolved_config, "action_hz")
+    rtc = optional_attr(resolved_config, "rtc")
+    rtc_contract = optional_attr(resolved_config, "rtc_contract")
     if (
         served not in PI05_DEPLOYMENT_HOLDS
-        or any(_optional_attr(resolved_config, key) != value for key, value in expected.items())
+        or any(optional_attr(resolved_config, key) != value for key, value in expected.items())
         or type(dim) is not int
         or type(chunk) is not int
         or execution not in (None, chunk)

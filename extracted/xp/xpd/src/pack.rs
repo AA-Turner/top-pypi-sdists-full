@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 
 use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 use ast_grep_config::{
@@ -14,7 +14,8 @@ use ast_grep_config::{
     SerializableRule, Severity,
 };
 use ast_grep_language::SupportLang;
-use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
+use rayon::slice::ParallelSlice;
 use serde::Deserialize;
 
 use crate::category::{Category, Policy, Prefixes, RuleCategory};
@@ -31,6 +32,12 @@ use crate::version::Version;
 #[derive(Debug)]
 struct PackSource {
     module: &'static str,
+    every_file: bool,
+    import_tokens: &'static [&'static str],
+    also_on_tokens: &'static [&'static str],
+    has_also_on: bool,
+    has_unconditional_package_checks: bool,
+    selectors: &'static [SelectorSource],
     /// The text of `pack.yml`, when the pack has one.
     manifest: Option<&'static str>,
     /// Each `rules/<module>/<id>.yml`. build.rs checks that its documents have that id.
@@ -43,6 +50,11 @@ struct PackSource {
     docs: &'static [DocSource],
 }
 
+type SelectorSource = (
+    &'static str,
+    &'static [(Option<&'static str>, Option<&'static str>)],
+);
+
 /// The Markdown that explains one rule or package check.
 #[derive(Debug)]
 struct DocSource {
@@ -53,8 +65,158 @@ struct DocSource {
 /// One YAML file of a pack, with its path below the repository.
 #[derive(Debug)]
 struct RuleSource {
+    document_offsets: &'static [usize],
+    doc_tokens: &'static [&'static [&'static [&'static str]]],
+    public_id: &'static str,
+    has_error: bool,
     path: &'static str,
     yaml: &'static str,
+}
+
+/// Metadata of one embedded rule source passed to workflow rule-selection predicates.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RuleCandidate<'a> {
+    pub(crate) module: &'a str,
+    pub(crate) public_id: &'a str,
+    pub(crate) has_error: bool,
+}
+
+/// Embedded rule predicate scoped to one workflow for narrowed, lazy pack compilation.
+pub(crate) struct WorkflowRuleSelection<'a> {
+    pub(crate) workflow: crate::ledger::WorkflowId,
+    pub(crate) matches_source: &'a (dyn Fn(RuleCandidate<'_>) -> bool + Sync),
+    pub(crate) matches_compiled: &'a (dyn Fn(&Rule) -> bool + Sync),
+}
+
+impl WorkflowRuleSelection<'_> {
+    fn selects_source(&self, module: &str, rule: &RuleSource) -> bool {
+        (self.matches_source)(RuleCandidate {
+            module,
+            public_id: rule.public_id,
+            has_error: rule.has_error,
+        })
+    }
+
+    fn selects_compiled(&self, rule: &Rule) -> bool {
+        (self.matches_compiled)(rule)
+    }
+}
+
+/// Which embedded rules an enhancement track can emit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum TrackRuleSet {
+    Harden,
+    Discover,
+    Untangle,
+    Optimize,
+}
+
+impl TrackRuleSet {
+    pub(crate) const fn workflow(self) -> crate::ledger::WorkflowId {
+        match self {
+            Self::Harden => crate::ledger::WorkflowId::Harden,
+            Self::Discover => crate::ledger::WorkflowId::Discover,
+            Self::Untangle => crate::ledger::WorkflowId::Untangle,
+            Self::Optimize => crate::ledger::WorkflowId::Optimize,
+        }
+    }
+}
+
+/// Python-pack rules that `xpd enhance harden` maps to reliability kinds regardless of severity.
+pub(crate) const HARDEN_EXTRA_RULES: &[&str] = &[
+    "import-fallback",
+    "dual-key-fallback",
+    "fallback-on-exception",
+    "test-skip",
+    "test-sleep",
+    "test-rerun",
+    "test-suppressed-health-check",
+    "mock-import",
+];
+
+/// Python-pack rules excluded from `xpd enhance harden` even when severity is error.
+pub(crate) const HARDEN_EXCLUDED_RULES: &[&str] = &[
+    "pass-through-function",
+    "vague-module-name",
+    "symbol-alias",
+    "getattr-shim",
+    "parameter-alias",
+    "defensive-type-coercion",
+    "import-alias",
+    "wildcard-import",
+    "hasattr-probe",
+];
+
+/// Python-pack rules that `xpd enhance discover` maps to searchability kinds.
+pub(crate) const DISCOVER_RULES: &[&str] = &[
+    "generic-verb-name",
+    "vague-module-name",
+    "module-private-name",
+    "import-alias",
+    "wildcard-import",
+    "interpolated-key",
+    "hasattr-probe",
+    "error-message-prefix",
+    "deprecated-without-decorator",
+    "id-without-newtype",
+];
+
+/// Python-pack rules that `xpd enhance untangle` maps to structural kinds.
+pub(crate) const UNTANGLE_RULES: &[&str] = &[
+    "pass-through-function",
+    "symbol-alias",
+    "getattr-shim",
+    "parameter-alias",
+    "defensive-type-coercion",
+    "vague-module-name",
+];
+
+impl TrackRuleSet {
+    fn matches_source_candidate(self, candidate: RuleCandidate<'_>) -> bool {
+        match self {
+            Self::Harden => {
+                if candidate.module == "python" {
+                    if HARDEN_EXCLUDED_RULES.contains(&candidate.public_id) {
+                        return false;
+                    }
+                    if HARDEN_EXTRA_RULES.contains(&candidate.public_id) {
+                        return true;
+                    }
+                }
+                candidate.has_error
+            }
+            Self::Discover => {
+                candidate.module == "python" && DISCOVER_RULES.contains(&candidate.public_id)
+            }
+            Self::Untangle => {
+                candidate.module == "python" && UNTANGLE_RULES.contains(&candidate.public_id)
+            }
+            Self::Optimize => crate::optimize::PERFORMANCE_RULES.iter().any(|qualified| {
+                qualified
+                    .split_once('/')
+                    .is_some_and(|(pkg, id)| pkg == candidate.module && id == candidate.public_id)
+            }),
+        }
+    }
+
+    fn matches_compiled(self, rule: &Rule) -> bool {
+        match self {
+            Self::Harden => {
+                let package = rule.id.package();
+                let name = rule.id.name();
+                if package == "python" {
+                    if HARDEN_EXCLUDED_RULES.contains(&name) {
+                        return false;
+                    }
+                    if HARDEN_EXTRA_RULES.contains(&name) {
+                        return true;
+                    }
+                }
+                rule.config.severity == Severity::Error
+            }
+            Self::Discover | Self::Untangle | Self::Optimize => true,
+        }
+    }
 }
 
 impl RuleSource {
@@ -67,6 +229,10 @@ impl RuleSource {
 
 /// Every pack under `rules/`, in name order.
 const SOURCES: &[PackSource] = include!(concat!(env!("OUT_DIR"), "/packs.rs"));
+
+/// Compile-time digest over all embedded rule packs, used to key persistent survey caches.
+pub(crate) const EMBEDDED_RULES_DIGEST: &str =
+    include!(concat!(env!("OUT_DIR"), "/rules_digest.rs"));
 
 /// Embedded library packs declaring membership in `workflow` via `pack.yml`.
 pub(crate) fn packs_for_workflow(workflow: crate::ledger::WorkflowId) -> &'static [&'static str] {
@@ -228,10 +394,10 @@ impl PackageCheck {
 pub(crate) enum Gate {
     FeatureEngineering,
     /// Python files that import the pack's module or a module of its `alsoImports` setting,
-    /// and Python files with the pack's `alsoOn` setting. The rule matches such an import.
+    /// and Python files with the pack's `alsoOn` setting.
     Import {
-        import: Box<RuleConfig<SupportLang>>,
         also: Option<Box<AlsoOn>>,
+        also_on_tokens: &'static [&'static str],
         /// The pack's module and the modules of its `alsoImports` setting.
         modules: Vec<String>,
     },
@@ -278,13 +444,30 @@ pub(crate) fn compile_rules(
 ) -> Result<Vec<Rule>> {
     let configs = ast_grep_config::from_yaml_string::<SupportLang>(yaml, globals)?;
     let count = configs.len();
+    compile_documents(path, configs, origin, pack, 0, count, &[])
+}
+
+fn compile_documents(
+    path: &Path,
+    configs: Vec<RuleConfig<SupportLang>>,
+    origin: Origin,
+    pack: Option<&str>,
+    offset: usize,
+    count: usize,
+    doc_tokens: &'static [&'static [&'static [&'static str]]],
+) -> Result<Vec<Rule>> {
     let mut rules = Vec::new();
     for (index, mut config) in configs.into_iter().enumerate() {
+        let index = index + offset;
         config.id = RuleId::document_name(&config.id, path, index, count)?;
         if config.severity != Severity::Off {
             let id = config.id.clone();
-            let rule = Rule::new(config, origin, pack, path.to_path_buf(), index + 1);
-            rules.push(rule.with_context(|| format!("the rule {id}"))?);
+            let mut rule = Rule::new(config, origin, pack, path.to_path_buf(), index + 1)
+                .with_context(|| format!("the rule {id}"))?;
+            if let Some(&tokens) = doc_tokens.get(index) {
+                rule.required_tokens = tokens;
+            }
+            rules.push(rule);
         }
     }
     Ok(rules)
@@ -320,28 +503,437 @@ impl TryFrom<&PackSource> for Pack {
     /// [`compile_cached_source`] can call it inside `OnceLock::get_or_init` without Rayon
     /// work-stealing re-entering the same slot.
     fn try_from(source: &PackSource) -> Result<Self> {
-        let utils = source.utils.iter();
-        let globals = global_utils(utils.map(|file| (Path::new(file.path), file.yaml)))?;
-        let per_file: Vec<Vec<Rule>> = source
-            .rules
-            .iter()
-            .map(|file| {
-                let path = Path::new(file.path);
-                let pack = Some(source.module);
-                compile_rules(path, file.yaml, &globals, Origin::Embedded, pack)
-                    .with_context(|| format!("{}.yml", file.id()))
-            })
-            .collect::<Result<_>>()?;
-        let rules = per_file.into_iter().flatten().collect();
-        let manifest: Manifest = match source.manifest {
-            Some(yaml) => ast_grep_config::from_str(yaml).context("pack.yml")?,
-            None => Manifest::default(),
+        source.compile(CompileMode::Cached)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CompileMode {
+    Cached,
+    Parallel,
+}
+
+impl PackSource {
+    fn compile(&self, mode: CompileMode) -> Result<Pack> {
+        self.compile_filtered(mode, None)
+    }
+
+    fn compile_filtered(
+        &self,
+        mode: CompileMode,
+        corpus_tokens: Option<&HashSet<&str>>,
+    ) -> Result<Pack> {
+        let globals = global_utils(
+            self.utils
+                .iter()
+                .map(|file| (Path::new(file.path), file.yaml)),
+        )?;
+        let compile = |file: &RuleSource| -> Result<Vec<Rule>> {
+            let path = Path::new(file.path);
+            let pack = Some(self.module);
+            if let Some(tokens) = corpus_tokens
+                && !file.doc_tokens.is_empty()
+                && !file.doc_tokens.iter().any(|doc| doc_matches(doc, tokens))
+            {
+                return Ok(Vec::new());
+            }
+            if !file.document_offsets.is_empty()
+                && (matches!(mode, CompileMode::Parallel) || corpus_tokens.is_some())
+            {
+                let count = file.document_offsets.len() - 1;
+                let compile_slice = |(index, range): (usize, &[usize])| -> Result<Vec<Rule>> {
+                    if let Some(tokens) = corpus_tokens
+                        && let Some(&doc) = file.doc_tokens.get(index)
+                        && !doc_matches(doc, tokens)
+                    {
+                        return Ok(Vec::new());
+                    }
+                    let yaml = &file.yaml[range[0]..range[1]];
+                    let configs = ast_grep_config::from_yaml_string(yaml, &globals)?;
+                    compile_documents(
+                        path,
+                        configs,
+                        Origin::Embedded,
+                        pack,
+                        index,
+                        count,
+                        file.doc_tokens,
+                    )
+                };
+                let parts: Result<Vec<Vec<Rule>>> = if matches!(mode, CompileMode::Parallel) {
+                    file.document_offsets
+                        .par_windows(2)
+                        .enumerate()
+                        .map(compile_slice)
+                        .collect()
+                } else {
+                    file.document_offsets
+                        .windows(2)
+                        .enumerate()
+                        .map(compile_slice)
+                        .collect()
+                };
+                return parts
+                    .map(|parts| parts.into_iter().flatten().collect())
+                    .with_context(|| format!("{}.yml", file.id()));
+            }
+            let configs = ast_grep_config::from_yaml_string::<SupportLang>(file.yaml, &globals)
+                .with_context(|| format!("{}.yml", file.id()))?;
+            let count = configs.len();
+            compile_documents(
+                path,
+                configs,
+                Origin::Embedded,
+                pack,
+                0,
+                count,
+                file.doc_tokens,
+            )
+            .with_context(|| format!("{}.yml", file.id()))
         };
+        let per_file: Vec<Vec<Rule>> = if matches!(mode, CompileMode::Parallel) {
+            self.rules.par_iter().map(compile).collect::<Result<_>>()?
+        } else {
+            self.rules.iter().map(compile).collect::<Result<_>>()?
+        };
+        let rules = per_file.into_iter().flatten().collect();
+        let manifest = self.read_manifest()?;
         let mut pack =
-            Self::library(source.module, manifest, rules, &globals, None).context("pack.yml")?;
-        pack.docs = source.docs;
+            Pack::library(self.module, manifest, rules, &globals, None).context("pack.yml")?;
+        pack.docs = self.docs;
+        if let Gate::Import { also_on_tokens, .. } = &mut pack.gate {
+            *also_on_tokens = self.also_on_tokens;
+        }
         Ok(pack)
     }
+
+    fn all_docs_match(&self, tokens: &HashSet<&str>) -> bool {
+        self.rules
+            .iter()
+            .all(|file| file.doc_tokens.iter().all(|doc| doc_matches(doc, tokens)))
+    }
+
+    fn compile_selection(&self, selection: &WorkflowRuleSelection<'_>) -> Result<Option<Pack>> {
+        let selected: Vec<&RuleSource> = self
+            .rules
+            .iter()
+            .filter(|rule| selection.selects_source(self.module, rule))
+            .collect();
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        let globals = global_utils(
+            self.utils
+                .iter()
+                .map(|file| (Path::new(file.path), file.yaml)),
+        )?;
+        let compile = |file: &&RuleSource| {
+            let path = Path::new(file.path);
+            let pack = Some(self.module);
+            if !file.document_offsets.is_empty() {
+                let count = file.document_offsets.len() - 1;
+                let parts: Result<Vec<Vec<Rule>>> = file
+                    .document_offsets
+                    .par_windows(2)
+                    .enumerate()
+                    .map(|(index, range)| {
+                        let yaml = &file.yaml[range[0]..range[1]];
+                        let configs = ast_grep_config::from_yaml_string(yaml, &globals)?;
+                        compile_documents(
+                            path,
+                            configs,
+                            Origin::Embedded,
+                            pack,
+                            index,
+                            count,
+                            file.doc_tokens,
+                        )
+                    })
+                    .collect();
+                return parts
+                    .map(|parts| parts.into_iter().flatten().collect())
+                    .with_context(|| format!("{}.yml", file.id()));
+            }
+            let configs = ast_grep_config::from_yaml_string::<SupportLang>(file.yaml, &globals)
+                .with_context(|| format!("{}.yml", file.id()))?;
+            let count = configs.len();
+            compile_documents(
+                path,
+                configs,
+                Origin::Embedded,
+                pack,
+                0,
+                count,
+                file.doc_tokens,
+            )
+            .with_context(|| format!("{}.yml", file.id()))
+        };
+        let per_file: Vec<Vec<Rule>> = selected.par_iter().map(compile).collect::<Result<_>>()?;
+        let rules: Vec<Rule> = per_file
+            .into_iter()
+            .flatten()
+            .filter(|rule| selection.selects_compiled(rule))
+            .collect();
+        if rules.is_empty() {
+            return Ok(None);
+        }
+        let mut manifest = self.read_manifest()?;
+        manifest.packages.clear();
+        let mut pack =
+            Pack::library(self.module, manifest, rules, &globals, None).context("pack.yml")?;
+        pack.docs = self.docs;
+        Ok(Some(pack))
+    }
+
+    fn read_manifest(&self) -> Result<Manifest> {
+        self.manifest.map_or_else(
+            || Ok(Manifest::default()),
+            |yaml| ast_grep_config::from_str(yaml).context("pack.yml"),
+        )
+    }
+
+    fn manifest_package_checks(&self) -> Result<Pack> {
+        let mut manifest = self.read_manifest()?;
+        if manifest.packages.is_empty() {
+            manifest.every_file = true;
+            let mut pack = Pack::library(
+                self.module,
+                manifest,
+                Vec::new(),
+                &GlobalRules::default(),
+                None,
+            )?;
+            pack.docs = self.docs;
+            return Ok(pack);
+        }
+        let globals = if manifest
+            .packages
+            .iter()
+            .any(|check| check.only_where.is_some())
+        {
+            global_utils(
+                self.utils
+                    .iter()
+                    .map(|file| (Path::new(file.path), file.yaml)),
+            )?
+        } else {
+            GlobalRules::default()
+        };
+        manifest.every_file = true;
+        let mut pack = Pack::library(self.module, manifest, Vec::new(), &globals, None)?;
+        pack.docs = self.docs;
+        Ok(pack)
+    }
+
+    fn unconditional_checks(&self) -> Result<Pack> {
+        let mut manifest = self.read_manifest()?;
+        manifest.packages.retain(|check| check.only_where.is_none());
+        manifest.every_file = true;
+        let mut pack = Pack::library(
+            self.module,
+            manifest,
+            Vec::new(),
+            &GlobalRules::default(),
+            None,
+        )?;
+        pack.docs = self.docs;
+        Ok(pack)
+    }
+}
+
+/// Candidate modules for one scanned source, before AST import and alsoOn checks.
+pub(crate) fn source_modules(text: &str) -> impl Iterator<Item = &'static str> + '_ {
+    SOURCES
+        .iter()
+        .filter(move |pack| {
+            pack.every_file
+                || pack.import_tokens.iter().any(|token| text.contains(token))
+                || (pack.has_also_on
+                    && (pack.also_on_tokens.is_empty()
+                        || pack.also_on_tokens.iter().any(|token| text.contains(token))))
+        })
+        .map(|pack| pack.module)
+}
+
+/// Resolves a selector against bundled public IDs and their active version ranges.
+pub(crate) fn selector_modules(
+    selector: &str,
+    installed: Option<&Distributions>,
+) -> Result<Vec<&'static str>> {
+    let mut modules = Vec::new();
+    for pack in SOURCES {
+        for &(id, bounds) in pack.selectors {
+            if !crate::catalog::names(selector, pack.module, id) {
+                continue;
+            }
+            let version = installed.and_then(|d| d.version(pack.module));
+            let mut active = false;
+            for &(since, until) in bounds {
+                active = if let Some(version) = version {
+                    since
+                        .map(str::parse::<Version>)
+                        .transpose()?
+                        .as_ref()
+                        .is_none_or(|v| v <= version)
+                        && until
+                            .map(str::parse::<Version>)
+                            .transpose()?
+                            .as_ref()
+                            .is_none_or(|v| version < v)
+                } else {
+                    until.is_none()
+                };
+                if active {
+                    break;
+                }
+            }
+            if active {
+                modules.push(pack.module);
+                break;
+            }
+        }
+    }
+    Ok(modules)
+}
+
+pub(crate) fn declared_source(id: &RuleId) -> Option<&'static Path> {
+    SOURCES
+        .iter()
+        .find(|pack| pack.module == id.package())?
+        .rules
+        .iter()
+        .find(|rule| rule.id() == id.name())
+        .map(|rule| Path::new(rule.path))
+}
+
+/// Parallel compilation happens outside the cache lock so nested Rayon jobs can steal work safely.
+fn compile_check_pack(index: usize, source: &PackSource) -> Result<Arc<Pack>> {
+    let slot = &EMBEDDED_SLOTS[index];
+    if slot.get().is_none() {
+        let pack = Arc::new(source.compile(CompileMode::Parallel)?);
+        let _ = slot.set(Ok(pack));
+    }
+    compile_cached_source(index)
+}
+
+fn doc_matches(doc: &[&[&str]], tokens: &HashSet<&str>) -> bool {
+    doc.iter()
+        .all(|group| group.iter().any(|token| tokens.contains(token)))
+}
+
+fn pack_needs_recompile(
+    pack: &PackSource,
+    before_tokens: &HashSet<&str>,
+    after_tokens: &HashSet<&str>,
+) -> bool {
+    pack.rules.iter().any(|file| {
+        file.doc_tokens
+            .iter()
+            .any(|doc| !doc_matches(doc, before_tokens) && doc_matches(doc, after_tokens))
+    })
+}
+
+/// Whether `after_tokens` activates any rule document of `needed` packs that `before_tokens` skipped.
+pub(crate) fn corpus_needs_recompile(
+    needed: &HashSet<&str>,
+    selected: Option<&HashSet<&str>>,
+    before_tokens: &HashSet<&str>,
+    after_tokens: &HashSet<&str>,
+) -> bool {
+    SOURCES
+        .iter()
+        .filter(|pack| {
+            selected.is_none_or(|modules| modules.contains(pack.module))
+                && (pack.every_file || needed.contains(pack.module))
+        })
+        .any(|pack| pack_needs_recompile(pack, before_tokens, after_tokens))
+}
+
+/// Appends installed-status bits for all embedded `pack.yml` package checks to `out`.
+pub(crate) fn write_package_check_env_fingerprint(installed: &Distributions, out: &mut String) {
+    for source in SOURCES {
+        if installed.version(source.module).is_none() {
+            continue;
+        }
+        if let Ok(manifest) = source.read_manifest() {
+            for check in &manifest.packages {
+                let present = u8::from(installed.version(&check.package).is_some());
+                out.push(if present == 1 { '1' } else { '0' });
+            }
+        }
+    }
+}
+
+/// Loads lightweight manifest-only packs for installed libraries' package checks without compiling rules.
+pub(crate) fn manifest_package_checks(
+    selected: Option<&HashSet<&str>>,
+    installed: Option<&Distributions>,
+) -> Result<Vec<Arc<Pack>>> {
+    let Some(installed) = installed else {
+        return Ok(Vec::new());
+    };
+    SOURCES
+        .iter()
+        .filter(|pack| {
+            selected.is_none_or(|modules| modules.contains(pack.module))
+                && pack.manifest.is_some()
+                && installed.version(pack.module).is_some()
+        })
+        .map(|pack| pack.manifest_package_checks().map(Arc::new))
+        .collect()
+}
+
+/// Updates compiled check packs, reusing already-compiled packs whose active document set did not grow.
+pub(crate) fn reload_check_packs_for_corpus(
+    existing: &[Arc<Pack>],
+    needed: &HashSet<&str>,
+    selected: Option<&HashSet<&str>>,
+    installed: Option<&Distributions>,
+    before_tokens: Option<&HashSet<&str>>,
+    after_tokens: Option<&HashSet<&str>>,
+) -> Result<Vec<Arc<Pack>>> {
+    let existing_by_module: HashMap<&str, &Arc<Pack>> = existing
+        .iter()
+        .filter(|pack| {
+            pack.root.is_none() && pack.unused_suppression().is_none() && !pack.rules.is_empty()
+        })
+        .map(|pack| (pack.module.as_str(), pack))
+        .collect();
+    SOURCES
+        .par_iter()
+        .enumerate()
+        .filter(|(_, pack)| selected.is_none_or(|modules| modules.contains(pack.module)))
+        .filter_map(|(index, pack)| {
+            if pack.every_file || needed.contains(pack.module) {
+                if let (Some(prev), Some(before), Some(after)) = (
+                    existing_by_module.get(pack.module),
+                    before_tokens,
+                    after_tokens,
+                ) && !pack_needs_recompile(pack, before, after)
+                {
+                    return Some(Ok(Arc::clone(prev)));
+                }
+                let Some(tokens) = after_tokens else {
+                    return Some(compile_check_pack(index, pack));
+                };
+                if EMBEDDED_SLOTS[index].get().is_some() || pack.all_docs_match(tokens) {
+                    Some(compile_check_pack(index, pack))
+                } else {
+                    Some(
+                        pack.compile_filtered(CompileMode::Parallel, Some(tokens))
+                            .map(Arc::new)
+                            .with_context(|| format!("rules/{}", pack.module)),
+                    )
+                }
+            } else if pack.has_unconditional_package_checks
+                && installed.is_some_and(|d| d.version(pack.module).is_some())
+            {
+                Some(pack.unconditional_checks().map(Arc::new))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 impl Pack {
@@ -397,16 +989,13 @@ impl Pack {
             let modules: Vec<String> = std::iter::once(module.to_owned())
                 .chain(manifest.also_imports)
                 .collect();
-            let import = ast_grep_config::from_yaml_string(&gate_yaml(module, &modules), globals)?
-                .pop()
-                .context("the import rule did not parse")?;
             let also = (manifest.also_on)
                 .map(|source| AlsoOn::new(source, globals).map(Box::new))
                 .transpose()
                 .context("alsoOn")?;
             Gate::Import {
-                import: Box::new(import),
                 also,
+                also_on_tokens: &[],
                 modules,
             }
         };
@@ -496,9 +1085,16 @@ impl Pack {
     /// independently of the pack's module name.
     pub(crate) fn may_apply(&self, src: &str, language: SupportLang) -> bool {
         match &self.gate {
-            Gate::Import { also, modules, .. } => {
+            Gate::Import {
+                also,
+                also_on_tokens,
+                modules,
+            } => {
                 language == SupportLang::Python
-                    && (also.is_some() || modules.iter().any(|name| src.contains(name.as_str())))
+                    && (modules.iter().any(|name| src.contains(name.as_str()))
+                        || (also.is_some()
+                            && (also_on_tokens.is_empty()
+                                || also_on_tokens.iter().any(|token| src.contains(token)))))
             }
             Gate::EveryFile => self.has_rules_for(language),
             Gate::Suppressions | Gate::FeatureEngineering => false,
@@ -508,15 +1104,24 @@ impl Pack {
     /// Whether the pack's rules run on the parsed file of `language`. Rules for a library run
     /// only on files that import it or have the pack's `alsoOn` setting, because they match
     /// names such as `merge` and `inplace` that other libraries share.
-    pub(crate) fn applies(&self, root: &Root, src: &str, language: SupportLang) -> bool {
+    pub(crate) fn applies(
+        &self,
+        root: &Root,
+        src: &str,
+        language: SupportLang,
+        imported: &[String],
+    ) -> bool {
         match &self.gate {
-            Gate::Import {
-                import, modules, ..
-            } => {
+            Gate::Import { modules, .. } => {
                 language == SupportLang::Python
-                    && ((modules.iter().any(|name| src.contains(name.as_str()))
-                        && root.root().find(&import.matcher).is_some())
-                        || self.stand_in(root).is_some())
+                    && (imported.iter().any(|imp| {
+                        modules.iter().any(|name| {
+                            imp == name
+                                || imp
+                                    .strip_prefix(name.as_str())
+                                    .is_some_and(|tail| tail.starts_with('.'))
+                        })
+                    }) || self.stand_in(root, src).is_some())
             }
             Gate::EveryFile => true,
             Gate::Suppressions | Gate::FeatureEngineering => false,
@@ -524,20 +1129,33 @@ impl Pack {
     }
 
     /// The pack's library as the parsed file uses it.
-    pub(crate) fn library_in(&self, root: &Root) -> Library<'_> {
+    pub(crate) fn library_in<'p, 't>(
+        &'p self,
+        root: &Root,
+        src: &str,
+        index: &'p crate::names::FileIndex<'t>,
+    ) -> Library<'p, 't> {
         Library {
+            index,
             module: &self.module,
-            stand_in: self.stand_in(root),
+            stand_in: self.stand_in(root, src),
         }
     }
 
     /// The expression that stands for the library's module in the parsed file, when the file
     /// has the pack's `alsoOn` setting.
-    fn stand_in(&self, root: &Root) -> Option<&Shape> {
+    fn stand_in(&self, root: &Root, src: &str) -> Option<&Shape> {
         match &self.gate {
             Gate::Import {
-                also: Some(also), ..
-            } => (root.root().find(&also.setting.shape).is_some()).then_some(&also.stand_in.shape),
+                also: Some(also),
+                also_on_tokens,
+                ..
+            } => {
+                let token_ok = also_on_tokens.is_empty()
+                    || also_on_tokens.iter().any(|token| src.contains(token));
+                (token_ok && root.root().find(&also.setting.shape).is_some())
+                    .then_some(&also.stand_in.shape)
+            }
             _ => None,
         }
     }
@@ -618,6 +1236,75 @@ type CachedPackSlot = OnceLock<Result<Arc<Pack>, String>>;
 
 static EMBEDDED_SLOTS: [CachedPackSlot; SOURCES.len()] = [const { OnceLock::new() }; SOURCES.len()];
 
+type WorkflowPackKey = (crate::ledger::WorkflowId, usize);
+type WorkflowPackCache = HashMap<WorkflowPackKey, Option<Arc<Pack>>>;
+
+static WORKFLOW_PACKS: LazyLock<RwLock<WorkflowPackCache>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn compile_cached_workflow_source(
+    selection: &WorkflowRuleSelection<'_>,
+    index: usize,
+) -> Result<Option<Arc<Pack>>> {
+    let key = (selection.workflow, index);
+    if let Some(cached) = WORKFLOW_PACKS
+        .read()
+        .expect("workflow pack cache read lock")
+        .get(&key)
+    {
+        return Ok(cached.as_ref().map(Arc::clone));
+    }
+    let compiled = SOURCES[index]
+        .compile_selection(selection)
+        .with_context(|| format!("rules/{}", SOURCES[index].module))?
+        .map(Arc::new);
+    let mut guard = WORKFLOW_PACKS
+        .write()
+        .expect("workflow pack cache write lock");
+    let entry = guard.entry(key).or_insert(compiled);
+    Ok(entry.as_ref().map(Arc::clone))
+}
+
+/// Embedded packs narrowed to `selection` and optionally to modules referenced in `needed`.
+pub(crate) fn workflow_packs(
+    selection: &WorkflowRuleSelection<'_>,
+    needed: Option<&HashSet<&str>>,
+) -> Result<Vec<Arc<Pack>>> {
+    let indices: Vec<usize> = SOURCES
+        .iter()
+        .enumerate()
+        .filter_map(|(index, source)| {
+            let module_active =
+                source.every_file || needed.is_none_or(|modules| modules.contains(source.module));
+            let has_workflow_rule = source
+                .rules
+                .iter()
+                .any(|rule| selection.selects_source(source.module, rule));
+            (module_active && has_workflow_rule).then_some(index)
+        })
+        .collect();
+    let packs: Vec<Option<Arc<Pack>>> = indices
+        .par_iter()
+        .map(|&index| compile_cached_workflow_source(selection, index))
+        .collect::<Result<_>>()?;
+    Ok(packs.into_iter().flatten().collect())
+}
+
+/// Embedded packs narrowed to the rules of `track` and optionally to modules referenced in `needed`.
+pub(crate) fn track_packs(
+    track: TrackRuleSet,
+    needed: Option<&HashSet<&str>>,
+) -> Result<Vec<Arc<Pack>>> {
+    let matches_source = |candidate: RuleCandidate<'_>| track.matches_source_candidate(candidate);
+    let matches_compiled = |rule: &Rule| track.matches_compiled(rule);
+    let selection = WorkflowRuleSelection {
+        workflow: track.workflow(),
+        matches_source: &matches_source,
+        matches_compiled: &matches_compiled,
+    };
+    workflow_packs(&selection, needed)
+}
+
 fn compile_cached_source(index: usize) -> Result<Arc<Pack>> {
     let source = &SOURCES[index];
     let cached = EMBEDDED_SLOTS[index].get_or_init(|| {
@@ -639,9 +1326,10 @@ pub(crate) fn has_embedded_module(module: &str) -> bool {
 
 /// Every pack that ships with xpd, compiled at most once per process.
 pub(crate) fn embedded() -> Result<Vec<Arc<Pack>>> {
-    (0..SOURCES.len())
-        .into_par_iter()
-        .map(compile_cached_source)
+    SOURCES
+        .par_iter()
+        .enumerate()
+        .map(|(index, pack)| compile_check_pack(index, pack))
         .collect()
 }
 
@@ -654,7 +1342,7 @@ pub(crate) fn embedded_selected(modules: &HashSet<&str>) -> Result<Vec<Arc<Pack>
         .collect();
     indices
         .par_iter()
-        .map(|&index| compile_cached_source(index))
+        .map(|&index| compile_check_pack(index, &SOURCES[index]))
         .collect()
 }
 
@@ -673,37 +1361,6 @@ pub(crate) fn installed_versions(installed: Option<&Distributions>) -> Vec<Optio
         .iter()
         .map(|source| installed.and_then(|found| found.version(source.module).cloned()))
         .collect()
-}
-
-/// An ast-grep rule matching `import <module>`,`import <module>.sub as x` and
-/// `from <module> import x` for each of `modules`, with the id of `pack`. It checks only the
-/// imported module, so `from other import <module>` and `import os as <module>` don't match.
-fn gate_yaml(pack: &str, modules: &[String]) -> String {
-    let names = modules
-        .iter()
-        .map(|name| regex::escape(name))
-        .collect::<Vec<_>>()
-        .join("|");
-    format!(
-        "id: {pack}-import
-language: python
-rule:
-  any:
-    - kind: import_statement
-      has:
-        any:
-          - kind: dotted_name
-            regex: ^({names})(\\.|$)
-          - kind: aliased_import
-            has:
-              field: name
-              regex: ^({names})(\\.|$)
-    - kind: import_from_statement
-      has:
-        field: module_name
-        regex: ^({names})(\\.|$)
-"
-    )
 }
 
 pub(crate) fn symbol_rules(module: &str) -> Result<BTreeMap<String, Vec<String>>> {

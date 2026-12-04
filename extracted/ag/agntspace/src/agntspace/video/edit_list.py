@@ -20,7 +20,13 @@ from agntspace.video.edit_config import load_edit_config
 from agntspace.video.edit_ops import applied_cuts, apply_ops
 from agntspace.video.edit_schema import empty_document, upgrade_document
 from agntspace.video.edit_store import VideoEditStore
-from agntspace.video.edit_times import compute_cuts, edited_ms, kept_ranges, padding_from
+from agntspace.video.edit_times import (
+    compute_cuts,
+    edited_ms,
+    kept_ranges,
+    padding_from,
+    sequence_spans,
+)
 
 __all__ = ["EditListService", "NoTranscript", "speech_role"]
 
@@ -37,6 +43,27 @@ def speech_role(project: dict[str, Any]) -> str:
 
 def _text(words: list[dict[str, Any]], a: int, b: int) -> str:
     return " ".join(w["text"].strip() for w in words[max(0, a): max(0, b)]).strip()
+
+
+def _overlay_facts(overlay: dict[str, Any], spec: Any, words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each fact param of an overlay with its origin and, if the origin is
+    missing or does not hold the value, the problem (VID1-14). The inspector,
+    the gate and the proposal check all read ``video/facts.py``, so they
+    cannot disagree about what is a fact."""
+    from agntspace.video import facts
+
+    params = overlay.get("params") or {}
+    origins = overlay.get("origins") or {}
+    problems = {p["param"]: p for p in facts.origin_problems(overlay, spec, words)}
+    out = []
+    for name, kind in facts.fact_params(spec, params).items():
+        origin = origins.get(name)
+        row: dict[str, Any] = {"param": name, "kind": kind, "origin": origin,
+                               "problem": (problems.get(name) or {}).get("reason")}
+        if isinstance(origin, dict) and origin.get("kind") == "transcript":
+            row["words"] = _text(words, int(origin["start_word"]), int(origin["end_word"]) + 1)
+        out.append(row)
+    return out
 
 
 def _context(words: list[dict[str, Any]], after: int, before: int) -> str:
@@ -88,7 +115,9 @@ class EditListService:
         words, duration = basis["words"], basis["duration_ms"]
         pad = padding_from(self.config())
         spans = compute_cuts(doc, words, duration, pad)
-        kept = kept_ranges(spans, duration)
+        kept_in_order = kept_ranges(spans, duration)
+        # Output order (VID1-15): every window below is computed on this list.
+        kept = sequence_spans(kept_in_order, doc.get("sequence"), words, duration)
         by_id = {cid: (s.start_ms, s.end_ms) for s in spans for cid in s.cut_ids}
         cuts = []
         for cut in sorted(doc["cuts"], key=lambda c: (c["after_word"], c["before_word"])):
@@ -105,7 +134,10 @@ class EditListService:
             "document": doc,
             "cuts": cuts,
             "cut_ranges": [{"start_ms": s.start_ms, "end_ms": s.end_ms, "cut_ids": list(s.cut_ids)} for s in spans],
-            "kept_ranges": [{"start_ms": s.start_ms, "end_ms": s.end_ms} for s in kept],
+            "kept_ranges": [{"start_ms": s.start_ms, "end_ms": s.end_ms} for s in kept_in_order],
+            # The kept ranges in the order they PLAY: what the preview follows.
+            "sequence_ranges": [{"start_ms": s.start_ms, "end_ms": s.end_ms} for s in kept],
+            "passages": _passages(doc.get("sequence"), words),
             "original_ms": duration,
             "edited_ms": edited_ms(kept),
             "counts": dict(counts),
@@ -117,6 +149,9 @@ class EditListService:
             "language": basis["transcript"]["language"],
             "edit_of_earlier_transcript": bool(head) and head["document"].get("transcript_id") != basis["transcript"]["id"],
             "word_count": len(words),
+            # The limits a hand edit must keep (the page clamps to them; the
+            # operation is the check).
+            "hand_edits": self.hand_rules(),
         }
 
     def effect_rules(self) -> dict[str, Any]:
@@ -183,6 +218,7 @@ class EditListService:
                     row["lint"] = [{"rule": "params", "detail": exc.detail}]
                 if row["lint"]:
                     row["state"] = "lint_failed"
+            row["facts"] = _overlay_facts(ov, spec, words) if spec is not None else []
             rows.append(row)
         order = {"on": 0, "lint_failed": 1, "off_edit": 2, "removed": 3}
         rows.sort(key=lambda r: (order.get(r["state"], 3), r["start_ms"] if r["start_ms"] is not None else 0,
@@ -231,8 +267,21 @@ class EditListService:
             raise KeyError(revision)
         doc = _current(row, basis)
         spans = compute_cuts(doc, basis["words"], basis["duration_ms"], padding_from(self.config()))
-        return {**basis, "document": doc, "revision": int(revision or 0), "cuts": spans,
-                "kept": kept_ranges(spans, basis["duration_ms"])}
+        kept = sequence_spans(kept_ranges(spans, basis["duration_ms"]), doc.get("sequence"), basis["words"],
+                              basis["duration_ms"])
+        return {**basis, "document": doc, "revision": int(revision or 0), "cuts": spans, "kept": kept}
+
+    def hand_rules(self) -> dict[str, Any]:
+        """The ``hand_edits`` block of the video-edit YAML (VID1-15), with the
+        voice cleanup levels a ``set_audio`` may name (VID1-18)."""
+        from agntspace.video.voice import level_names
+
+        cfg = self.config()
+        block = cfg.get("hand_edits")
+        from agntspace.video.sound import effect_names, music_bounds
+
+        return {**(block if isinstance(block, dict) else {}), "voice_levels": level_names(cfg),
+                "sound_effects": effect_names(cfg), "music_gain": music_bounds(cfg)}
 
     async def apply(self, pid: str, *, base_revision: int | None, ops: list[Any], author: str,
                     summary: str | None = None, agent_key: str | None = None) -> dict[str, Any]:
@@ -246,13 +295,16 @@ class EditListService:
         needs_effects = any(isinstance(op, dict) and str(op.get("op", "")).endswith("_effect") for op in ops)
         after = apply_ops(before, ops, author=author, word_count=len(basis["words"]),
                           templates=self.templates() if needs_templates else None,
-                          effects=self.effect_context(basis["project"]) if needs_effects else None)
+                          effects=self.effect_context(basis["project"]) if needs_effects else None,
+                          hand=self.hand_rules(), layout=basis["project"].get("layout"))
         line = summary or _summarize(ops)
         await self.store.write_revision(pid, base_revision=base_revision, author=author, ops=ops, summary=line,
                                         document=after, agent_key=agent_key)
         written = overlay_written = effect_written = 0
         if author == "user":
             written = await self._record_corrections(pid, basis, before, ops)
+            written += await self._record_adjusted_cuts(pid, basis, before, ops)
+            await self._remember_camera_box(pid, after, ops)
             overlay_written = await self._record_overlay_corrections(pid, basis, before, after, ops)
             effect_written = await self._record_effect_corrections(pid, basis, before, after, ops)
         out = await self.state(pid)
@@ -315,6 +367,52 @@ class EditListService:
         return written
 
 
+    async def _record_adjusted_cuts(self, pid: str, basis: dict[str, Any], before: dict[str, Any],
+                                    ops: list[Any]) -> int:
+        """Moving the edge of a SUGGESTED cut (VID1-15 spec 6). Words given
+        back are a partial restore of each reason the cut had (the learner
+        suppresses them like a restore); words newly cut are the person
+        cutting what the draft kept. The person's own cuts are not
+        corrections (Rule 27a)."""
+        words, language = basis["words"], basis["transcript"]["language"] or "und"
+        by_id = {c["id"]: c for c in before.get("cuts", [])}
+        written = 0
+        for op in ops:
+            if not isinstance(op, dict) or op.get("op") != "adjust_cut":
+                continue
+            cut = by_id.get(op.get("cut_id"))
+            if cut is None:
+                continue
+            suggested = [a for a in (cut.get("authors") or [cut["author"]]) if a != "user"]
+            if not suggested:
+                continue
+            old = set(range(cut["after_word"] + 1, cut["before_word"]))
+            a = op.get("after_word", cut["after_word"])
+            b = op.get("before_word", cut["before_word"])
+            new = set(range(int(a) + 1, int(b)))
+            given_back = sorted(old - new)
+            newly_cut = sorted(new - old)
+            ctx = _context(words, int(a), int(b))
+            if given_back:
+                text = " ".join(words[i]["text"].strip() for i in given_back)
+                for reason in [r for r in (cut.get("reasons") or [cut["reason"]]) if r != "user"]:
+                    await self.store.add_correction(pid=pid, action="adjusted", reason=reason,
+                                                    suggested_by=suggested[0], words=text, context=ctx,
+                                                    language=language)
+                    written += 1
+            if newly_cut:
+                await self.store.add_correction(pid=pid, action="user_cut", reason=None, suggested_by=None,
+                                                words=" ".join(words[i]["text"].strip() for i in newly_cut),
+                                                context=ctx, language=language)
+                written += 1
+        return written
+
+    async def _remember_camera_box(self, pid: str, after: dict[str, Any], ops: list[Any]) -> None:
+        """A camera box the person placed is also the project's box, which the
+        next project's suggestion reads (``suggest_camera_box``)."""
+        if any(isinstance(op, dict) and op.get("op") == "set_camera_box" for op in ops) and after.get("camera_box"):
+            await self.store.set_camera_box(pid, after["camera_box"], "user")
+
     async def _record_overlay_corrections(self, pid: str, basis: dict[str, Any], before: dict[str, Any],
                                           after: dict[str, Any], ops: list[Any]) -> int:
         """The person's changes to SUGGESTED overlays (spec 6): removing,
@@ -337,7 +435,8 @@ class EditListService:
                 start_word=ov["start_word"], end_word=ov["end_word"], **extra)
 
         def snap(ov: dict[str, Any]) -> dict[str, Any]:
-            return {k: ov.get(k) for k in ("template", "params", "start_word", "end_word")}
+            return {k: ov.get(k) for k in ("template", "params", "start_word", "end_word", "lead_ms", "hold_ms",
+                                           "transform")}
 
         for op in ops:
             kind = op.get("op") if isinstance(op, dict) else None
@@ -419,6 +518,21 @@ def _current(head: dict[str, Any] | None, basis: dict[str, Any]) -> dict[str, An
     if head and head["document"].get("transcript_id") == tid:
         return upgrade_document(head["document"])
     return empty_document(tid)
+
+
+def _passages(sequence: list[list[int]] | None, words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The passages in output order with their first words, for the Cut tab
+    and the agent; empty when the words play in the recording's order."""
+    if not sequence:
+        return []
+    out = []
+    for i, (a, b) in enumerate(sequence):
+        # ``jump``: playback jumps to this passage instead of running on from
+        # the word before it in the recording.
+        jump = sequence[i - 1][1] + 1 != a if i > 0 else a != 0
+        out.append({"index": i, "start_word": a, "end_word": b, "jump": jump,
+                    "words": _text(words, a, min(b + 1, a + 8))})
+    return out
 
 
 def _summarize(ops: list[Any]) -> str:

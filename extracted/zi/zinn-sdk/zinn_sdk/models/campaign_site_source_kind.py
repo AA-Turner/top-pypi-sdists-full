@@ -4,6 +4,7 @@ from enum import StrEnum
 class CampaignSiteSourceKind(StrEnum):
     CUSTOM_TABLE = "custom_table"
     FORM = "form"
+    SITE_FORMS = "site_forms"
     WOO_CUSTOMERS = "woo_customers"
     WP_USERS = "wp_users"
 

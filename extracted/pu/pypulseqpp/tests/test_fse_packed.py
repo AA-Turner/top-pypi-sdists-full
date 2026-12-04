@@ -114,13 +114,131 @@ def test_a_partial_echo_packs_with_the_echo_where_the_line_crosses_zero(system):
 
 
 def test_each_refocusing_block_opens_on_the_previous_rewinder(system):
-    """A join into a refocusing pulse carries gradient, so the train is one segment."""
+    """At this matrix every join into a refocusing pulse carries the read gradient."""
     fse = readout(system)
     blocks = [fse.seq.get_block(i) for i in range(1, len(fse.seq.block_events) + 1)]
     refocusing = [b for b in blocks if b.rf is not None and b.rf.use == "refocusing"]
     assert len(refocusing) == 3
     # The first opens on the read prephaser, the others on the rewinders.
     assert all(abs(block.gx.first) > 0.0 for block in refocusing)
+
+
+@pytest.mark.parametrize(
+    "quiet_time, sections",
+    [(108e-6, "one"), (0.0, "none")],
+    ids=["a scanner pausing between segments", "no quiet time"],
+)
+def test_a_train_whose_centre_echoes_join_at_rest_is_one_packed_section_under_a_quiet_time(
+    quiet_time, sections
+):
+    """A coarse readout under fine partitions: the read lobe ends early in the encode window."""
+    system = pp.Opts(
+        max_grad=45,
+        grad_unit="mT/m",
+        max_slew=200,
+        slew_unit="T/m/s",
+        B0=3.0,
+        rf_dead_time=328e-6,
+        rf_ringdown_time=4e-6,
+        rf_raster_time=2e-6,
+        grad_raster_time=4e-6,
+        adc_raster_time=2e-6,
+        block_duration_raster=4e-6,
+        quiet_time=quiet_time,
+    )
+    excitation = sequences.SpatialSelectiveExcitation(
+        system, 90.0, 0.16, duration_s=0.001, time_bw_product=4.0, is_slab=True
+    )
+    fse = sequences.FseReadout3D(
+        system,
+        excitation.rf,
+        excitation.gz,
+        rf_ref=sequences.NonSelectiveRefocusing(system, duration_s=528e-6).rf_ref,
+        fov=(0.16, 0.16, 0.16),
+        matrix=(32, 32, 240),
+        etl=3,
+    )
+    seq = pp.Sequence(system)
+    fse.layout.excitation(seq, [])
+    for echo in range(3):
+        fse.layout.refocusing(seq, echo == 0, 0.0, 0.0)
+        if echo == 0 and fse.esp_first > fse.esp:
+            seq.add_block(pp.make_delay((fse.esp_first - fse.esp) / 2))
+        fse.layout.encoding(seq, 0.0, 0.0)
+        seq.add_block(fse.gx, fse.adc)
+        fse.layout.rewinding(seq, 0.0, 0.0, echo == 2)
+    seq.add_block(pp.make_delay(0.001))
+    count = len(seq.block_events)
+    blocks = [seq.get_block(i) for i in range(1, count + 1)]
+    refocusing = [b for b in blocks if b.rf is not None and b.rf.use == "refocusing"]
+
+    assert all(
+        getattr(block, axis) is None or getattr(block, axis).first == 0.0
+        for block in refocusing[1:]
+        for axis in ("gx", "gy", "gz")
+    )
+    expected = {"one": [[1, count - 1]], "none": []}[sections]
+    assert seq.pack_sections().tolist() == expected
+
+
+@pytest.mark.parametrize("tr", [None, 1.0], ids=["shortest", "longer"])
+def test_a_navigated_train_ends_on_its_quiet_time_and_each_repetition_on_one_delay(tr):
+    """A scanner pausing between segments cuts after the packed train and
+    where ``NAV`` changes: the train ends on its quiet time before the
+    navigators, and the navigators and the closing delay on one pure delay."""
+    system = pp.Opts(
+        max_grad=45,
+        grad_unit="mT/m",
+        max_slew=200,
+        slew_unit="T/m/s",
+        B0=3.0,
+        rf_dead_time=328e-6,
+        rf_ringdown_time=4e-6,
+        rf_raster_time=2e-6,
+        grad_raster_time=4e-6,
+        adc_raster_time=2e-6,
+        block_duration_raster=4e-6,
+        quiet_time=108e-6,
+    )
+    seq = sequences.fse3D_sequence(
+        system=system,
+        n_x=32,
+        n_y=32,
+        n_z=8,
+        etl=16,
+        ry=2,
+        n_dummy=0,
+        tr=tr,
+        navigator=True,
+    )
+    count = len(seq.block_events)
+    blocks = [seq.get_block(i) for i in range(1, count + 1)]
+    pure = [
+        all(getattr(b, e) is None for e in ("rf", "gx", "gy", "gz", "adc"))
+        for b in blocks
+    ]
+    flags = seq.evaluate_labels(evolution="blocks")["NAV"]
+    sections = seq.pack_sections().tolist()
+
+    def closing(last):
+        """The pure delays after the navigator that end at block index ``last``."""
+        first = last
+        while pure[first - 1] and flags[first - 1] == 0:
+            first -= 1
+        return last + 1 - first
+
+    assert sections
+    for start, end in sections:
+        # One-based and inclusive: the block after the train waits its quiet
+        # time, and the navigator starts after it.
+        assert pure[end] and blocks[end].block_duration >= 108e-6 - 1e-12
+        assert flags[end] == 0 and flags[end + 1] == 1
+        # The repetition before this one ends on one pure delay.
+        if start > 1:
+            assert pure[start - 2] and closing(start - 2) == 1
+    assert pure[-1] and closing(len(blocks) - 1) == 1
+    trains = len(sections)
+    assert seq.duration()[0] == pytest.approx(trains * seq.definitions["TR"][0])
 
 
 def test_a_selective_refocusing_pulse_packs_on_the_other_axes(system):

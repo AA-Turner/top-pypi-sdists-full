@@ -6,7 +6,7 @@ import re
 import uuid
 from collections.abc import Callable
 from typing import Any
-from mcp.server.fastmcp.exceptions import ToolError
+from probe.foundation.mcp_sdk.mcp_sdk import ToolError
 from pydantic import WithJsonSchema
 from ...sdk.client.ids import _BARE_ID
 from ...shared.reads.search_contract import OWNER_MODES, BrowseMode, BrowseOrder

@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: raindrop-ai
-Version: 2.0.5
+Version: 2.0.6
 Summary: Raindrop AI (Python SDK)
 License: MIT
 Author: Raindrop AI
@@ -539,6 +539,47 @@ raindrop.max_queue_size = 500
 | `set_redact_pii(True)` | Enable PII redaction |
 | `flush()` / `rd.flush()` | Flush buffered events |
 | `shutdown()` / `rd.shutdown()` | Graceful shutdown (called automatically on exit) |
+
+## On Vercel: resource tokens instead of a write key
+
+A Vercel project connected to a Raindrop resource from the Vercel Marketplace can authenticate with short-lived tokens that Vercel mints for the deployment. Pass a callable as `api_key`:
+
+```python
+import raindrop.analytics as raindrop
+from raindrop.vercel import integration_token
+
+raindrop.init(api_key=lambda: integration_token("raindrop"))
+```
+
+The function is called on every send and span export, so it must return this client's key each time and should be cheap; `integration_token` caches. Clients that share the tracing pipeline need the same function object, as they would need the same string key. If it raises or returns nothing, that send is retried and then dropped, as with a network error.
+
+`integration_token` works like `getIntegrationToken` from `@vercel/integrations`: it reuses a token until 2 minutes before it expires, refreshes it in the background during the next minute, and mints a new one in its last minute, with one request in flight at a time. It raises `IntegrationTokenError` with Vercel's error code (such as `not_found`) when Vercel can't issue one.
+
+Minting needs the deployment's OIDC token, taken from, in order:
+
+1. the current request's `x-vercel-oidc-token` header, passed as `integration_token("raindrop", oidc_token=...)` or read through `vercel.headers`, which Vercel's Python runtime sets for each request when the `vercel` package (or `vercel-headers`) is installed;
+2. `VERCEL_OIDC_TOKEN_FILE` or `VERCEL_OIDC_TOKEN` (`vercel env pull` locally);
+3. the most recent OIDC token the process has seen, while it's unexpired. Every request in a deployment carries the same identity, so any recent one works.
+
+Raindrop sends from a background thread, which sees no request headers, so it uses the most recent token. With `vercel` installed, `raindrop.vercel` notes each request's token as the runtime sets that request's headers, so background sends have one from the first request on. Without it, pass the header from a request handler, for example `integration_token("raindrop", oidc_token=request.headers["x-vercel-oidc-token"])`.
+
+To fall back to `RAINDROP_WRITE_KEY` while a team isn't in Vercel's token rollout yet:
+
+```python
+import os
+from raindrop.vercel import IntegrationTokenError, integration_token
+
+def write_key() -> str:
+    try:
+        return integration_token("raindrop")
+    except IntegrationTokenError:
+        key = os.environ.get("RAINDROP_WRITE_KEY")
+        if not key:
+            raise
+        return key
+
+raindrop.init(api_key=write_key)
+```
 
 ## Environment Variables
 

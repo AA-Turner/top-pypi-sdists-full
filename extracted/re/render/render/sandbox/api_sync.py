@@ -120,6 +120,9 @@ from render.public_api.models.sandbox_port_limit_error import SandboxPortLimitEr
 from render.public_api.models.sandbox_port_protocol import SandboxPortProtocol
 from render.public_api.models.sandbox_post import SandboxPOST
 from render.public_api.models.sandbox_post_env import SandboxPOSTEnv
+from render.public_api.models.sandbox_shared_filesystem import (
+    SandboxSharedFilesystem,
+)
 from render.public_api.models.sandbox_snapshot import (
     SandboxSnapshot as GeneratedSandboxSnapshot,
 )
@@ -186,6 +189,7 @@ from render.sandbox.types import (
     SandboxGroup,
     SandboxGroupList,
     SandboxList,
+    SharedFilesystemMount,
     Snapshot,
     SnapshotList,
 )
@@ -293,6 +297,10 @@ def _to_sandbox(model: GeneratedSandbox | SandboxDetailResponse) -> Sandbox:
         created_at=model.created_at,
         terminated_at=_set_or_none(model.terminated_at),
         exposed_ports=[_to_exposed_port(port) for port in exposed_ports],
+        shared_filesystems=[
+            SharedFilesystemMount(name=mount.name, mount_path=mount.mount_path)
+            for mount in _set_or_none(model.shared_filesystems) or []
+        ],
     )
 
 
@@ -495,6 +503,17 @@ class SyncSandboxApi:
 
     def __init__(self, client: AuthenticatedClient | Client):
         self.client = client
+        self._proxy_client: httpx2.Client | None = None
+
+    def _proxy(self) -> httpx2.Client:
+        """One reusable client for sandbox proxy calls. Each request passes its own timeout."""
+        if self._proxy_client is None:
+            # No cap on open connections, since exec streams hold one for the
+            # whole command. Idle connections kept for reuse stay at 20.
+            self._proxy_client = httpx2.Client(
+                limits=httpx2.Limits(max_connections=None, max_keepalive_connections=20)
+            )
+        return self._proxy_client
 
     def create(
         self,
@@ -512,6 +531,7 @@ class SyncSandboxApi:
         sandbox_group_id: str | None = None,
         name: str | None = None,
         expose_ports: Sequence[int] | None = None,
+        shared_filesystems: Sequence[SharedFilesystemMount] | None = None,
     ) -> Sandbox:
         body = SandboxPOST(owner_id=owner_id)
         if expose_ports is not None:
@@ -541,6 +561,11 @@ class SyncSandboxApi:
             body.build_id = image_id
         if image_name is not None:
             body.build_name = image_name
+        if shared_filesystems is not None:
+            body.shared_filesystems = [
+                SandboxSharedFilesystem(name=mount.name, mount_path=mount.mount_path)
+                for mount in shared_filesystems
+            ]
 
         with request_errors("create sandbox"):
             response = create_sandbox.sync_detailed(client=self.client, body=body)
@@ -1180,13 +1205,13 @@ class SyncSandboxApi:
         # takes, as the object client does.
         timeout = httpx2.Timeout(5.0, read=None, write=None)
         try:
-            with httpx2.Client(timeout=timeout) as proxy_client:
-                response = proxy_client.request(
-                    connection["method"],
-                    connection["uri"],
-                    headers=headers,
-                    content=content,
-                )
+            response = self._proxy().request(
+                connection["method"],
+                connection["uri"],
+                headers=headers,
+                content=content,
+                timeout=timeout,
+            )
         except httpx2.RequestError as exc:
             handle_httpx_exception(exc, "upload to sandbox")
         finally:
@@ -1225,12 +1250,12 @@ class SyncSandboxApi:
         # arriving fails instead of hanging. Same budget as exec_stream.
         timeout = httpx2.Timeout(5.0, read=45.0, write=None)
         try:
-            with (
-                httpx2.Client(timeout=timeout) as proxy_client,
-                proxy_client.stream(
-                    connection["method"], connection["uri"], headers=headers
-                ) as response,
-            ):
+            with self._proxy().stream(
+                connection["method"],
+                connection["uri"],
+                headers=headers,
+                timeout=timeout,
+            ) as response:
                 if response.status_code >= 400:
                     body = (response.read()).decode("utf-8", errors="replace")
                     _raise_sandbox_http_error(
@@ -1288,18 +1313,16 @@ class SyncSandboxApi:
         # connection is detected without cutting off a live but idle stream.
         timeout = httpx2.Timeout(5.0, read=45.0, write=None)
         try:
-            with (
-                httpx2.Client(timeout=timeout) as proxy_client,
-                proxy_client.stream(
-                    method, uri, headers=headers, json={"command": command}
-                ) as response,
-            ):
+            with self._proxy().stream(
+                method, uri, headers=headers, json={"command": command}, timeout=timeout
+            ) as response:
                 if response.status_code >= 400:
                     body = (response.read()).decode("utf-8", errors="replace")
                     _raise_sandbox_http_error(
                         sandbox_id, response.status_code, body, "exec"
                     )
-                for name, data in _iter_sse_events(response.iter_lines()):
+                events = _iter_sse_events(response.iter_lines())
+                for name, data in events:
                     if name == "output":
                         payload = _load_event(data)
                         yield SandboxExecOutput(
@@ -1307,6 +1330,11 @@ class SyncSandboxApi:
                         )
                     elif name == "exit":
                         payload = _load_event(data)
+                        # Read to the end of the body before yielding, since a
+                        # caller may stop at exit: httpx2 only reuses an HTTP/1.1
+                        # connection whose body was read in full.
+                        for _ in events:
+                            pass
                         yield SandboxExecExit(exit_code=payload["exit_code"])
                         return
                     elif name == "error":

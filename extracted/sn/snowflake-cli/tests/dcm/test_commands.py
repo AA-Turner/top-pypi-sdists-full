@@ -16,6 +16,7 @@ from snowflake.cli.api.feature_flags import FeatureFlag
 from snowflake.cli.api.identifiers import FQN, AccountIdentifier
 from snowflake.cli.api.utils.path_utils import change_directory
 
+from tests.dcm.encoding_console import encoded_console
 from tests_common.feature_flag_utils import with_feature_flags
 
 TEST_SFQID = "af72f4cc-107c-4f1b-b8a9-7a9811203bc5"
@@ -955,6 +956,49 @@ class TestDCMDeploy:
         server_steps = mock_server_poll.call_args.args[2]
         assert [step.label for step in server_steps] == expected_labels
         assert f"Step 1/{len(expected_labels) + 1} - UPLOAD" in result.output
+
+    @pytest.mark.parametrize(
+        "flag_enabled,expected_labels",
+        [
+            (True, ["RENDER", "COMPILE", "PLAN", "DEPLOY", "POST HOOK"]),
+            (False, ["RENDER", "COMPILE", "PLAN", "DEPLOY"]),
+        ],
+    )
+    def test_deploy_tracks_post_hook_step_only_with_feature_flag(
+        self,
+        mock_dcm_manager,
+        mock_manifest_load,
+        runner,
+        project_directory,
+        mock_cursor,
+        mock_connect,
+        mock_server_poll,
+        flag_enabled,
+        expected_labels,
+    ):
+        mock_dcm_manager().deploy_async.return_value = TEST_SFQID
+        mock_server_poll.return_value.run.return_value = _plan_cursor(mock_cursor)
+        mock_dcm_manager().sync_local_files.return_value = "TMP_STAGE"
+        mock_manifest_load.return_value = DCMManifest.from_dict(
+            {
+                "manifest_version": 2,
+                "type": "dcm_project",
+                "default_target": "dev",
+                "run_post_hooks": True,
+                "targets": {
+                    "dev": {"project_name": "ignored", **_DEFAULT_TARGET_FIELDS}
+                },
+            }
+        )
+
+        with project_directory("dcm_project"), with_feature_flags(
+            {FeatureFlag.ENABLE_DCM_POST_HOOKS: flag_enabled}
+        ):
+            result = runner.invoke(["dcm", "deploy", "fooBar"])
+
+        assert result.exit_code == 0, result.output
+        server_steps = mock_server_poll.call_args.args[2]
+        assert [step.label for step in server_steps] == expected_labels
 
 
 class TestDCMPurge:
@@ -4599,6 +4643,29 @@ def test_check_account_identifier_warns_when_target_account_identifier_is_empty(
     warning_message = mock_console.warning.call_args[0][0]
     assert "account_identifier is not specified" in warning_message
     assert "The current session account is required to match" in warning_message
+
+
+@mock.patch("snowflake.cli._plugins.dcm.commands.cli_console")
+def test_cannot_validate_warning_encodes_as_cp1252(mock_console):
+    # given
+    target = DCMTarget(
+        name="DEV",
+        project_name="P1",
+        account_identifier="",
+        project_owner="MY_ROLE",
+    )
+    console = encoded_console("cp1252")
+
+    # when
+    with mock.patch(
+        "snowflake.cli._plugins.dcm.glyphs.get_console", return_value=console
+    ):
+        _check_account_identifier(target)
+
+    # then
+    text = mock_console.warning.call_args[0][0]
+    assert text.startswith("!  Cannot validate")
+    assert "⚠" not in text
 
 
 @pytest.mark.parametrize(

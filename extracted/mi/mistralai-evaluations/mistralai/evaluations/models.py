@@ -803,6 +803,13 @@ class StaleRunEvaluatorWarning(UserWarning):
 
 class RescoreResult(BaseModel):
     run_id: str
+    # The rescored run's page in AI Studio. None without a console URL, or when the run could not be read.
+    run_url: str | None = None
+    # AI Studio's verdict after the rescore, as ``EvaluationRun.passed``: True when every goal passes, False
+    # when one fails, None without goals or when the run could not be read.
+    passed: bool | None = None
+    # Per evaluator goal results behind ``passed``, as ``EvaluationRun.goal_results``.
+    goal_results: dict[str, GoalResult] = {}
     scored_generation_count: int = 0
     run_scores_recomputed: list[str] = []
     # Persisted run evaluators that may now be stale because generation scores changed but the caller

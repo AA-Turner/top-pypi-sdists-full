@@ -78,15 +78,15 @@ select = [
     "RUF",     # ruff rules
     "SIM",     # flake8-simplify
     "T10",     # flake8-debugger
-    "TCH",     # flake8-type-checking
+    "TC",      # flake8-type-checking
     "UP",      # pyupgrade, e.g. f-string checks
     "W",       # warnings (mostly whitespace)
     "YTT",     # flake8-2020
 ]
 
 ignore = [
-    "RUF012", # Mutable class attributes should be annotated with `typing.ClassVar`
-    "SIM105", # Use `contextlib.suppress(KeyError)` instead of `try`-`except`-`pass`
+    "mutable-class-default", # Mutable class attributes should be annotated with `typing.ClassVar`
+    "suppressible-exception", # Use `contextlib.suppress(KeyError)` instead of `try`-`except`-`pass`
 ]
 
 [tool.pytest.ini_options]

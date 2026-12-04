@@ -18,10 +18,13 @@ from mistralai.evaluations.api_models import (
     EvaluationResponse,
     EvaluationRunCreationResponse,
     EvaluationRunResponse,
+    EvaluationRunWithRefsResponse,
     GetOrCreateEvaluationRequest,
     GetOrCreateProjectRequest,
     ListEvaluationRunRecordsResponse,
     ListEvaluationRunsResponse,
+    ListEvaluationsResponse,
+    ListProjectsResponse,
     ListRetryableEvaluationRunRecordsRequest,
     ListRetryableEvaluationRunRecordsResponse,
     OptimizationCreationResponse,
@@ -34,6 +37,7 @@ from mistralai.evaluations.api_models import (
     ProjectResponse,
     ReplaceGenerationScoresRequest,
     ReplaceGenerationScoresResponse,
+    SearchAllEvaluationRunsResponse,
     UpdateEvaluationRequest,
     UpdateEvaluationRunRequest,
     UpdateProjectRequest,
@@ -71,6 +75,13 @@ class _ObservabilityEndpoints:
         )
         return status, ProjectResponse.model_validate(response)
 
+    async def list_projects(self, *, q: str | None, page: int, page_size: int) -> ListProjectsResponse:
+        params: dict[str, Any] = {"page": page, "page_size": page_size}
+        if q is not None:
+            params["q"] = q
+        response = await self._api.get(f"/projects?{urlencode(params)}")
+        return ListProjectsResponse.model_validate(response)
+
     async def get_project(self, project_slug: str) -> ProjectResponse:
         response = await self._api.get(f"/projects/{project_slug}")
         return ProjectResponse.model_validate(response)
@@ -95,6 +106,11 @@ class _ObservabilityEndpoints:
             request.model_dump(mode="json"),
         )
         return status, EvaluationResponse.model_validate(response)
+
+    async def list_evaluations(self, project_slug: str, *, page: int, page_size: int) -> ListEvaluationsResponse:
+        query = urlencode({"page": page, "page_size": page_size})
+        response = await self._api.get(f"/projects/{project_slug}/evaluations_v2?{query}")
+        return ListEvaluationsResponse.model_validate(response)
 
     async def get_evaluation(self, evaluation_slug: str) -> EvaluationResponse:
         response = await self._api.get(f"/evaluations_v2/{evaluation_slug}")
@@ -128,6 +144,59 @@ class _ObservabilityEndpoints:
     async def get_run(self, run_id: str) -> EvaluationRunResponse:
         response = await self._api.get(f"/evaluation-runs_v2/{run_id}")
         return EvaluationRunResponse.model_validate(response)
+
+    async def get_run_with_refs(self, run_id: str) -> EvaluationRunWithRefsResponse | None:
+        # The cross-evaluation search is the one read that returns a run with its evaluation and project
+        # slugs. None when the run is not visible from the caller's workspace.
+        query = urlencode({"page": 1, "page_size": 1})
+        # A read: safe to retry on server and network errors.
+        response = await self._api.post(
+            f"/evaluation-runs_v2/search?{query}", {"run_ids": [run_id]}, retry_on_network_error=True
+        )
+        runs = SearchAllEvaluationRunsResponse.model_validate(response).runs.results
+        return runs[0] if runs else None
+
+    async def find_run_location(self, run_id: str) -> tuple[str, str] | None:
+        """The ``(evaluation_slug, project_slug)`` of a run, or None when no visible run has this id."""
+        # A read: safe to retry on server and network errors.
+        response = await self._api.post(
+            "/evaluation-runs_v2/search?page=1&page_size=1", {"run_ids": [run_id]}, retry_on_network_error=True
+        )
+        for run in response.get("runs", {}).get("results", []):
+            evaluation = run.get("evaluation") or {}
+            project = run.get("project") or {}
+            if evaluation.get("slug") and project.get("slug"):
+                return str(evaluation["slug"]), str(project["slug"])
+        return None
+
+    async def compare_runs(
+        self,
+        evaluation_slug: str,
+        baseline_run_id: str,
+        candidate_run_ids: list[str],
+    ) -> dict[str, Any]:
+        # A read: safe to retry on server and network errors.
+        return await self._api.post(
+            f"/evaluations_v2/{quote(evaluation_slug, safe='')}/runs/compare",
+            {"baseline_run_id": baseline_run_id, "candidate_run_ids": candidate_run_ids},
+            retry_on_network_error=True,
+        )
+
+    async def compare_records(
+        self,
+        evaluation_slug: str,
+        request: dict[str, Any],
+        *,
+        page: int,
+        page_size: int,
+    ) -> dict[str, Any]:
+        # A read: safe to retry on server and network errors.
+        query = urlencode({"page": page, "page_size": page_size})
+        return await self._api.post(
+            f"/evaluations_v2/{quote(evaluation_slug, safe='')}/runs/compare/records?{query}",
+            request,
+            retry_on_network_error=True,
+        )
 
     async def recompute_run_statistics(self, run_id: str) -> None:
         # Idempotent finalization: rebuild run-level statistics + goal results from the persisted raw

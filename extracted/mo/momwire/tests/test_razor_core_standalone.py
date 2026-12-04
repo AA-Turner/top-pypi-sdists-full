@@ -551,26 +551,39 @@ def test_the_nec42_sinusoidal_printout_in_cxx_alone_is_pythons(driver):
 
 
 @pytest.mark.slow  # the mixed decks' transmitted tables, filled by both copies
-def test_the_mixed_decks_print_as_python_on_the_nec42_sinusoidal(driver, monkeypatch):
+def test_the_mixed_decks_print_as_python_on_the_nec42_sinusoidal(
+    driver, monkeypatch, tmp_path
+):
     """momwire#1718 S12: wires on both sides of the interface with no
     crossing junction through the point-matched lane in C++ alone -- the
     stitched basis, the two transmitted pair classes over the table
     `_somm_transmitted_core` fills, the class blocks -- byte for byte as
     `_nec4.render(text, basis="sinusoidal")` prints them, two radii included
-    (each observer's own, census 11-15: below). A near field over a buried
-    wire is refused in Python's words, and that refusal prints as Python's."""
+    (each observer's own, census 11-15: below).
+
+    m8 asks a near field over its buried wire, which Python serves through
+    the buried composition since momwire#1659 and this copy does not carry,
+    so m8 DECLINES; the same deck without its NE card keeps the pattern path
+    under the byte gate."""
     monkeypatch.setenv("MOMWIRE_BELOW_ANCHORS", "off")
-    decks = sorted(
-        (ROOT / "tests" / "fixtures" / "transmitted_mixed").glob("*.nec")
-    ) + [
+    mixed = ROOT / "tests" / "fixtures" / "transmitted_mixed"
+    with_near = mixed / "m8_pattern.nec"
+    without_near = tmp_path / "m8_pattern_no_ne.nec"
+    lines = with_near.read_bytes().decode("latin-1").splitlines(keepends=True)
+    without_near.write_bytes(
+        "".join(ln for ln in lines if not ln.startswith("NE")).encode("latin-1")
+    )
+    decks = [d for d in sorted(mixed.glob("*.nec")) if d != with_near] + [
+        without_near,
         ROOT
         / "tests"
         / "fixtures"
         / "eznec_nec42"
         / "probes"
-        / "p9_above_and_buried_gn2.nec"
+        / "p9_above_and_buried_gn2.nec",
     ]
     assert _nec42_sinusoidal_printouts(driver, decks) == len(decks)
+    assert _nec42_sinusoidal_printouts(driver, [with_near]) == 0
 
 
 MIXED_RADII_DECKS = [
@@ -2061,7 +2074,6 @@ def test_deck_text_to_printout_in_cxx_alone_is_bsplines(driver, tmp_path):
     assert counts.get("runs", 0) >= 100, counts
     assert set(reasons) <= {
         "front:bspline-buried-two-radius-spread",
-        "front:bspline-buried-two-radius-nodes",
         "front:bspline-buried-refusal-crossing",
         "front:bspline-buried-refusal-medium",
         "front:bspline-buried-refusal-contact",
@@ -2517,6 +2529,179 @@ def test_the_crossing_decks_print_as_python(driver, tmp_path):
     )
 
 
+def _many_radial_deck(n_rad, r_cross, label):
+    """momwire#2209's invented field: a 10 m vertical (20 mm, 5 mm top) on a
+    hub 0.2 m up, `n_rad` 1 mm radials crossing the surface at `r_cross`,
+    each dropping at 45 deg to 0.1 m and running level to 1.5 r_cross. Two
+    radii above, several crossing nodes."""
+    lines = [f"CM momwire#2209 invented: {label}", "CE"]
+    lines.append("GW 1,8,0,0,0.2,0,0,7.2,0.02")
+    lines.append("GW 2,4,0,0,7.2,0,0,10.2,0.005")
+    tag = 3
+    for i in range(n_rad):
+        c, s = np.cos(2 * np.pi * i / n_rad), np.sin(2 * np.pi * i / n_rad)
+
+        def p(r, z, c=c, s=s):
+            return f"{r * c:.9g},{r * s:.9g},{z:.9g}"
+
+        for n, a, b in (
+            (3, p(0.0, 0.2), p(r_cross, 0.0)),
+            (1, p(r_cross, 0.0), p(r_cross + 0.1, -0.1)),
+            (2, p(r_cross + 0.1, -0.1), p(1.5 * r_cross, -0.1)),
+        ):
+            lines.append(f"GW {tag},{n},{a},{b},0.001")
+            tag += 1
+    lines += [
+        "GE -1",
+        "FR 0,1,0,0,7",
+        "GN 2,0,0,0,15,0.01",
+        "EX 0,1,1,2,1.,0.",
+        "XQ",
+        "EN",
+    ]
+    return "\n".join(lines).replace("-0,", "0,") + "\n"
+
+
+def test_the_many_radial_crossing_decks_print_as_python(driver, tmp_path):
+    """momwire#2209: several crossing nodes at two radii (every node's above
+    member at 1 mm, the mast at 20 / 5 mm), six nodes 0.4 m apart — under
+    the old 1 m floor — through bs2's and razor2p's C++ fronts and bs2's
+    two-radius crossing serve, byte for byte with Python."""
+    decks = []
+    for n_rad, r_cross in ((6, 0.4),):
+        path = tmp_path / f"radials{n_rad}.nec"
+        path.write_text(_many_radial_deck(n_rad, r_cross, f"{n_rad} radials"))
+        decks.append(path)
+    for sub in ("bs2", "razor"):
+        (tmp_path / sub).mkdir()
+    counts, reasons = _bspline_printouts(driver, decks, tmp_path / "bs2")
+    assert counts.get("served", 0) == len(decks) and not reasons, (counts, reasons)
+    pc = _printout_compare_module()
+    saved = {k: os.environ.get(k) for k in _ONE_THREAD}
+    os.environ.update(_ONE_THREAD)
+    try:
+        answers = pc.run_driver(
+            driver[0]["nec5_razor_printout_driver"], decks, tmp_path / "razor"
+        )
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    with _one_thread():
+        for path, ans in zip(decks, answers, strict=True):
+            assert ans["route"] != "declined", (path, ans.get("reason"))
+            ref = pc.python_printout(path.read_bytes().decode("latin-1"))
+            assert ans["printout"] == ref, (
+                f"{path}: {pc.first_difference(ref, ans['printout'])}"
+            )
+
+
+def _shallow_radial_deck(n_rad, slope_deg, seg_above, seg_below, label):
+    """momwire#2209 G1's invented field: a 10 m 1 mm vertical on a hub that
+    puts the above legs at `slope_deg`, `n_rad` 1 mm radials crossing the
+    surface at 3 m and running on to 0.1 m deep at the same slope."""
+    t = np.tan(np.radians(slope_deg))
+    hub, r_tip = 3.0 * t, 3.0 + 0.1 / t
+    lines = [f"CM momwire#2209 invented: {label}", "CE"]
+    lines.append(f"GW 1,20,0,0,{hub:.9g},0,0,{hub + 10.0:.9g},0.001")
+    tag = 2
+    for i in range(n_rad):
+        c = round(float(np.cos(2 * np.pi * i / n_rad)), 12) + 0.0
+        s = round(float(np.sin(2 * np.pi * i / n_rad)), 12) + 0.0
+        for n, a, b in (
+            (seg_above, f"0,0,{hub:.9g}", f"{3 * c:.9g},{3 * s:.9g},0"),
+            (
+                seg_below,
+                f"{3 * c:.9g},{3 * s:.9g},0",
+                f"{r_tip * c:.9g},{r_tip * s:.9g},-0.1",
+            ),
+        ):
+            lines.append(f"GW {tag},{n},{a},{b},0.001")
+            tag += 1
+    lines += ["GE -1", "FR 0,1,0,0,7.1", "GN 2,0,0,0,13,0.005", "EX 0,1,1,2,1.,0."]
+    return "\n".join(lines + ["XQ", "EN"]) + "\n"
+
+
+def test_the_grazing_clamped_crossing_decks_print_as_python(driver, tmp_path):
+    """momwire#2209 G1: a crossing deck whose below/below pairs graze under
+    the floor once nothing is left to halve, served at the floor by bs2's
+    C++ fill (its backoff loop), byte for byte with Python. Refused by name
+    before the rule."""
+    deck = tmp_path / "shallow_bs2.nec"
+    deck.write_text(_shallow_radial_deck(4, 2.0, 6, 4, "bs2 clamp"))
+    # fine buried legs: the fill's own remainder queries reach under the
+    # floor, so the C++ projection's clamp is read, not only the plan's
+    fine = tmp_path / "fine_bs2.nec"
+    fine.write_text(_fine_radial_deck(4, 5.0, 33))
+    (tmp_path / "bs2").mkdir()
+    counts, reasons = _bspline_printouts(driver, [deck, fine], tmp_path / "bs2")
+    assert counts.get("served", 0) == 2 and not reasons, (counts, reasons)
+
+
+def _fine_radial_deck(n_rad, slope_deg, seg_below):
+    """momwire#2209 G1's look-alike class (invented): a 0.28 m 5.5 mm feed
+    wire on a hub, a 9.8 m 24 mm radiator on it, `n_rad` 0.83 mm radials
+    crossing the surface at 4.77 m with both legs at `slope_deg`, buried on
+    to 0.15 m deep in `seg_below` segments. Fine buried segments bring
+    razor2p's own remainder pairs under the grazing floor."""
+    t = float(np.tan(np.radians(slope_deg)))
+    r, hub = 4.77, 4.77 * t
+    tip = r + 0.15 / t
+    lines = ["CM momwire#2209 invented: fine radial field", "CE"]
+    lines.append(f"GW 1,2,0,0,{hub:.9g},0,0,{hub + 0.28:.9g},0.0055")
+    lines.append(f"GW 2,40,0,0,{hub + 0.28:.9g},0,0,{hub + 10.08:.9g},0.024")
+    tag = 3
+    for i in range(n_rad):
+        c = round(float(np.cos(2 * np.pi * i / n_rad)), 12) + 0.0
+        s = round(float(np.sin(2 * np.pi * i / n_rad)), 12) + 0.0
+        node = f"{r * c:.9g},{r * s:.9g},0"
+        lines.append(f"GW {tag},11,0,0,{hub:.9g},{node},0.00083")
+        lines.append(
+            f"GW {tag + 1},{seg_below},{node},{tip * c:.9g},{tip * s:.9g},-0.15,0.00083"
+        )
+        tag += 2
+    lines += ["GE -1", "FR 0,1,0,0,7", "GN 2,0,0,0,13,0.005", "EX 0,1,1,2,1.,0."]
+    return "\n".join(lines + ["XQ", "EN"]) + "\n"
+
+
+def test_razors_grazing_clamped_crossing_deck_prints_as_python(
+    driver, tmp_path, monkeypatch
+):
+    """momwire#2209 G1: razor2p's C++ buried core (`grazing_refusal`) serves
+    a crossing deck whose own remainder pairs graze under the floor, byte for
+    byte with Python. The deck does reach razor's floor: with the clamp off,
+    Python refuses it by name."""
+    from momwire import _below_interface
+
+    deck = tmp_path / "fine_razor.nec"
+    deck.write_text(_fine_radial_deck(8, 5.0, 33))
+    (tmp_path / "razor").mkdir()
+    pc = _printout_compare_module()
+    saved = {k: os.environ.get(k) for k in _ONE_THREAD}
+    os.environ.update(_ONE_THREAD)
+    try:
+        (ans,) = pc.run_driver(
+            driver[0]["nec5_razor_printout_driver"], [deck], tmp_path / "razor"
+        )
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert ans["route"] != "declined", ans.get("reason")
+    text = deck.read_bytes().decode("latin-1")
+    with _one_thread():
+        ref = pc.python_printout(text)
+    assert b"grazing floor" not in ref, ref[-400:]
+    assert ans["printout"] == ref, pc.first_difference(ref, ans["printout"])
+    monkeypatch.setattr(_below_interface, "GRAZING_CLAMP", False)
+    with _one_thread():
+        assert b"grazing floor" in pc.python_printout(text)
+
+
 def test_an_exactly_symmetric_kcl_system_takes_scipys_symmetric_solver(
     driver, tmp_path
 ):
@@ -2582,6 +2767,11 @@ _K2 = 2 * np.pi * 7.15e6 / 299792458.0
 _T_GRIDS = [
     (_SOIL, _K2, 10.0, 0.1, 0.1, None),
     (_SOIL, _K2, 6.0, 0.15, 0.15, 0.004),
+    # past the old 2 lambda_p cap (momwire#2214): 3 lambda_p on the 1.5 deg step
+    pytest.param(
+        (_SOIL, _K2, 3.0 * 299792458.0 / 7.15e6, 0.3, 0.3, None),
+        marks=pytest.mark.slow,
+    ),
 ]
 # a z' ladder (more than one rung), the multi-rung interpolation's case
 _T_LADDER = (_SOIL, _K2, 6.0, 0.1, 0.16, None)
@@ -2609,7 +2799,9 @@ def _check_transmitted_grid(driver, spec):
     assert np.array_equal(vals, g._vals.view(np.float64).ravel())
 
 
-@pytest.mark.parametrize("spec", _T_GRIDS, ids=["one-rung", "r-min-extended"])
+@pytest.mark.parametrize(
+    "spec", _T_GRIDS, ids=["one-rung", "r-min-extended", "past-the-old-cap"]
+)
 def test_the_transmitted_table_in_cxx_alone_is_pythons(driver, spec, monkeypatch):
     """The below->above table a mixed deck's cross blocks read
     (`_somm_transmitted_core.cpp`, the six integrals' node the extension's
@@ -2742,3 +2934,92 @@ def test_the_transmitted_projection_and_plan_in_cxx_alone_are_pythons(driver):
     )
     (line,) = _transmitted_driver(driver, [req + " " + _hexs(deep.ravel())])
     assert line == "refused buried-depth", line
+
+
+def test_the_transmitted_plan_and_projection_past_the_old_cap_are_pythons(driver):
+    """momwire#2214 in the executables: a detached pair set 3 lambda_p out is
+    planned and projected as Python plans and projects it (`r_bucket` keys
+    and tabulates the grid the same way on both sides), and one past the
+    8 lambda_p cap is refused by the same name Python's sentence carries."""
+    from momwire import _below_interface as bi
+    from momwire import _sommerfeld_transmitted as T
+    from momwire import bspline
+
+    if not T._use_transmitted_accel():
+        pytest.skip("the transmitted accelerator is not built")
+    eps, k2 = _SOIL, _K2
+    omega = k2 * 299792458.0
+    k_m = T.k_medium(eps, k2)
+    lam = 2.0 * np.pi / k2
+    rng = np.random.default_rng(2214)
+    x0 = 3.0 * lam
+    above = np.column_stack(
+        [x0 + rng.uniform(-2, 2, 6), rng.uniform(-2, 2, 6), rng.uniform(1.0, 3.0, 6)]
+    )
+    below = np.column_stack(
+        [rng.uniform(-2, 2, 4), rng.uniform(-2, 2, 4), np.full(4, -0.3)]
+    )
+    t_a = rng.normal(size=(6, 3))
+    t_b = rng.normal(size=(4, 3))
+    seg = np.zeros((1, 3))
+
+    def plan_of(ab):
+        return bi.serve_plan(
+            0.0,
+            seg,
+            seg,
+            np.arange(1),
+            ab,
+            below,
+            k2,
+            k_m,
+            crossing=False,
+            pair_extents=bspline._pair_extents_below,
+        )
+
+    def plan_req(ab):
+        return (
+            "plan "
+            + _hexs([0.0, k2, k_m.real, k_m.imag, len(ab), len(below)])
+            + " "
+            + _hexs(ab.ravel())
+            + " "
+            + _hexs(below.ravel())
+        )
+
+    plan = plan_of(above)
+    assert plan["r_cross_max"] > T._R_EDGE_LAMBDA_P * lam
+    grid_args = [eps.real, eps.imag, k2, plan["r_cross_max"], plan["zp_min"]]
+    grid_args += [plan["zp_max"], omega, T._MU0, plan["r_cross_min"]]
+    g = T.get_grid_below_above(
+        eps,
+        k2,
+        plan["r_cross_max"],
+        plan["zp_min"],
+        plan["zp_max"],
+        omega,
+        r_min=plan["r_cross_min"],
+    )
+    pts_a = " ".join(_hexs([*p, *t]) for p, t in zip(above, t_a, strict=True))
+    pts_b = " ".join(_hexs([*p, *t]) for p, t in zip(below, t_b, strict=True))
+    head = _hexs(grid_args + [0.0, k2, k_m.real, k_m.imag, 0, 6, 4])
+    lines = _transmitted_driver(
+        driver, [plan_req(above), f"proj {head} {pts_a} {pts_b}"]
+    )
+    tok = lines[0].split()
+    assert tok[0] == "plan", lines[0]
+    want = [plan["r_cross_max"], plan["r_cross_min"], plan["zp_min"], plan["zp_max"]]
+    assert np.array_equal(_floats(tok[1:]), np.array(want))
+    up = T.transmitted_field_proj_below_to_above(
+        above, t_a, below, t_b, 0.0, k2, k_m, g
+    )
+    tok = lines[1].split()
+    assert tok[:2] == ["proj", "-"], lines[1][:80]
+    assert np.array_equal(_floats(tok[2:]), up.view(np.float64).ravel())
+
+    far = above.copy()
+    far[:, 0] += 5.5 * lam
+    with pytest.raises(ValueError, match="8 free-space wavelengths"):
+        plan_of(far)
+    (line,) = _transmitted_driver(driver, [plan_req(far)])
+    assert line == "refused buried-cross-range", line

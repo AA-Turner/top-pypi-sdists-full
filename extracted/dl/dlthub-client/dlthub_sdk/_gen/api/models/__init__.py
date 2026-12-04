@@ -6,6 +6,7 @@ from .cancel_job_runs_request import CancelJobRunsRequest
 from .cancel_job_runs_response import CancelJobRunsResponse
 from .cancelled_job_run import CancelledJobRun
 from .configuration_response import ConfigurationResponse
+from .create_external_job_run_request import CreateExternalJobRunRequest
 from .create_job_run_request import CreateJobRunRequest
 from .create_workspace_request import CreateWorkspaceRequest
 from .dataplane_catalog import DataplaneCatalog
@@ -17,8 +18,14 @@ from .deployed_job import DeployedJob
 from .deployment_response import DeploymentResponse
 from .detailed_job_response import DetailedJobResponse
 from .detailed_job_run_response import DetailedJobRunResponse
+from .dlthub_directives_dict import DlthubDirectivesDict
+from .dlthub_directives_dict_env import DlthubDirectivesDictEnv
 from .downstream_job_run_response import DownstreamJobRunResponse
 from .error_response import ErrorResponse
+from .external_job_run_response import ExternalJobRunResponse
+from .external_run_details import ExternalRunDetails
+from .finish_external_job_run_request import FinishExternalJobRunRequest
+from .finish_external_job_run_request_status import FinishExternalJobRunRequestStatus
 from .instance_size import InstanceSize
 from .issue_dataplane_token_workspace_response import (
     IssueDataplaneTokenWorkspaceResponse,
@@ -71,8 +78,20 @@ from .recent_job_run_response import RecentJobRunResponse
 from .retry_policy_response import RetryPolicyResponse
 from .run_exit_reason import RunExitReason
 from .run_mode import RunMode
+from .run_package_entry_point import RunPackageEntryPoint
+from .run_package_entry_point_auto_refresh_pipeline_mode_type_0 import (
+    RunPackageEntryPointAutoRefreshPipelineModeType0,
+)
+from .run_package_entry_point_config import RunPackageEntryPointConfig
+from .run_package_entry_point_incremental_mode_type_0 import (
+    RunPackageEntryPointIncrementalModeType0,
+)
+from .run_package_entry_point_job_type_type_0 import RunPackageEntryPointJobTypeType0
 from .run_provider import RunProvider
 from .run_status import RunStatus
+from .runner_bootstrap import RunnerBootstrap
+from .runner_bootstrap_http_section import RunnerBootstrapHttpSection
+from .runner_bootstrap_http_section_headers import RunnerBootstrapHttpSectionHeaders
 from .set_region_organization_request import SetRegionOrganizationRequest
 from .t_agent_definition import TAgentDefinition
 from .t_deliver_spec import TDeliverSpec
@@ -98,6 +117,8 @@ from .t_job_object_input import TJobObjectInput
 from .t_job_object_input_entity_type_type_0 import TJobObjectInputEntityTypeType0
 from .t_require_spec import TRequireSpec
 from .t_require_spec_instance import TRequireSpecInstance
+from .t_retry_spec import TRetrySpec
+from .t_run_args import TRunArgs
 from .t_timeout_spec import TTimeoutSpec
 from .t_workspace_access import TWorkspaceAccess
 from .t_workspace_access_context_item_type_0 import TWorkspaceAccessContextItemType0
@@ -123,6 +144,7 @@ __all__ = (
     "CancelJobRunsResponse",
     "CancelledJobRun",
     "ConfigurationResponse",
+    "CreateExternalJobRunRequest",
     "CreateJobRunRequest",
     "CreateWorkspaceRequest",
     "DataplaneCatalog",
@@ -134,8 +156,14 @@ __all__ = (
     "DeployWorkspaceResponse",
     "DetailedJobResponse",
     "DetailedJobRunResponse",
+    "DlthubDirectivesDict",
+    "DlthubDirectivesDictEnv",
     "DownstreamJobRunResponse",
     "ErrorResponse",
+    "ExternalJobRunResponse",
+    "ExternalRunDetails",
+    "FinishExternalJobRunRequest",
+    "FinishExternalJobRunRequestStatus",
     "InstanceSize",
     "IssueDataplaneTokenWorkspaceResponse",
     "IssueUploadConfigurationResponse",
@@ -182,6 +210,14 @@ __all__ = (
     "RetryPolicyResponse",
     "RunExitReason",
     "RunMode",
+    "RunnerBootstrap",
+    "RunnerBootstrapHttpSection",
+    "RunnerBootstrapHttpSectionHeaders",
+    "RunPackageEntryPoint",
+    "RunPackageEntryPointAutoRefreshPipelineModeType0",
+    "RunPackageEntryPointConfig",
+    "RunPackageEntryPointIncrementalModeType0",
+    "RunPackageEntryPointJobTypeType0",
     "RunProvider",
     "RunStatus",
     "SetRegionOrganizationRequest",
@@ -205,11 +241,13 @@ __all__ = (
     "TJobObjectInputEntityTypeType0",
     "TRequireSpec",
     "TRequireSpecInstance",
+    "TRetrySpec",
     "TriggeredJob",
     "TriggeredJobStatusType0",
     "TriggerJobsRequest",
     "TriggerJobsResponse",
     "TriggerKind",
+    "TRunArgs",
     "TTimeoutSpec",
     "TWorkspaceAccess",
     "TWorkspaceAccessContextItemType0",

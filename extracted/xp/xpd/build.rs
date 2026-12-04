@@ -105,6 +105,7 @@ fn main() -> Result<()> {
     let mut own = None;
     let mut owners = BTreeMap::new();
     let mut workflow_packs: BTreeMap<workflow_registry::WorkflowId, Vec<String>> = BTreeMap::new();
+    let mut rules_digest: u64 = 0xcbf2_9ce4_8422_2325;
     for pack in sorted_entries(root)?.iter().filter(|path| path.is_dir()) {
         let module = utf8_name(pack)?;
         if module == OWN_PACK {
@@ -113,6 +114,7 @@ fn main() -> Result<()> {
             continue;
         }
         let built = pack_source(pack, &mut owners, &mut workflow_packs)?;
+        rules_digest = text_hash(&format!("{rules_digest:016x}:{module}"), &built.source);
         packs.push(built.source);
         docs.insert(module.to_owned(), built.docs);
         if built.requires_index {
@@ -122,6 +124,10 @@ fn main() -> Result<()> {
     let own = own.with_context(|| format!("rules/{OWN_PACK} is missing"))?;
     discovery_source(&out, &docs, &library_packs)?;
     write(&out.join("packs.rs"), &format!("&[\n{}]", packs.concat()))?;
+    write(
+        &out.join("rules_digest.rs"),
+        &format!("\"{rules_digest:016x}\""),
+    )?;
     write(
         &out.join("pack_workflows.rs"),
         &pack_workflows_source(&workflow_packs),
@@ -211,17 +217,22 @@ fn pack_source<'a>(
         "rules/{module}: the folder name must be a Python module name"
     );
     let mut manifest = String::from("None");
-    let mut every_file = false;
+    let mut header = Value::Null;
     let mut rules = Vec::new();
-    let mut utils = Vec::new();
     let mut ids = Vec::new();
+    let mut selectors = Vec::new();
+    let utils_dir = pack.join(UTILS);
+    let (utils, pack_utils) = if utils_dir.is_dir() {
+        util_sources(module, &utils_dir)?
+    } else {
+        (Vec::new(), BTreeMap::new())
+    };
     for file in sorted_entries(pack)? {
         let name = utf8_name(&file)?;
         if name.starts_with('.') || is_markdown(&file) {
             continue;
         }
         if name == UTILS && file.is_dir() {
-            utils = util_sources(module, &file)?;
             continue;
         }
         let include = include(&format!("/rules/{module}/{name}"));
@@ -229,25 +240,15 @@ fn pack_source<'a>(
             fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
         if name == MANIFEST {
             manifest = format!("Some({include})");
-            let data: Value =
-                ast_grep_config::from_str(&yaml).with_context(|| file.display().to_string())?;
-            every_file = data
-                .get("everyFile")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            record_pack_workflows(module, &data, workflow_packs)?;
-            for id in data
-                .get("packages")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(yaml_id)
-            {
-                if let Some(first) = owners.insert(id.to_owned(), module) {
-                    bail!("rules/{module}: the id {id} is also a rule of rules/{first}");
-                }
-                ids.push(id.to_owned());
-            }
+            header = parse_manifest(
+                module,
+                &file,
+                &yaml,
+                owners,
+                workflow_packs,
+                &mut selectors,
+                &mut ids,
+            )?;
         } else {
             let id = name.strip_suffix(".yml").with_context(|| {
                 format!("rules/{module}/{name}: a pack holds {MANIFEST}, {PACK_PAGE}, <rule id>.yml and <rule id>.md files")
@@ -259,9 +260,6 @@ fn pack_source<'a>(
                 "rules/{module}/{name}: every rule document in the file must have the id {id:?}"
             );
             let path = format!("rules/{module}/{name}");
-            rules.push(format!(
-                "            RuleSource {{ path: {path:?}, yaml: {include} }},\n"
-            ));
             let public_id = |doc: &Value| {
                 doc["metadata"]["publicId"]
                     .as_str()
@@ -273,6 +271,15 @@ fn pack_source<'a>(
                 documents.iter().all(|doc| public_id(doc) == public),
                 "rules/{module}/{name}: publicId must agree across documents"
             );
+            let has_error = documents
+                .iter()
+                .any(|doc| doc["severity"].as_str() == Some("error"));
+            selectors.push(rule_selector(&documents, &public, &path)?);
+            let offsets = document_offsets(&yaml, &documents);
+            let doc_tokens = doc_tokens_literal(&documents, &pack_utils);
+            rules.push(format!(
+                "            RuleSource {{ document_offsets: &[{offsets}], doc_tokens: &[{doc_tokens}], public_id: {public:?}, has_error: {has_error}, path: {path:?}, yaml: {include} }},\n"
+            ));
             if let Some(first) = owners.insert(id.to_owned(), module) {
                 bail!("rules/{module}: the id {id} is also a rule of rules/{first}");
             }
@@ -285,8 +292,11 @@ fn pack_source<'a>(
         "rules/{module}: duplicate public rule ID"
     );
     let docs = rule_markdown(pack, &ids)?;
+    let selectors = selectors.join(", ");
+    let every_file = header["everyFile"].as_bool().unwrap_or(false);
+    let header = pack_header(module, &header);
     let source = format!(
-        "    PackSource {{\n        module: {module:?},\n        manifest: {manifest},\n        rules: &[\n{}        ],\n        utils: &[\n{}        ],\n        docs: &[\n{}        ],\n    }},\n",
+        "    PackSource {{\n        module: {module:?},\n        manifest: {manifest},\n        selectors: &[{selectors}], every_file: {every_file}, {header}\n        rules: &[\n{}        ],\n        utils: &[\n{}        ],\n        docs: &[\n{}        ],\n    }},\n",
         rules.concat(),
         utils.concat(),
         doc_sources(&docs)
@@ -297,6 +307,110 @@ fn pack_source<'a>(
         docs,
         requires_index,
     })
+}
+
+fn parse_manifest<'a>(
+    module: &'a str,
+    file: &Path,
+    yaml: &str,
+    owners: &mut BTreeMap<String, &'a str>,
+    workflow_packs: &mut BTreeMap<workflow_registry::WorkflowId, Vec<String>>,
+    selectors: &mut Vec<String>,
+    ids: &mut Vec<String>,
+) -> Result<Value> {
+    let data: Value =
+        ast_grep_config::from_str(yaml).with_context(|| file.display().to_string())?;
+    record_pack_workflows(module, &data, workflow_packs)?;
+    for id in data
+        .get("packages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(yaml_id)
+    {
+        if let Some(first) = owners.insert(id.to_owned(), module) {
+            bail!("rules/{module}: the id {id} is also a rule of rules/{first}");
+        }
+        selectors.push(format!("({id:?}, &[(None, None)])"));
+        ids.push(id.to_owned());
+    }
+    Ok(data)
+}
+
+fn pack_header(module: &str, header: &Value) -> String {
+    let import_tokens: Vec<_> = std::iter::once(module)
+        .chain(
+            header["alsoImports"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+        .collect();
+    let has_also_on = !header["alsoOn"].is_null();
+    let also_on_tokens: &[&str] = if module == "plotly"
+        && header["alsoOn"]["setting"]["matches"] == "pandas-draws-with-plotly"
+    {
+        &["plotly"]
+    } else {
+        &[]
+    };
+    let has_unconditional_package_checks = header["packages"]
+        .as_array()
+        .is_some_and(|checks| checks.iter().any(|check| check["onlyWhere"].is_null()));
+    format!(
+        "import_tokens: &{import_tokens:?}, has_also_on: {has_also_on}, also_on_tokens: &{also_on_tokens:?}, has_unconditional_package_checks: {has_unconditional_package_checks},"
+    )
+}
+
+/// Independent slices for parallel compilation, only when parsing each slice yields the original document.
+fn document_offsets(yaml: &str, documents: &[Value]) -> String {
+    if documents.len() < 2 {
+        return String::new();
+    }
+    let offsets: Vec<_> = std::iter::once(0)
+        .chain(yaml.match_indices("\n---\n").map(|(index, _)| index + 1))
+        .chain(std::iter::once(yaml.len()))
+        .collect();
+    if offsets.len() == documents.len() + 1
+        && offsets.windows(2).zip(documents).all(|(range, expected)| {
+            ast_grep_config::from_str::<Value>(&yaml[range[0]..range[1]])
+                .is_ok_and(|doc| &doc == expected)
+        })
+    {
+        offsets
+            .iter()
+            .map(|offset| {
+                if *offset < 1000 {
+                    offset.to_string()
+                } else {
+                    format!("{}_{:03}", offset / 1000, offset % 1000)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        String::new()
+    }
+}
+
+fn rule_selector(documents: &[Value], public: &str, path: &str) -> Result<String> {
+    let versions: BTreeSet<_> = documents
+        .iter()
+        .filter(|doc| doc["severity"].as_str() != Some("off"))
+        .map(|doc| {
+            (
+                doc["metadata"]["since"].as_str(),
+                doc["metadata"]["until"].as_str(),
+            )
+        })
+        .collect();
+    ensure!(
+        documents.iter().all(|doc| doc["language"] == "python"),
+        "{path}: bundled file collection expects Python rules"
+    );
+    let versions: Vec<_> = versions.into_iter().collect();
+    Ok(format!("({public:?}, &{versions:?})"))
 }
 
 /// The text of `<id>.md` in the pack folder for each id in `ids`, trimmed at the end. Fails when
@@ -379,9 +493,10 @@ fn is_markdown(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "md")
 }
 
-/// The `RuleSource` literals for the utility rules in the `utils` folder of the pack `module`.
-fn util_sources(module: &str, utils: &Path) -> Result<Vec<String>> {
+/// The `RuleSource` literals and parsed rules for the utility rules in `utils`.
+fn util_sources(module: &str, utils: &Path) -> Result<(Vec<String>, BTreeMap<String, Value>)> {
     let mut sources = Vec::new();
+    let mut parsed = BTreeMap::new();
     for file in sorted_entries(utils)? {
         let name = utf8_name(&file)?;
         if name.starts_with('.') {
@@ -399,12 +514,452 @@ fn util_sources(module: &str, utils: &Path) -> Result<Vec<String>> {
             matches!(documents.as_slice(), [document] if yaml_id(document) == Some(id)),
             "{path}: the file must hold one utility rule with the id {id:?}"
         );
+        if let Some(rule) = documents[0].get("rule") {
+            parsed.insert(id.to_owned(), rule.clone());
+        }
         let include = include(&format!("/{path}"));
         sources.push(format!(
-            "            RuleSource {{ path: {path:?}, yaml: {include} }},\n"
+            "            RuleSource {{ document_offsets: &[], doc_tokens: &[], public_id: \"\", has_error: false, path: {path:?}, yaml: {include} }},\n"
         ));
     }
-    Ok(sources)
+    Ok((sources, parsed))
+}
+
+fn doc_tokens_literal(documents: &[Value], pack_utils: &BTreeMap<String, Value>) -> String {
+    documents
+        .iter()
+        .map(|doc| {
+            let groups = extract_doc_groups(doc, pack_utils);
+            let rendered: Vec<String> = groups
+                .iter()
+                .map(|group| {
+                    let items: Vec<String> = group.iter().map(|tok| format!("{tok:?}")).collect();
+                    format!("&[{}]", items.join(", "))
+                })
+                .collect();
+            format!("&[{}]", rendered.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn extract_doc_groups(doc: &Value, pack_utils: &BTreeMap<String, Value>) -> Vec<Vec<String>> {
+    let Some(rule) = doc.get("rule") else {
+        return Vec::new();
+    };
+    let own_utils = doc.get("utils").and_then(Value::as_object);
+    let constraints = doc.get("constraints").and_then(Value::as_object);
+    let mut seen = BTreeSet::new();
+    let mut groups = extract_rule_groups(rule, own_utils, pack_utils, constraints, &mut seen);
+    normalize_groups(&mut groups);
+    groups
+}
+
+fn normalize_groups(groups: &mut Vec<Vec<String>>) {
+    for group in groups.iter_mut() {
+        group.sort();
+        group.dedup();
+    }
+    groups.retain(|g| !g.is_empty());
+    groups.sort_by_key(|group| {
+        let min_len = group.iter().map(String::len).min().unwrap_or(0);
+        let generic = usize::from(group.len() == 1 && is_generic_token(&group[0]));
+        (
+            generic,
+            group.len().min(8),
+            usize::MAX - min_len,
+            group.len(),
+        )
+    });
+    groups.dedup();
+    groups.truncate(4);
+}
+
+fn is_generic_token(token: &str) -> bool {
+    matches!(
+        token,
+        "in" | "is"
+            | "or"
+            | "as"
+            | "if"
+            | "for"
+            | "not"
+            | "and"
+            | "def"
+            | "from"
+            | "import"
+            | "return"
+            | "with"
+            | "True"
+            | "False"
+            | "None"
+            | "self"
+            | "df"
+            | "np"
+            | "pd"
+            | "plt"
+            | "fig"
+            | "ax"
+            | "fit"
+            | "get"
+            | "set"
+            | "len"
+            | "str"
+            | "int"
+            | "list"
+            | "dict"
+            | "range"
+    )
+}
+
+fn extract_rule_groups<'a>(
+    node: &'a Value,
+    own_utils: Option<&'a serde_json::Map<String, Value>>,
+    pack_utils: &'a BTreeMap<String, Value>,
+    constraints: Option<&'a serde_json::Map<String, Value>>,
+    seen: &mut BTreeSet<&'a str>,
+) -> Vec<Vec<String>> {
+    let Some(obj) = node.as_object() else {
+        return Vec::new();
+    };
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    if let Some(pat) = obj.get("pattern").and_then(Value::as_str) {
+        for ident in pattern_required_idents(pat) {
+            groups.push(vec![ident]);
+        }
+        if let Some(constraints) = constraints {
+            for mv in single_metavars(pat) {
+                if let Some(constraint) = constraints.get(mv) {
+                    groups.extend(extract_rule_groups(
+                        constraint, own_utils, pack_utils, None, seen,
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(rx) = obj.get("regex").and_then(Value::as_str) {
+        groups.extend(regex_required_groups(rx));
+    }
+    for key in ["has", "inside", "precedes", "follows"] {
+        if let Some(sub) = obj.get(key) {
+            groups.extend(extract_rule_groups(
+                sub,
+                own_utils,
+                pack_utils,
+                constraints,
+                seen,
+            ));
+        }
+    }
+    if let Some(name) = obj.get("matches").and_then(Value::as_str)
+        && seen.insert(name)
+    {
+        let util = own_utils
+            .and_then(|map| map.get(name))
+            .or_else(|| pack_utils.get(name));
+        if let Some(util) = util {
+            groups.extend(extract_rule_groups(
+                util,
+                own_utils,
+                pack_utils,
+                constraints,
+                seen,
+            ));
+        }
+        seen.remove(name);
+    }
+    if let Some(items) = obj.get("all").and_then(Value::as_array) {
+        for sub in items {
+            groups.extend(extract_rule_groups(
+                sub,
+                own_utils,
+                pack_utils,
+                constraints,
+                seen,
+            ));
+        }
+    }
+    if let Some(items) = obj.get("any").and_then(Value::as_array)
+        && !items.is_empty()
+    {
+        let mut branch_groups: Vec<Vec<Vec<String>>> = Vec::with_capacity(items.len());
+        let mut all_guarded = true;
+        for sub in items {
+            let mut sub_groups = extract_rule_groups(sub, own_utils, pack_utils, constraints, seen);
+            normalize_groups(&mut sub_groups);
+            if sub_groups.is_empty() {
+                all_guarded = false;
+                break;
+            }
+            branch_groups.push(sub_groups);
+        }
+        if all_guarded {
+            if let Some(first) = branch_groups.first() {
+                for shared in first {
+                    if branch_groups[1..].iter().all(|b| b.contains(shared)) {
+                        groups.push(shared.clone());
+                    }
+                }
+            }
+            let mut union = BTreeSet::new();
+            let mut ok = true;
+            for branch in &branch_groups {
+                if let Some(best) = branch.first() {
+                    union.extend(best.iter().cloned());
+                    if union.len() > 256 {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && !union.is_empty() {
+                groups.push(union.into_iter().collect());
+            }
+        }
+    }
+    groups
+}
+
+fn single_metavars(pattern: &str) -> Vec<&str> {
+    let bytes = pattern.as_bytes();
+    let mut vars = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let dollars = bytes[i..].iter().take_while(|&&b| b == b'$').count();
+            i += dollars;
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_uppercase() || bytes[i].is_ascii_digit() || bytes[i] == b'_')
+            {
+                i += 1;
+            }
+            if dollars == 1 && i > start && bytes[start] != b'_' {
+                vars.push(&pattern[start..i]);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    vars
+}
+
+fn pattern_required_idents(pattern: &str) -> Vec<String> {
+    let bytes = pattern.as_bytes();
+    let mut i = 0;
+    let mut found = BTreeSet::new();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'#' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'\'' | b'"' => {
+                let quote = bytes[i];
+                let triple = bytes.get(i..i + 3) == Some(&[quote, quote, quote]);
+                i += if triple { 3 } else { 1 };
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                    } else if triple {
+                        if bytes.get(i..i + 3) == Some(&[quote, quote, quote]) {
+                            i += 3;
+                            break;
+                        }
+                        i += 1;
+                    } else if bytes[i] == quote {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'$' => {
+                while i < bytes.len() && bytes[i] == b'$' {
+                    i += 1;
+                }
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let prev_digit = i > 0 && bytes[i - 1].is_ascii_digit();
+                let start = i;
+                i += 1;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let next_quote = matches!(bytes.get(i), Some(b'\'' | b'"'));
+                if !prev_digit && !next_quote && i - start >= 2 {
+                    found.insert(pattern[start..i].to_owned());
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    found.into_iter().collect()
+}
+
+fn regex_required_groups(rx: &str) -> Vec<Vec<String>> {
+    if !rx.is_ascii() || rx.contains("(?i") {
+        return Vec::new();
+    }
+    if let Some(groups) = from_import_regex_groups(rx) {
+        return groups;
+    }
+    let Some(body) = rx
+        .strip_prefix(r"(^|\.)")
+        .or_else(|| rx.strip_prefix('^'))
+        .or_else(|| rx.strip_prefix(r"\b"))
+    else {
+        return Vec::new();
+    };
+    let Some(body) = body
+        .strip_suffix(r"(\.|$)")
+        .or_else(|| body.strip_suffix('$'))
+        .or_else(|| body.strip_suffix(r"\b"))
+    else {
+        return Vec::new();
+    };
+    if let (Some(open), Some(close)) = (body.find('('), body.rfind(')'))
+        && open < close
+    {
+        let prefix = &body[..open];
+        let inner = &body[open + 1..close];
+        let suffix = &body[close + 1..];
+        if !inner.contains('(')
+            && !inner.contains(')')
+            && !prefix.contains('|')
+            && !suffix.contains('|')
+        {
+            let inner_stripped = inner.strip_prefix("?:").unwrap_or(inner);
+            let mut out = Vec::new();
+            if prefix.is_empty() && suffix.is_empty() {
+                if let Some(tokens) = ident_alternatives(inner_stripped) {
+                    out.push(tokens);
+                }
+                return out;
+            }
+            if is_escaped_dotted(prefix) && is_escaped_dotted(suffix) {
+                if prefix.ends_with(r"\.")
+                    && let Some(seg) = longest_ident_segment(prefix)
+                {
+                    out.push(vec![seg]);
+                }
+                if suffix.starts_with(r"\.")
+                    && let Some(seg) = longest_ident_segment(suffix)
+                {
+                    out.push(vec![seg]);
+                }
+                let mut expanded = BTreeSet::new();
+                let mut all_valid = true;
+                for alt in inner_stripped.split('|') {
+                    let combined = format!("{prefix}{alt}{suffix}");
+                    let Some(seg) = longest_ident_segment(&combined) else {
+                        all_valid = false;
+                        break;
+                    };
+                    expanded.insert(seg);
+                    if expanded.len() > 256 {
+                        all_valid = false;
+                        break;
+                    }
+                }
+                if all_valid && !expanded.is_empty() {
+                    out.push(expanded.into_iter().collect());
+                }
+                return out;
+            }
+        }
+        return Vec::new();
+    }
+    if body.contains('(') || body.contains(')') || body.contains('|') {
+        return Vec::new();
+    }
+    ident_alternatives(body).into_iter().collect()
+}
+
+fn is_escaped_dotted(escaped: &str) -> bool {
+    let unescaped = escaped.replace(r"\.", ".");
+    unescaped
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+}
+
+fn from_import_regex_groups(rx: &str) -> Option<Vec<Vec<String>>> {
+    let rest = rx.strip_prefix(r"^from\s+")?;
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+            i += 1;
+        } else if bytes.get(i..i + 2) == Some(br"\.") {
+            i += 2;
+        } else {
+            break;
+        }
+    }
+    let prefix = &rest[..i];
+    let after = &rest[i..];
+    let mut out = Vec::new();
+    if let Some(seg) = longest_ident_segment(prefix) {
+        out.push(vec![seg]);
+    }
+    if after.starts_with('(')
+        && let Some(close) = after.find(')')
+    {
+        let group = after[1..close]
+            .strip_prefix("?:")
+            .unwrap_or(&after[1..close]);
+        let tail = &after[close + 1..];
+        if !group.contains('(')
+            && (tail.starts_with(r"\s") || tail.starts_with(r"\b") || tail.starts_with(r"\."))
+            && let Some(tokens) = ident_alternatives(group)
+        {
+            out.push(tokens);
+            return Some(out);
+        }
+    }
+    if (after.starts_with(r"\s") || after.starts_with(r"\b")) && !out.is_empty() {
+        return Some(out);
+    }
+    None
+}
+
+fn ident_alternatives(group: &str) -> Option<Vec<String>> {
+    let mut out = BTreeSet::new();
+    for alt in group.split('|') {
+        let seg = longest_ident_segment(alt)?;
+        out.insert(seg);
+        if out.len() > 256 {
+            return None;
+        }
+    }
+    (!out.is_empty()).then(|| out.into_iter().collect())
+}
+
+fn longest_ident_segment(escaped: &str) -> Option<String> {
+    let unescaped = escaped.replace(r"\.", ".");
+    if unescaped.is_empty()
+        || !unescaped
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+    {
+        return None;
+    }
+    unescaped
+        .split('.')
+        .filter(|seg| {
+            seg.len() >= 2
+                && seg
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        })
+        .max_by_key(|seg| seg.len())
+        .map(str::to_owned)
 }
 
 /// The `SkillSource` list for every skill folder under `root`, each with all of its files.

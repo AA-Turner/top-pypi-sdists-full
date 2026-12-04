@@ -195,7 +195,9 @@ def run_create(
     learning_rate: float | None = None,
     prompt: str | None = None,
     hardware_check: bool = True,
-    trim_idle: bool = True,
+    trim_idle: bool | None = None,
+    allow_high_drop_rate: bool = False,
+    image_cache: str = "jpeg",
     mapping: dict | None = None,
     inputs: dict | None = None,
     eval_fraction: float | None = None,
@@ -205,6 +207,7 @@ def run_create(
     warmup_steps: int | None = None,
     lr_schedule: str | None = None,
     checkpoint_every: int | None = None,
+    training_options: dict | None = None,
     yes: bool = False,
     wait: bool = True,
     json_output: bool = False,
@@ -227,10 +230,12 @@ def run_create(
     body = run_settings(
         base=base, steps=steps, max_usd=max_usd, rtc=rtc, name=name or default_name(source),
         learning_rate=learning_rate, prompt=prompt, hardware_check=hardware_check,
-        trim_idle=trim_idle, mapping=mapping, eval_fraction=eval_fraction,
+        trim_idle=trim_idle, allow_high_drop_rate=allow_high_drop_rate,
+        mapping=mapping, eval_fraction=eval_fraction,
         base_step=base_step, normalization=normalization, batch_size=batch_size,
         warmup_steps=warmup_steps, lr_schedule=lr_schedule, checkpoint_every=checkpoint_every,
-        inputs=inputs,
+        inputs=inputs, image_cache=image_cache,
+        training_options=training_options,
     )
     fp = fingerprint(source, body)
 
@@ -270,7 +275,7 @@ def run_create(
         out("  Auto-clean: runs on our side before training starts (free)")
         out(f"    {CHECK_SCOPE}")
     else:
-        out("  Auto-clean: off (every episode trains as recorded)")
+        out("  Auto-clean: off (heuristic cleaning skipped; structural integrity checks still run)")
     demo_hours = summary.get("demo_hours")
     question = "Start training?"
     if quote_only:

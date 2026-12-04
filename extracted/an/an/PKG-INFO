@@ -1,12 +1,12 @@
 Metadata-Version: 2.5
 Name: an
-Version: 0.1.438
+Version: 0.1.439
 Summary: AI-driven structured animation in Python: scene.md to rendered video.
 Project-URL: Homepage, https://github.com/thorwhalen/an
 Project-URL: Repository, https://github.com/thorwhalen/an
 Project-URL: Documentation, https://thorwhalen.github.io/an
 Author: Thor Whalen
-License-Expression: MIT
+License-Expression: Apache-2.0
 License-File: LICENSE
 Keywords: ai,animation,python,structured
 Classifier: Development Status :: 3 - Alpha

@@ -666,16 +666,7 @@ class Tree:
 
         # Find the destination. Fail if there is not exactly one match for the input
         destination_query = _match.Query(self._dataframe).matches(destination)
-        destination_nodes = destination_query.get_node_list()
-        if len(destination_nodes) == 0:
-            raise SPyValueError('Destination does not match any item in the tree.')
-        elif len(destination_nodes) > 1:
-            matched_names = '"%s"' % '", "'.join([node.full_path for node in destination_nodes])
-            raise SPyValueError(f'Destination must match a single element of the tree. Specified destination '
-                                f'matches: "{matched_names}".')
-        destination_node = destination_nodes[0]
-        if destination_node.type != 'Asset':
-            raise SPyValueError('Destination must be an asset.')
+        destination_node = self._get_destination_node(destination_query)
 
         # Find all source items, collect all of their children, and separate all matches into discrete subtrees.
         source_query = _match.Query(self._dataframe) \
@@ -713,6 +704,182 @@ class Tree:
             status.warn('No matches found. Nothing was moved.')
         status.update(f'Successfully moved items within the tree. {self.summarize(ret=True)}',
                       Status.SUCCESS)
+
+    @staticmethod
+    def _get_destination_node(destination_query: _match.Query) -> _match.TreeNode:
+        destination_nodes = destination_query.get_node_list()
+        if len(destination_nodes) == 0:
+            raise SPyValueError('Destination does not match any item in the tree.')
+        elif len(destination_nodes) > 1:
+            matched_names = '"%s"' % '", "'.join([node.full_path for node in destination_nodes])
+            raise SPyValueError(f'Destination must match a single element of the tree. Specified destination '
+                                f'matches: "{matched_names}".')
+        destination_node = destination_nodes[0]
+        if destination_node.type != 'Asset':
+            raise SPyValueError('Destination must be an asset.')
+        return destination_node
+
+    def rename(self,
+               *,
+               source: Optional[Union[pd.DataFrame, str]] = '*',
+               destination: Optional[Union[pd.DataFrame, str]] = None,
+               find: Optional[str] = None,
+               replace_with: Optional[str] = None,
+               errors: Optional[str] = None,
+               quiet: Optional[bool] = None,
+               status: Optional[Status] = None):
+        """
+        Rename the specified elements in place, and optionally move them.
+        Unlike move(), renamed items keep their IDs, so worksheets and
+        calculations that use them keep working after tree.push().
+
+        Parameters
+        ----------
+        source : {pandas.DataFrame, str}, default '*'
+            Defines which elements may be renamed, as in move().
+
+        destination : {pandas.DataFrame, str}, optional
+            The asset to move the renamed elements under. If not specified,
+            they stay where they are.
+
+        find : str, optional
+            A regex that must match the whole Name. Elements whose Name does
+            not match are not renamed. If not specified, every element
+            matched by source is renamed.
+
+        replace_with : str
+            The new Name. Supports regex groups from find (such as \\1) and
+            column value references (such as {{Name}Compressor (*)}).
+
+        errors, quiet, status
+            As in move(), except that a rename which makes the tree
+            invalid always raises and leaves the tree unchanged.
+        """
+
+        if replace_with is None:
+            raise SPyValueError('replace_with is required')
+
+        _common.validate_argument_types([
+            (source, 'source', (pd.DataFrame, str)),
+            (destination, 'destination', (pd.DataFrame, str)),
+            (find, 'find', str),
+            (replace_with, 'replace_with', str),
+            (errors, 'errors', str),
+            (quiet, 'quiet', bool),
+            (status, 'status', Status)
+        ])
+
+        status = Status.validate(status, self.session, quiet, errors)
+        _utils.initialize_status_df(status, 'Renamed', 'Renaming items in tree.', Status.RUNNING)
+
+        # Find the destination, if one was given. Fail if there is not exactly one match for the input
+        destination_node = None
+        if destination is not None:
+            destination_node = self._get_destination_node(_match.Query(self._dataframe).matches(destination))
+
+        # Rows that source matches.
+        source_mask = _match.Query(self._dataframe).matches(source).get_mask()
+
+        # Work out the new name of each row to rename. find narrows the rows down further, and its groups can be
+        # used in replace_with. Work on a copy so the tree is untouched if anything raises
+        new_names = dict()
+        error_summaries = list()
+        working_df = self._dataframe.copy()
+
+        for index, row in working_df[source_mask].iterrows():
+            replacement = replace_with
+            if _match.is_column_value_query(replacement):
+                replacement = _match.fill_column_values(row, replacement)
+                if pd.isnull(replacement):
+                    continue
+
+            if find is None:
+                new_name = replacement
+            else:
+                match = re.fullmatch(find, row['Name'])
+                if match is None:
+                    continue
+                new_name = match.expand(replacement)
+
+            if new_name == '' or '>>' in new_name:
+                error_summaries.append(f'"{new_name}" is not a valid Name for "{_path.get_full_path(row)}"')
+                continue
+            new_names[index] = new_name
+
+        _path.decorate_with_full_path(working_df)
+        renamed_paths = {tuple(working_df.at[i, 'Full Path List']): i for i in new_names}
+        destination_list = None
+        if destination_node is not None:
+            destination_list = _common.path_string_to_list(destination_node.full_path)
+
+            # An item whose parent is also renamed moves with its parent, so it cannot also move on its own
+            for i in list(new_names):
+                old_list = working_df.at[i, 'Full Path List']
+                if any(tuple(old_list[:depth]) in renamed_paths for depth in range(1, len(old_list))):
+                    error_summaries.append(f'Cannot rename "{_common.path_list_to_string(old_list)}" and its parent '
+                                           f'to the same destination')
+                    del new_names[i]
+            renamed_paths = {tuple(working_df.at[i, 'Full Path List']): i for i in new_names}
+
+        if error_summaries:
+            if status.errors == 'raise':
+                _validate.raise_error_summaries('while renaming', error_summaries, status)
+            _validate.warn_error_summaries('while renaming', error_summaries, status)
+            status.df['Errors Encountered'] += len(error_summaries)
+
+        if not new_names:
+            if not error_summaries:
+                status.warn('No matches found. Nothing was renamed.')
+            status.update('Nothing was renamed.', Status.SUCCESS)
+            return
+
+        # Renaming an asset changes the key of everything under it. Walk each row's path from the root, and rebuild
+        # it from each renamed row it passes through. A row that passes through none is not affected
+        new_lists = dict()
+        for j, old_list in working_df['Full Path List'].items():
+            new_list = list()
+            renamed_above = False
+            for depth, name in enumerate(old_list, 1):
+                i = renamed_paths.get(tuple(old_list[:depth]))
+                if i is None:
+                    new_list.append(name)
+                    continue
+                new_list = (destination_list or new_list) + [new_names[i]]
+                renamed_above = True
+            if renamed_above:
+                new_lists[j] = new_list
+
+        if destination_list is not None and any(working_df.at[j, 'Full Path List'] == destination_list
+                                                for j in new_lists):
+            raise SPyValueError('Source cannot contain the destination')
+
+        # References typed as text name the items they point at, so give them the new names.
+        if destination_node is None:
+            _properties.rename_references(working_df, new_lists)
+
+        # Record the current key of each affected row that is already in Seeq, so the push renames that item instead
+        # of creating a new one. A key that is already set is kept: renaming A -> B -> C before a push must still send A
+        for j in new_lists:
+            if _common.present(working_df.loc[j], 'ID') and not _common.present(working_df.loc[j], 'Previous Data ID'):
+                working_df.loc[j, 'Previous Data ID'] = _path.get_full_path(working_df.loc[j])
+
+        # Write the new paths back. Only affected rows are touched, so no other row's key changes. ID is kept,
+        # unlike move(), which is what lets the push rename the items in place
+        for j, new_list in new_lists.items():
+            working_df.loc[j, 'Path'] = _common.path_list_to_string(new_list[:-1])
+            working_df.loc[j, 'Depth'] = len(new_list)
+        for i, new_name in new_names.items():
+            working_df.loc[i, 'Name'] = new_name
+        _path.remove_full_path(working_df)
+
+        renamed_items = working_df.loc[list(new_names)]
+        _path.sort_by_node_path(working_df)
+        working_df = _validate.validate_and_filter(self.session, working_df, Status(quiet=True, errors='raise'),
+                                                   stage='final', temporal_description='after renaming')
+        self._dataframe = working_df
+        self.is_dirty = True
+        _utils.increment_status_df(status, new_items=renamed_items)
+        status.update(f'Successfully renamed items within the tree. {self.summarize(ret=True)}', Status.SUCCESS)
 
     @property
     def size(self) -> int:
@@ -1179,6 +1346,8 @@ class Tree:
         successfully_pushed = push_results['Push Result'].str.startswith('Success')
         self._dataframe.loc[successfully_pushed, 'ID'] = push_results.loc[successfully_pushed, 'ID']
         self._dataframe.loc[successfully_pushed, 'Type'] = push_results.loc[successfully_pushed, 'Type']
+        # Once pushed, the item's key is the new one, so the rename is done. Failed rows keep it to retry
+        self._dataframe.loc[successfully_pushed, 'Previous Data ID'] = np.nan
 
         self.is_dirty = False
         return push_results
@@ -1253,6 +1422,9 @@ class DownSelectedTree(Tree):
 
     def remove(self, *args, **kwargs):
         self._operation_not_allowed('remove')
+
+    def rename(self, *args, **kwargs):
+        self._operation_not_allowed('rename')
 
     @Tree.name.setter
     def name(self, *args, **kwargs):

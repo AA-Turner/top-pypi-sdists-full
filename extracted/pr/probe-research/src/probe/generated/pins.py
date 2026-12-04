@@ -48,6 +48,8 @@ class PinKind(StrEnum):
     #: An AI-generated visual of an experiment (or of the project when experiment_id is null; the
     #: field is required either way): {kind, experiment_id, visual_id}.
     VISUAL = "visual"
+    #: A link to a run in its project's Pinned area: {kind, run_id}.
+    RUN = "run"
 
 
 class PinAnchorKind(StrEnum):

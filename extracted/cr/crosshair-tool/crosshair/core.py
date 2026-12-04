@@ -23,14 +23,22 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from inspect import BoundArguments, Signature, isabstract
 from time import process_time
-from traceback import StackSummary, extract_stack, extract_tb, format_exc
+from traceback import (
+    StackSummary,
+    extract_stack,
+    extract_tb,
+    format_exc,
+    format_exception,
+)
 from typing import (
     Any,
     Callable,
     Collection,
     Dict,
     FrozenSet,
+    Generic,
     Iterable,
+    Iterator,
     List,
     Mapping,
     MutableMapping,
@@ -258,12 +266,9 @@ class ExceptionFilter:
                 debug("Proxy intolerace:", exc_value, "at", format_exc())
                 raise CrosshairUnsupported("Detected proxy intolerance")
             if isinstance(exc_value, (Exception, PreconditionFailed)):
-                if isinstance(
+                if smt.is_solver_error(exc_value) or isinstance(
                     exc_value,
-                    (
-                        smt.SolverError,  # internal issue, re-raise
-                        NotDeterministic,  # cannot continue to use the solver, re-raise
-                    ),
+                    NotDeterministic,  # cannot continue to use the solver, re-raise
                 ):
                     return False
                 # Most other issues are assumed to be user-facing exceptions:
@@ -328,21 +333,36 @@ def python_type(o: object) -> Type:
 
 @assert_tracing(False)
 @assert_no_forks
-def smt_for_unification(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
+def smt_for_python_eq(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
     """
-    If `value`'s equality with `other_value` can be reduced to an SMT expression,
-    return it. Otherwise, return None.
-    `other_value` must be deeply concrete.
+    If `value == other_value` can be reduced to an SMT expression, return it.
+    Otherwise, return None.
+    The expression follows Python's `==`, so it may hold for values that differ
+    observably (`-0.0` and `0.0`, `1` and `1.0`).
+    Either value may be symbolic.
     This method must not directly or indirectly cause a path fork.
     """
     debug(
-        f"Finding unification expression (type:{name_of_type(type(value))} vs type:{name_of_type(type(other_value))})"
+        f"Finding equality expression (type:{name_of_type(type(value))} vs type:{name_of_type(type(other_value))})"
     )
-    if hasattr(value, "_smt_for_unification"):
-        return value._smt_for_unification(other_value)
-    elif hasattr(other_value, "_smt_for_unification"):
-        return other_value._smt_for_unification(value)
+    if hasattr(value, "_smt_for_python_eq"):
+        return value._smt_for_python_eq(other_value)
+    elif hasattr(other_value, "_smt_for_python_eq"):
+        return other_value._smt_for_python_eq(value)
     return None
+
+
+@assert_tracing(False)
+@assert_no_forks
+def smt_for_unification(sym: Any, concrete: Any) -> Optional[smt.ExprRef]:
+    """
+    Like `smt_for_python_eq(sym, concrete)`, except that, for a symbolic float
+    that can represent them, the expression tells `-0.0` from `0.0` and matches
+    NaN to NaN.
+    """
+    if hasattr(sym, "_smt_for_unification"):
+        return sym._smt_for_unification(concrete)
+    return smt_for_python_eq(sym, concrete)
 
 
 _PIN_SEQUENCE_TYPES = (list, tuple)
@@ -359,10 +379,9 @@ def pin_to(sym: object, concrete: object) -> None:
     whole search until a matching path turns up. Raises `IgnoreAttempt` on any path
     that cannot match `concrete`.
     """
-    if _pin_unify(sym, concrete):
-        return  # exact SMT equality; nothing left to distinguish
+    _pin_unify(sym, concrete)
     # Backstop: repr-exactness catches distinctions that value-equality misses
-    # (dict/set ordering, -0.0 vs 0.0, NaN identity).  Realize the whole value once
+    # (set ordering, -0.0 vs 0.0, 1 vs 1.0).  Realize the whole value once
     # (via NoTracing deep_realize) rather than letting the symbolic ``__repr__``
     # rebuild it piecemeal -- the latter realizes ints digit-by-digit and can trip
     # over transient container-consistency states.
@@ -372,20 +391,14 @@ def pin_to(sym: object, concrete: object) -> None:
         raise IgnoreAttempt("symbolic value not repr-equal to concrete value")
 
 
-def _pin_unify(sym: object, concrete: object) -> bool:
-    """Constrain `sym` to equal `concrete`, forking as needed.
-
-    Returns True iff the constraint reduced to a single exact SMT equality (so the
-    caller may skip the repr-exact backstop); False when a structural descent or a
-    whole-value comparison was used instead.
-    """
+def _pin_unify(sym: object, concrete: object) -> None:
+    """Constrain `sym` to equal `concrete`, forking as needed."""
+    concrete_type = type(concrete)
     with NoTracing():
         eq = smt_for_unification(sym, concrete)
     if eq is not None:
         context_statespace().add(eq)
-        return True
-    concrete_type = type(concrete)
-    if concrete_type is dict:
+    elif concrete_type is dict:
         if len(sym) != len(concrete):  # type: ignore
             raise IgnoreAttempt("dict length mismatch")
         for key, value in concrete.items():  # type: ignore
@@ -393,21 +406,30 @@ def _pin_unify(sym: object, concrete: object) -> bool:
             if got is _MISSING:
                 raise IgnoreAttempt("dict key mismatch")
             _pin_unify(got, value)
-        return False
-    if concrete_type in _PIN_SEQUENCE_TYPES:
+    elif concrete_type in _PIN_SEQUENCE_TYPES:
         if len(sym) != len(concrete):  # type: ignore
             raise IgnoreAttempt("sequence length mismatch")
         for index, value in enumerate(concrete):  # type: ignore
             _pin_unify(sym[index], value)  # type: ignore
-        return False
-    # Generic fallback: a single whole-value comparison, no structural descent.
-    if isinstance(concrete, Collection):
-        len_eq = len(concrete) == len(sym)  # type: ignore
-        if hasattr(len_eq, "var"):  # symbolic length -> add as a solver hint
-            context_statespace().add(len_eq.var)
-    if concrete != sym:
-        raise IgnoreAttempt("symbolic value != concrete value")
-    return False
+    else:
+        # Generic fallback: a single whole-value comparison, no structural descent.
+        if isinstance(concrete, Collection):
+            len_eq = len(concrete) == len(sym)  # type: ignore
+            if hasattr(len_eq, "var"):  # symbolic length -> add as a solver hint
+                context_statespace().add(len_eq.var)
+        if concrete != sym:
+            raise IgnoreAttempt("symbolic value != concrete value")
+    if concrete_type is dict:
+        _pin_iteration_order(sym, concrete)  # type: ignore
+
+
+def _pin_iteration_order(sym: Iterable, concrete: Iterable) -> None:
+    """Constrain `sym` to iterate in the order of `concrete`, forking as needed."""
+    for sym_item, item in zip(sym, concrete):
+        matches = sym_item == item
+        with NoTracing():
+            if not prefer_true(matches):
+                raise IgnoreAttempt("iteration order mismatch")
 
 
 def class_with_realized_methods(cls: _T) -> _T:
@@ -1211,6 +1233,9 @@ class FunctionInterps:
     def append_return(self, callable: Callable, retval: object) -> None:
         self._interpretations[callable].append(retval)
 
+    def has_interpretations(self) -> bool:
+        return bool(self._interpretations)
+
     def patch_string(self) -> Optional[str]:
         if self._interpretations:
             patches = ",".join(
@@ -1385,31 +1410,38 @@ def analyze_calltree(
         interceptor=short_circuit.make_interceptor,
     )
 
-    def run_path(space: StateSpace) -> PathOutcome:
+    def gen_call_args() -> BoundArguments:
+        with enforced_conditions.enabled_enforcement():
+            return gen_args(conditions.sig)
+
+    def report_nondeterminism(exc: NotDeterministic) -> PathOutcome[CallAnalysis]:
+        # TODO: Improve nondeterminism helpfulness
+        tb = extract_tb(exc.__traceback__)
+        frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
+        msg_gen = MessageGenerator(conditions.src_fn)
+        return PathOutcome(
+            CallAnalysis(
+                VerificationStatus.REFUTED,
+                [
+                    msg_gen.make(
+                        MessageType.EXEC_ERR,
+                        "NotDeterministic: Found a different execution paths after making the same decisions",
+                        frame_filename,
+                        frame_lineno,
+                        "".join(format_exception(type(exc), exc, exc.__traceback__)),
+                    )
+                ],
+            ),
+            breakout=True,
+        )
+
+    def run_path(space: StateSpace, args: BoundArguments) -> PathOutcome[CallAnalysis]:
         nonlocal failing_precondition, failing_precondition_reason
         nonlocal num_confirmed_paths
-        try:
-            # The real work happens here!:
-            call_analysis = attempt_call(conditions, short_circuit, enforced_conditions)
-        except NotDeterministic:
-            # TODO: Improve nondeterminism helpfulness
-            tb = extract_tb(sys.exc_info()[2])
-            frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
-            msg_gen = MessageGenerator(conditions.src_fn)
-            return PathOutcome(
-                CallAnalysis(
-                    VerificationStatus.REFUTED,
-                    [
-                        msg_gen.make(
-                            MessageType.EXEC_ERR,
-                            "NotDeterministic: Found a different execution paths after making the same decisions",
-                            frame_filename,
-                            frame_lineno,
-                            traceback.format_exc(),
-                        )
-                    ],
-                )
-            )
+        # The real work happens here!:
+        call_analysis = attempt_call(
+            conditions, args, short_circuit, enforced_conditions
+        )
         if failing_precondition is not None:
             cur_precondition = call_analysis.failing_precondition
             if cur_precondition is None:
@@ -1424,14 +1456,22 @@ def analyze_calltree(
             elif cur_precondition.line > failing_precondition.line:
                 failing_precondition = cur_precondition
                 failing_precondition_reason = call_analysis.failing_precondition_reason
-        if call_analysis.verification_status == VerificationStatus.CONFIRMED:
+        status = call_analysis.verification_status
+        if status == VerificationStatus.CONFIRMED:
             num_confirmed_paths += 1
+        elif status == VerificationStatus.REFUTED:
+            return PathOutcome(
+                CallAnalysis(VerificationStatus.UNKNOWN), candidate=call_analysis
+            )
         return PathOutcome(call_analysis)
 
-    # TODO clean up how enforced conditions works here?
-    exploration = explore_loop(options, search_root, run_path, stop_on_refutation=True)
+    exploration = Exploration(
+        options, search_root, gen_call_args, run_path, report_nondeterminism
+    )
+    top_analysis = next(iter(exploration), None)
     space_exhausted = exploration.exhausted
-    top_analysis = search_root.child.get_result()
+    if top_analysis is None:
+        top_analysis = search_root.child.get_result()
     if top_analysis.messages:
         all_messages.extend(
             replace(
@@ -1487,108 +1527,166 @@ PathCompeltionCallback = Callable[
         Optional[BaseException],
         Optional[StackSummary],
     ],
-    bool,
+    object,
 ]
 
 
 @dataclass
-class PathOutcome:
+class PathOutcome(Generic[_T]):
     """
     The result of exploring one path.
 
     `analysis` is bubbled into the search tree; `breakout` requests that the
-    exploration stop after this path.
+    exploration stop after this path. A `candidate` pauses the exploration and
+    is yielded to the exploration's consumer.
     """
 
     analysis: CallAnalysis
     breakout: bool = False
+    candidate: Optional[_T] = None
 
 
-@dataclass
-class ExplorationResult:
-    top_analysis: Optional[CallAnalysis]
-    exhausted: bool
-    iterations: int
-
-
-def explore_loop(
-    options: AnalysisOptions,
-    search_root: RootNode,
-    run_path: Callable[[StateSpace], PathOutcome],
-    stop_on_refutation: bool = False,
-) -> ExplorationResult:
+class Exploration(Generic[_T]):
     """
-    The shared per-path exploration loop.
+    The shared per-path exploration loop, iterated for its candidates.
 
-    Repeatedly builds a StateSpace and runs `run_path`, which returns the
-    CallAnalysis to bubble into the search tree (and may request an early stop).
+    Repeatedly builds a StateSpace, generates arguments with `gen_args`, and
+    runs `run_path` on them, which returns the CallAnalysis to bubble into the
+    search tree (and may request an early stop).
     Classifies the control-flow exceptions (`IgnoreAttempt`, `UnexploredPath`)
-    uniformly; anything else (including `NotDeterministic`) is `run_path`'s to
-    handle. Stops on caller breakout, a refutation (when `stop_on_refutation`),
-    path exhaustion, the per-condition timeout, the iteration cap, or too many
-    uninteresting iterations.
+    uniformly, and gets the outcome of a nondeterministic path from
+    `on_nondeterminism`. Stops on caller breakout, path exhaustion, the
+    per-condition timeout, the iteration cap, or too many uninteresting
+    iterations.
+
+    When an approximate path produces a candidate, `run_path` runs again in a
+    fresh StateSpace with the path's realized arguments, and that run's
+    candidate (if any) replaces it.
+
+    Iterating yields each candidate outside of any StateSpace and without
+    symbolic patches; exploration resumes when the consumer asks for the next
+    one. `exhausted` and `iterations` describe the exploration so far.
     """
-    condition_start = process_time()
-    max_uninteresting_iterations = options.get_max_uninteresting_iterations()
-    top_analysis: Optional[CallAnalysis] = None
-    exhausted = False
-    i = 0
-    with Patched():
-        for i in range(1, options.max_iterations + 1):
-            debug("Iteration ", i)
-            itr_start = process_time()
-            if itr_start > condition_start + options.per_condition_timeout:
-                debug(
-                    "Stopping due to --per_condition_timeout=",
-                    options.per_condition_timeout,
-                )
-                break
-            options.incr("num_paths")
-            per_path_timeout = options.get_per_path_timeout()
-            space = StateSpace(
-                execution_deadline=itr_start + per_path_timeout,
-                model_check_timeout=per_path_timeout / 2,
-                search_root=search_root,
-            )
-            with (
-                condition_parser(options.analysis_kind),
-                COMPOSITE_TRACER,
-                NoTracing(),
-                StateSpaceContext(space),
-            ):
-                try:
-                    outcome = run_path(space)
-                except IgnoreAttempt:
-                    outcome = PathOutcome(CallAnalysis())
-                except UnexploredPath:
-                    outcome = PathOutcome(CallAnalysis(VerificationStatus.UNKNOWN))
-                debug("Verification status:", outcome.analysis.verification_status)
-                top_analysis, exhausted = space.bubble_status(outcome.analysis)
-                debug("Path tree stats", search_root.stats())
-                overall_status = (
-                    top_analysis.verification_status if top_analysis else None
-                )
-                if outcome.breakout:
-                    break
-                if stop_on_refutation and overall_status == VerificationStatus.REFUTED:
-                    break
-                if exhausted:
-                    options.incr("exhaustion")
-                    debug("Stopping due to path exhaustion")
-                    break
-                if max_uninteresting_iterations != sys.maxsize:
-                    iters_since_discovery = getattr(
-                        search_root.pathing_oracle, "iters_since_discovery"
-                    )
-                    assert isinstance(iters_since_discovery, int)
-                    debug("iters_since_discovery", iters_since_discovery)
-                    if iters_since_discovery > max_uninteresting_iterations:
+
+    def __init__(
+        self,
+        options: AnalysisOptions,
+        search_root: RootNode,
+        gen_args: Callable[[], BoundArguments],
+        run_path: Callable[[StateSpace, BoundArguments], PathOutcome[_T]],
+        on_nondeterminism: Callable[[NotDeterministic], PathOutcome[_T]],
+    ):
+        self.options = options
+        self.search_root = search_root
+        self.gen_args = gen_args
+        self.run_path = run_path
+        self.on_nondeterminism = on_nondeterminism
+        self.exhausted = False
+        self.iterations = 0
+
+    def _attempt(self, run: Callable[[], PathOutcome[_T]]) -> PathOutcome[_T]:
+        try:
+            return run()
+        except IgnoreAttempt:
+            return PathOutcome(CallAnalysis())
+        except UnexploredPath:
+            return PathOutcome(CallAnalysis(VerificationStatus.UNKNOWN))
+        except NotDeterministic as exc:
+            return self.on_nondeterminism(exc)
+
+    def _replay(self, args: BoundArguments) -> Optional[_T]:
+        debug("Replaying an approximate path with concrete arguments")
+        per_path_timeout = self.options.get_per_path_timeout()
+        space = StateSpace(
+            execution_deadline=process_time() + per_path_timeout,
+            model_check_timeout=per_path_timeout / 2,
+            search_root=RootNode(),
+        )
+        with (
+            condition_parser(self.options.analysis_kind),
+            COMPOSITE_TRACER,
+            NoTracing(),
+            StateSpaceContext(space),
+        ):
+            return self._attempt(lambda: self.run_path(space, args)).candidate
+
+    def __iter__(self) -> Iterator[_T]:
+        options = self.options
+        search_root = self.search_root
+        condition_start = process_time()
+        max_uninteresting_iterations = options.get_max_uninteresting_iterations()
+        while True:
+            candidate: Optional[_T] = None
+            with Patched():
+                while self.iterations < options.max_iterations:
+                    self.iterations += 1
+                    debug("Iteration ", self.iterations)
+                    itr_start = process_time()
+                    if itr_start > condition_start + options.per_condition_timeout:
                         debug(
-                            "Stopping due to --max_uninteresting_iterations=",
-                            max_uninteresting_iterations,
+                            "Stopping due to --per_condition_timeout=",
+                            options.per_condition_timeout,
                         )
                         break
-    return ExplorationResult(top_analysis, exhausted, i)
+                    options.incr("num_paths")
+                    per_path_timeout = options.get_per_path_timeout()
+                    space = StateSpace(
+                        execution_deadline=itr_start + per_path_timeout,
+                        model_check_timeout=per_path_timeout / 2,
+                        search_root=search_root,
+                    )
+                    replay_args: Optional[BoundArguments] = None
+                    with (
+                        condition_parser(options.analysis_kind),
+                        COMPOSITE_TRACER,
+                        NoTracing(),
+                        StateSpaceContext(space),
+                    ):
+                        args: Optional[BoundArguments] = None
+
+                        def run() -> PathOutcome[_T]:
+                            nonlocal args
+                            args = self.gen_args()
+                            return self.run_path(space, args)
+
+                        outcome = self._attempt(run)
+                        if outcome.candidate is not None and space.is_approximate:
+                            replay_args = deep_realize(args)
+                        debug(
+                            "Verification status:",
+                            outcome.analysis.verification_status,
+                        )
+                        _, self.exhausted = space.bubble_status(outcome.analysis)
+                        debug("Path tree stats", search_root.stats())
+                    if replay_args is not None:
+                        outcome = replace(outcome, candidate=self._replay(replay_args))
+                    if outcome.breakout:
+                        break
+                    if outcome.candidate is not None:
+                        candidate = outcome.candidate
+                        break
+                    if self.exhausted:
+                        options.incr("exhaustion")
+                        debug("Stopping due to path exhaustion")
+                        break
+                    if max_uninteresting_iterations != sys.maxsize:
+                        iters_since_discovery = getattr(
+                            search_root.pathing_oracle, "iters_since_discovery"
+                        )
+                        assert isinstance(iters_since_discovery, int)
+                        debug("iters_since_discovery", iters_since_discovery)
+                        if iters_since_discovery > max_uninteresting_iterations:
+                            debug(
+                                "Stopping due to --max_uninteresting_iterations=",
+                                max_uninteresting_iterations,
+                            )
+                            break
+            if candidate is None:
+                return
+            yield candidate
+            debug("Resuming exploration after candidate")
+            if self.exhausted:
+                return
 
 
 def explore_paths(
@@ -1596,44 +1694,53 @@ def explore_paths(
     sig: Signature,
     options: AnalysisOptions,
     search_root: RootNode,
-    on_path_complete: PathCompeltionCallback = (lambda *a: False),
+    on_path_complete: PathCompeltionCallback = (lambda *a: None),
     on_nondeterminism: Optional[Callable[[], None]] = None,
-) -> None:
+) -> Exploration:
     """
-    Runs a path exploration for use cases beyond invariant checking.
+    Creates a path exploration for use cases beyond invariant checking.
+
+    Iterating the exploration yields each candidate (anything but None) that
+    `on_path_complete` returns.
 
     On a nondeterministic path, if `on_nondeterminism` is supplied it is called
     and exploration continues (the path is ignored); otherwise NotDeterministic
     propagates to the caller.
     """
 
-    def run_path(space: StateSpace) -> PathOutcome:
-        pre_args = gen_args(sig)
+    def run_path(space: StateSpace, pre_args: BoundArguments) -> PathOutcome:
         args = deepcopyext(pre_args, CopyMode.REGULAR, {})
         ret: object = None
         user_exc: Optional[BaseException] = None
         user_exc_stack: Optional[StackSummary] = None
-        try:
-            with ExceptionFilter() as efilter, ResumedTracing():
-                ret = fn(args)
-            if efilter.user_exc:
-                if isinstance(efilter.user_exc[0], NotDeterministic):
-                    raise NotDeterministic
-                else:
-                    user_exc, user_exc_stack = efilter.user_exc
-            with ResumedTracing():
-                breakout = on_path_complete(
-                    space, pre_args, args, ret, user_exc, user_exc_stack
-                )
-        except NotDeterministic:
-            if on_nondeterminism is None:
-                raise
-            debug("Ignoring nondeterministic path:", format_exc())
-            on_nondeterminism()
-            return PathOutcome(CallAnalysis())
-        return PathOutcome(CallAnalysis(VerificationStatus.CONFIRMED), breakout)
+        with ExceptionFilter() as efilter, ResumedTracing():
+            ret = fn(args)
+        if efilter.user_exc:
+            if isinstance(efilter.user_exc[0], NotDeterministic):
+                raise NotDeterministic
+            else:
+                user_exc, user_exc_stack = efilter.user_exc
+        with ResumedTracing():
+            candidate = on_path_complete(
+                space, pre_args, args, ret, user_exc, user_exc_stack
+            )
+        return PathOutcome(
+            CallAnalysis(VerificationStatus.CONFIRMED), candidate=candidate
+        )
 
-    explore_loop(options, search_root, run_path)
+    def ignore_nondeterminism(exc: NotDeterministic) -> PathOutcome:
+        if on_nondeterminism is None:
+            raise exc
+        debug(
+            "Ignoring nondeterministic path:",
+            "".join(format_exception(type(exc), exc, exc.__traceback__)),
+        )
+        on_nondeterminism()
+        return PathOutcome(CallAnalysis())
+
+    return Exploration(
+        options, search_root, lambda: gen_args(sig), run_path, ignore_nondeterminism
+    )
 
 
 def make_counterexample_message(
@@ -1753,15 +1860,16 @@ def _copy_compares_equal(value: object) -> bool:
 
 def attempt_call(
     conditions: Conditions,
+    original_args: BoundArguments,
     short_circuit: ShortCircuitingContext,
     enforced_conditions: EnforcedConditions,
 ) -> CallAnalysis:
+    """Check the function's contract on the given arguments."""
     assert not is_tracing()
     fn = conditions.fn
     space = context_statespace()
     msg_gen = MessageGenerator(conditions.src_fn)
     with enforced_conditions.enabled_enforcement():
-        original_args = gen_args(conditions.sig)
         snapshot = ArgumentSnapshot(original_args.arguments)
     bound_args = BoundArguments(conditions.sig, snapshot.copies)  # type: ignore
 

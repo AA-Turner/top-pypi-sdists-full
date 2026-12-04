@@ -25,7 +25,7 @@ from __future__ import annotations
 import sys
 import threading
 import weakref
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any, Callable, Union
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard, typing only
     from raindrop.models import PartialTrackAIEvent
@@ -81,7 +81,7 @@ class ClientState:
     __slots__ = STATE_FIELDS + ("auth_hint", "client_ref")
 
     def __init__(self) -> None:
-        self.write_key: str | None = None
+        self.write_key: str | Callable[[], str] | None = None
         self.project_id: str | None = None
         self._wizard_session: str | None = None
         self.api_url: str = "https://api.raindrop.ai/v1/"

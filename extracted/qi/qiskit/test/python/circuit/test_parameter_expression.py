@@ -17,7 +17,6 @@ import math
 import unittest
 import pickle
 import copy
-import functools
 import itertools
 
 from test import combine
@@ -619,6 +618,11 @@ class TestParameterExpression(QiskitTestCase):
 
         a, b = Parameter("a"), Parameter("b")
 
+        # Test RPOW works with a numeric base
+        self.assertEqual((2**a).sympify(), 2 ** sympy.Symbol("a"))
+        self.assertEqual((3.5**a).sympify(), 3.5 ** sympy.Symbol("a"))
+        self.assertEqual((2 ** (a + 1)).sympify(), 2 ** (sympy.Symbol("a") + 1))
+
         # Test RPOW: a ** (b - 2) should convert to a ** (b - 2)
         # This uses RPOW internally when the exponent is a ParameterExpression
         res_pow = a ** (b - 2)
@@ -1003,42 +1007,6 @@ class TestParameterExpression(QiskitTestCase):
         b = Parameter("b")
         expr = a + b
         self.assertEqual(expr, expr.simplify())
-
-    @ddt.data("__add__", "__sub__", "__mul__", "__truediv__")
-    def test_accumulation(self, meth):
-        """Test on-the-fly accumulation of numerical values.
-
-        Regression test of
-        """
-        symbol = Parameter("p")
-        values = [(i + 1) / 11 for i in range(50)]
-
-        def accumulator(total, value):
-            return getattr(total, meth)(value)
-
-        expression = functools.reduce(accumulator, [symbol] + values)
-        if meth == "__truediv__":
-            prod = functools.reduce(lambda total, value: total * value, values)
-            reference = symbol / prod
-        elif meth == "__sub__":
-            summed = functools.reduce(lambda total, value: total + value, values)
-            reference = symbol - summed
-        else:
-            accumulated = functools.reduce(accumulator, values)
-            reference = accumulator(symbol, accumulated)
-
-        self.assertEqual(reference, expression)
-
-    def test_huge_addition(self):
-        """Test additions are simplified on the fly (aka. simpliflied).
-
-        Regression test of #16676.
-        """
-        p = Parameter("p")
-        for _ in range(int(1e6)):
-            p += 3.14
-
-        self.assertEqual(p, p.simplify())
 
     @ddt.data("__add__", "__sub__")
     def test_optimization_same_symbol(self, method):

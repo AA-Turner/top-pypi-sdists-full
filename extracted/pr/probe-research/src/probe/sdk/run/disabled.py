@@ -24,6 +24,7 @@ from ...generated.records import RunType
 from ..values.run_type import to_run_type
 from ..values.total_steps import to_total_steps
 from .context.context import FailureContext
+from .losses import RunLosses
 
 
 class DisabledSpan(str):
@@ -167,6 +168,7 @@ class DisabledRun:
         self.session_id = str(uuid.uuid4())
         self.attached = False
         self.samples = DisabledSamples()
+        self.losses = RunLosses()  # a real, empty count: nothing is recorded, so nothing is lost
 
     @property
     def data(self) -> dict:

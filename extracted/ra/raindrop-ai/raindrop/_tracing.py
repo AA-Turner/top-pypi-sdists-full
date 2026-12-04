@@ -97,13 +97,19 @@ PROJECT_ID_SPAN_ATTRIBUTE = "raindrop.project_id"
 AUTH_HINT_SPAN_ATTRIBUTE = "raindrop.auth_hint"
 
 
-def auth_hint_for_key(write_key: str | None) -> str | None:
+def auth_hint_for_key(write_key: str | Callable[[], str] | None) -> str | None:
     """Non-reversible identity for a write key (first 8 hex of SHA-256).
 
     Stamped on spans (and compared by the export guard) instead of the key
     itself so the credential can never leak through span attributes, while
-    still letting us tell two keys apart.
+    still letting us tell two keys apart. A callable key's tokens change, so
+    its identity is the callable itself: clients passing the same callable
+    share one.
     """
+    if callable(write_key):
+        from raindrop._write_key import callable_identity
+
+        return hashlib.sha256(callable_identity(write_key).encode("utf-8")).hexdigest()[:8]
     if not write_key:
         return None
     return hashlib.sha256(write_key.encode("utf-8")).hexdigest()[:8]
@@ -1238,15 +1244,76 @@ def _reset_pipeline_owner_for_tests() -> None:
 
 
 def build_guarded_exporter(
-    api_endpoint: str, headers: Dict[str, str], owner_auth_hint: str | None
+    api_endpoint: str,
+    headers: Dict[str, str],
+    owner_auth_hint: str | None,
+    write_key: Callable[[], str] | None = None,
 ) -> _GuardedSpanExporter:
     """Build the OTLP exporter Traceloop would have built, wrapped in the guard.
 
     Uses Traceloop's own ``init_spans_exporter`` so endpoint scheme handling
     (http/https/grpc) and the ``/v1/traces`` path join stay byte-identical
-    with the default pipeline; only the guard wrapper is new.
+    with the default pipeline; only the guard wrapper is new. A callable
+    ``write_key`` sets ``Authorization`` on each export through the HTTP
+    exporter's session; gRPC endpoints can't take one, so they raise.
     """
     from traceloop.sdk.tracing.tracing import init_spans_exporter
 
-    inner = init_spans_exporter(api_endpoint, headers)
-    return _GuardedSpanExporter(inner, owner_auth_hint)
+    if write_key is None:
+        inner = init_spans_exporter(api_endpoint, headers)
+        return _GuardedSpanExporter(inner, owner_auth_hint)
+
+    import urllib.parse
+
+    import requests
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+    from raindrop._write_key import BearerAuth
+
+    # Same endpoint handling as init_spans_exporter's http(s) branch.
+    if urllib.parse.urlparse(api_endpoint.strip()).scheme.lower() not in ("http", "https"):
+        raise TypeError("a callable api_key needs an http(s) endpoint for tracing")
+    endpoint = api_endpoint.strip().rstrip("/")
+    if not endpoint.endswith("/v1/traces"):
+        endpoint = f"{endpoint}/v1/traces"
+    session = requests.Session()
+    session.auth = BearerAuth(write_key)
+    # Never empty: an empty map makes the exporter fall back to
+    # OTEL_EXPORTER_OTLP_*_HEADERS, which may hold another collector's key.
+    headers = {"Content-Type": "application/x-protobuf", **headers}
+    inner = OTLPSpanExporter(endpoint=endpoint, headers=headers, session=session)
+    return _GuardedSpanExporter(_ProviderSpanFilter(inner), owner_auth_hint)
+
+
+class _ProviderSpanFilter:
+    """Drops spans a key provider started, before the export that calls it again.
+
+    They share the provider's unsampled parent trace. The default sampler
+    already drops them; one that ignores the parent (``always_on``) records
+    them, and each export would then queue another.
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def export(self, spans: Sequence[Any]) -> Any:
+        from raindrop._write_key import provider_trace_id
+
+        trace_id = provider_trace_id()
+        if trace_id is not None:
+            spans = [
+                span
+                for span in spans
+                if getattr(getattr(span, "context", None), "trace_id", None) != trace_id
+            ]
+            if not spans:
+                from opentelemetry.sdk.trace.export import SpanExportResult
+
+                return SpanExportResult.SUCCESS
+        return self._inner.export(spans)
+
+    def shutdown(self) -> None:
+        return self._inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return self._inner.force_flush(timeout_millis)

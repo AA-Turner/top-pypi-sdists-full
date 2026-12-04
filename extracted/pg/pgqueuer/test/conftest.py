@@ -12,37 +12,27 @@ import asyncpg
 import psycopg
 import pytest
 import pytest_asyncio
-
-from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
-from pgqueuer.core.tm import TaskManager
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.queries import Queries
-
-try:  # pragma: no cover - uvloop not installed on Windows
-    import uvloop
-
-    HAS_UVLOOP = True
-except ModuleNotFoundError:
-    HAS_UVLOOP = False
-
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import HealthcheckWaitStrategy
 
-from pgqueuer.db import SyncPsycopgDriver
+from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
+from pgqueuer.core.tm import TaskManager
+from pgqueuer.db import AsyncpgDriver, SyncPsycopgDriver
+from pgqueuer.queries import Queries
 
 
 @pytest.fixture(autouse=True)
 def _restore_pgqueuer_env() -> Generator[None, None, None]:
     """Restore the env vars the CLI callback writes via AppConfig.setup_env.
 
-    setup_env writes PGQUEUER_PREFIX/PGQUEUER_SCHEMA straight into os.environ,
+    setup_env writes PGQUEUER_PREFIX/PGQUEUER_SCHEMA/PGQUEUER_DSN straight into os.environ,
     and monkeypatch.delenv on an absent key records nothing to undo, so a CLI
-    invocation with --prefix/--schema would otherwise leak into every later
+    invocation with --prefix/--schema/--pg-dsn would otherwise leak into every later
     test on the same worker. Restore just those keys here; swapping os.environ
     for a dict copy is not an option because it would stop monkeypatch.setenv
     from calling os.putenv, which the libpq integration tests rely on.
     """
-    keys = ("PGQUEUER_PREFIX", "PGQUEUER_SCHEMA")
+    keys = ("PGQUEUER_PREFIX", "PGQUEUER_SCHEMA", "PGQUEUER_DSN")
     saved = {k: os.environ.get(k) for k in keys}
     try:
         yield
@@ -123,27 +113,26 @@ class PgQueuerPostgresContainer(DockerContainer):  # type: ignore[misc]
 @pytest.fixture(scope="session", autouse=True)
 def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
     """Provide uvloop if available; fallback to default policy."""
-    policy: asyncio.AbstractEventLoopPolicy = (
-        uvloop.EventLoopPolicy() if HAS_UVLOOP else asyncio.DefaultEventLoopPolicy()
-    )
+    try:
+        import uvloop  # not installed on Windows
+    except ModuleNotFoundError:
+        return asyncio.DefaultEventLoopPolicy()
+    policy: asyncio.AbstractEventLoopPolicy = uvloop.EventLoopPolicy()
     return policy
-
-
-CONNECTION_ENV_VARS = (
-    "PGQUEUER_DSN",
-    "PGDSN",
-    "PGQUEUER_POOL_MIN_SIZE",
-    "PGQUEUER_POOL_MAX_SIZE",
-    "PGQUEUER_CONNECT_TIMEOUT",
-    "PGQUEUER_APPLICATION_NAME",
-    "PGCONNECT_TIMEOUT",
-)
 
 
 @pytest.fixture
 def clean_connection_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Clear connection-related env vars so tests see a deterministic environment."""
-    for var in CONNECTION_ENV_VARS:
+    for var in (
+        "PGQUEUER_DSN",
+        "PGDSN",
+        "PGQUEUER_POOL_MIN_SIZE",
+        "PGQUEUER_POOL_MAX_SIZE",
+        "PGQUEUER_CONNECT_TIMEOUT",
+        "PGQUEUER_APPLICATION_NAME",
+        "PGCONNECT_TIMEOUT",
+    ):
         monkeypatch.delenv(var, raising=False)
 
 

@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";function clamp(e,t,n){return n==null?Math.min(e,t):Math.min(Math.max(e,t),n)}export{clamp as t};

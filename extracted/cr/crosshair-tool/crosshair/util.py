@@ -511,7 +511,7 @@ class EvalFriendlyReprContext:
     >>> with ctx:
     ...   part2 = repr(lst)
     >>> ctx.cleanup(part1 + " and also " + part2)
-    'v1:=[] and also v1'
+    '(v1:=[]) and also v1'
     """
 
     def __init__(self, instance_overrides: Optional[IdKeyedDict] = None):
@@ -573,7 +573,9 @@ class EvalFriendlyReprContext:
                 return value_str
             name = f"_ch_efr_{oid}_"
             instance_overrides[obj] = lambda _: name
-            return value_str if value_str == name else f"{name}:={value_str}"
+            if value_str == name:
+                return value_str
+            return f"{name}:={value_str}_ch_efc_{oid}_"
 
         self.patches = {repr: _eval_friendly_repr}
         COMPOSITE_TRACER.patching_module.add(self.patches)
@@ -583,17 +585,38 @@ class EvalFriendlyReprContext:
         COMPOSITE_TRACER.patching_module.pop(self.patches)
 
     def cleanup(self, output: str) -> str:
-        counts = collections.Counter(re.compile(r"\b_ch_efr_\d+_\b").findall(output))
-        assignment_remaps = {}
-        nextvarnum = 1
-        for varname, count in counts.items():
-            if count > 1:
-                assignment_remaps[varname + ":="] = f"v{nextvarnum}:="
-                assignment_remaps[varname] = f"v{nextvarnum}"
-                nextvarnum += 1
-        return re.compile(r"\b(_ch_efr_\d+_)\b(\:\=)?").sub(
-            lambda match: assignment_remaps.get(match.group(), ""), output
-        )
+        # "_ch_efr_" tokens name a value; "_ch_efc_" tokens end an assigned value.
+        tokens = list(re.finditer(r"_ch_ef([rc])_(\d+)_(:=)?", output))
+        counts = collections.Counter(t[2] for t in tokens if t[1] == "r")
+        repeated = [oid for oid, count in counts.items() if count > 1]
+        aliases = {oid: f"v{num}" for num, oid in enumerate(repeated, 1)}
+
+        unclosed: Dict[str, List[int]] = collections.defaultdict(list)
+        paired: Set[int] = set()
+        for token in tokens:
+            kind, oid, walrus = token.groups()
+            if kind == "r" and walrus:
+                unclosed[oid].append(token.start())
+            elif kind == "c" and unclosed[oid]:
+                paired.update((unclosed[oid].pop(), token.start()))
+
+        pieces = []
+        copied_to = 0
+        for token in tokens:
+            kind, oid, walrus = token.groups()
+            replacement = ""
+            if oid in aliases:
+                if kind == "r":
+                    paren = "(" if token.start() in paired else ""
+                    replacement = paren + aliases[oid]
+                elif token.start() in paired:
+                    replacement = ")"
+            # A ":=" after a closing token is not part of the token:
+            if kind == "c" or oid in aliases:
+                replacement += walrus or ""
+            pieces += [output[copied_to : token.start()], replacement]
+            copied_to = token.end()
+        return "".join(pieces) + output[copied_to:]
 
 
 def extract_module_from_file(filename: str) -> Tuple[str, str]:

@@ -389,13 +389,33 @@ class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler(BaseM
     action: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerAction
 
 
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerFallbackAction(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerFallbackAction = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
+
+
 class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooks(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     type: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksType
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksAppliesTo, ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksAppliesTo_] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler
+    handler: Union[ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler, ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_]
 
 
 class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksType_(str, Enum):
@@ -411,7 +431,7 @@ class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksAppliesTo_3(B
     toolkits: Annotated[list[str], Field(min_length=1)] = Field(..., description="Toolkit slugs")
 
 
-class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_(str, Enum):
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_2(str, Enum):
     CONDITION_CHECK = "condition_check"
 
 
@@ -419,14 +439,14 @@ class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerAction
     BLOCK = "block"
 
 
-class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_(BaseModel):
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_2(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_
+    type: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_2
     condition: Annotated[str, Field(min_length=1, max_length=2000)] = Field(..., description='What to block, written as a plain sentence. For example: "Sending email to anyone outside example.org".')
     action: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerAction_
 
 
-class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_2(str, Enum):
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_3(str, Enum):
     PROMPT_INJECTION_CHECK = "prompt_injection_check"
 
 
@@ -434,12 +454,32 @@ class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerAction
     BLOCK = "block"
 
 
-class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_2(BaseModel):
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_3(BaseModel):
     """Blocks a tool response that tries to manipulate the agent: override its instructions, change its role, or make it take actions the user didn't ask for."""
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_2
+    type: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_3
     action: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerAction_2
+
+
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_4(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerFallbackAction_(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_4(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerType_4
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandlerFallbackAction_ = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
 
 
 class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooks_(BaseModel):
@@ -448,7 +488,7 @@ class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooks_(BaseModel):
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksAppliesTo_2, ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksAppliesTo_3] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: Union[ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_, ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_2]
+    handler: Union[ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_2, ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_3, ToolRouterSessionV31ConfigHistoryListResponseItemsConfigHooksHandler_4]
 
 
 class ToolRouterSessionV31ConfigHistoryListResponseItemsConfigPreloadTools(str, Enum):
@@ -542,6 +582,7 @@ class HookResult_2(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     id: str = Field(..., description="The hook id")
     status: HookResultStatus_ = Field(..., description="The hook could not be evaluated")
+    detail: Optional[str] = Field(default=None, description="The reason the hook is unavailable, for example `The webhook endpoint timed out`.")
 
 
 class HookResult(RootModel[Union[HookResult_, HookResult_2]]):
@@ -582,7 +623,7 @@ class ExecuteCompleted(BaseModel):
     data: dict[str, object] = Field(..., description="The data returned by the tool execution")
     error: Optional[str] = Field(default=None, description="Error message if the execution failed, null otherwise")
     log_id: str = Field(..., description="Unique identifier for the execution log")
-    hook_results: Optional[list[HookResult]] = Field(default=None, description="Every session hook that applied to this call. Omitted when none applied.")
+    hook_results: Optional[list[HookResult]] = Field(default=None, description="The session hooks that ran on this call, each with its result. Omitted when none applied.")
 
 
 class ExecuteFailedResultType(str, Enum):
@@ -619,7 +660,7 @@ class ExecuteFailed(BaseModel):
     data: dict[str, object] = Field(..., description="The data returned by the tool execution")
     error: Optional[str] = Field(default=None, description="Error message if the execution failed, null otherwise")
     log_id: str = Field(..., description="Unique identifier for the execution log")
-    hook_results: Optional[list[HookResult]] = Field(default=None, description="Every session hook that applied to this call. Omitted when none applied.")
+    hook_results: Optional[list[HookResult]] = Field(default=None, description="The session hooks that ran on this call, each with its result. Omitted when none applied.")
 
 
 class BlockReasonType(str, Enum):
@@ -684,7 +725,7 @@ class ExecuteBlocked(BaseModel):
     message: str = Field(..., description="A message for the agent. It includes the hook's name, when it has one; the hook id is in `reason`.")
     log_id: Optional[str] = Field(default=None, description="The execution log ID. Only set when the tool ran and its response was blocked.")
     instant_charge: Optional[ExecuteBlockedInstantCharge] = Field(default=None, description="Returned only when the session enables instant.return_instant_charge and a charge is available. Only set when the tool ran and its response was blocked.")
-    hook_results: Optional[list[HookResult]] = Field(default=None, description="Every session hook that applied to this call. Omitted when none applied.")
+    hook_results: Optional[list[HookResult]] = Field(default=None, description="The session hooks that ran on this call, each with its result. Omitted when none applied.")
 
 
 class UserInputRequestType(str, Enum):
@@ -986,7 +1027,7 @@ class ProxyExecuteCompleted(BaseModel):
     binary_data: Optional[ProxyExecuteCompletedBinaryData] = Field(default=None, description="Binary body response data. Present when the response is a binary file.")
     status: float = Field(..., description="The HTTP status code returned from the proxied API")
     headers: Optional[dict[str, str]] = Field(default=None, description="The HTTP headers returned from the proxied API")
-    hook_results: Optional[list[HookResult]] = Field(default=None, description="Every session hook that applied to this request. Omitted when none applied.")
+    hook_results: Optional[list[HookResult]] = Field(default=None, description="The session hooks that ran on this request, each with its result. Omitted when none applied.")
 
 
 class ProxyExecuteBlockedResultType(str, Enum):
@@ -1000,7 +1041,7 @@ class ProxyExecuteBlocked(BaseModel):
     result_type: ProxyExecuteBlockedResultType = Field(..., description="A session hook stopped the call")
     reason: BlockReason
     message: str = Field(..., description="A message for the agent. It includes the hook's name, when it has one; the hook id is in `reason`.")
-    hook_results: Optional[list[HookResult]] = Field(default=None, description="Every session hook that applied to this call. Omitted when none applied.")
+    hook_results: Optional[list[HookResult]] = Field(default=None, description="The session hooks that ran on this call, each with its result. Omitted when none applied.")
 
 
 class ToolRouterToolkitsListResponseItemsMeta(BaseModel):
@@ -1359,8 +1400,6 @@ class PostV31LogsToolExecutionFiltersField(str, Enum):
 class PostV31LogsToolExecutionFiltersOperator(str, Enum):
     EQ = "=="
     NE = "!="
-    CONTAINS = "contains"
-    NOT_CONTAINS = "not_contains"
 
 
 class PostV31LogsToolExecutionFilters(BaseModel):
@@ -1533,8 +1572,9 @@ class GetV31ToolsQuery(BaseModel):
     include_deprecated: Optional[bool] = Field(default=True, description="Include deprecated tools in the response")
     include_pricing: Optional[bool] = Field(default=False, description="Whether to include published pricing within instant, when available. Defaults to false.")
     toolkit_versions: Optional[Union[str, dict[str, str]]] = Field(default=None, description='Toolkit version specification. Use "latest" for latest versions or bracket notation for specific versions per toolkit. Defaults to the latest published version ("latest") when omitted.')
+    user_id: Optional[Annotated[str, Field(min_length=1, max_length=256)]] = Field(default=None, description='Include the tools of the custom toolkits this user can use. Without it, only tools of custom toolkits with access "all" are listed.')
     limit: Optional[Union[int, float]] = Field(default=None, description="Number of items per page, max allowed is 1000")
-    cursor: Optional[str] = Field(default=None, description="Cursor for pagination. The cursor is a base64 encoded string of the page and limit. The page is the page number and the limit is the number of items per page. The cursor is used to paginate through the items. The cursor is not required for the first page.")
+    cursor: Optional[str] = Field(default=None, description="Opaque cursor for the next page: pass back the `next_cursor` of the previous response. Omit it for the first page.")
 
 
 class GetV31ToolsResponse(RootModel[ToolsPaginated]):
@@ -3387,13 +3427,33 @@ class PostV31ToolRouterSessionHooksHandler(BaseModel):
     action: PostV31ToolRouterSessionHooksHandlerAction
 
 
+class PostV31ToolRouterSessionHooksHandlerType_(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PostV31ToolRouterSessionHooksHandlerFallbackAction(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PostV31ToolRouterSessionHooksHandler_(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PostV31ToolRouterSessionHooksHandlerType_
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PostV31ToolRouterSessionHooksHandlerFallbackAction = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
+
+
 class PostV31ToolRouterSessionHooks(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     type: PostV31ToolRouterSessionHooksType
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PostV31ToolRouterSessionHooksAppliesTo, PostV31ToolRouterSessionHooksAppliesTo_] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: PostV31ToolRouterSessionHooksHandler
+    handler: Union[PostV31ToolRouterSessionHooksHandler, PostV31ToolRouterSessionHooksHandler_]
 
 
 class PostV31ToolRouterSessionHooksType_(str, Enum):
@@ -3409,7 +3469,7 @@ class PostV31ToolRouterSessionHooksAppliesTo_3(BaseModel):
     toolkits: Annotated[list[str], Field(min_length=1)] = Field(..., description="Toolkit slugs")
 
 
-class PostV31ToolRouterSessionHooksHandlerType_(str, Enum):
+class PostV31ToolRouterSessionHooksHandlerType_2(str, Enum):
     CONDITION_CHECK = "condition_check"
 
 
@@ -3417,14 +3477,14 @@ class PostV31ToolRouterSessionHooksHandlerAction_(str, Enum):
     BLOCK = "block"
 
 
-class PostV31ToolRouterSessionHooksHandler_(BaseModel):
+class PostV31ToolRouterSessionHooksHandler_2(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PostV31ToolRouterSessionHooksHandlerType_
+    type: PostV31ToolRouterSessionHooksHandlerType_2
     condition: Annotated[str, Field(min_length=1, max_length=2000)] = Field(..., description='What to block, written as a plain sentence. For example: "Sending email to anyone outside example.org".')
     action: PostV31ToolRouterSessionHooksHandlerAction_
 
 
-class PostV31ToolRouterSessionHooksHandlerType_2(str, Enum):
+class PostV31ToolRouterSessionHooksHandlerType_3(str, Enum):
     PROMPT_INJECTION_CHECK = "prompt_injection_check"
 
 
@@ -3432,12 +3492,32 @@ class PostV31ToolRouterSessionHooksHandlerAction_2(str, Enum):
     BLOCK = "block"
 
 
-class PostV31ToolRouterSessionHooksHandler_2(BaseModel):
+class PostV31ToolRouterSessionHooksHandler_3(BaseModel):
     """Blocks a tool response that tries to manipulate the agent: override its instructions, change its role, or make it take actions the user didn't ask for."""
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PostV31ToolRouterSessionHooksHandlerType_2
+    type: PostV31ToolRouterSessionHooksHandlerType_3
     action: PostV31ToolRouterSessionHooksHandlerAction_2
+
+
+class PostV31ToolRouterSessionHooksHandlerType_4(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PostV31ToolRouterSessionHooksHandlerFallbackAction_(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PostV31ToolRouterSessionHooksHandler_4(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PostV31ToolRouterSessionHooksHandlerType_4
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PostV31ToolRouterSessionHooksHandlerFallbackAction_ = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
 
 
 class PostV31ToolRouterSessionHooks_(BaseModel):
@@ -3446,7 +3526,7 @@ class PostV31ToolRouterSessionHooks_(BaseModel):
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PostV31ToolRouterSessionHooksAppliesTo_2, PostV31ToolRouterSessionHooksAppliesTo_3] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: Union[PostV31ToolRouterSessionHooksHandler_, PostV31ToolRouterSessionHooksHandler_2]
+    handler: Union[PostV31ToolRouterSessionHooksHandler_2, PostV31ToolRouterSessionHooksHandler_3, PostV31ToolRouterSessionHooksHandler_4]
 
 
 class PostV31ToolRouterSessionSearch(BaseModel):
@@ -3707,13 +3787,33 @@ class PostV31ToolRouterSessionConfigHooksHandler(BaseModel):
     action: PostV31ToolRouterSessionConfigHooksHandlerAction
 
 
+class PostV31ToolRouterSessionConfigHooksHandlerType_(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PostV31ToolRouterSessionConfigHooksHandlerFallbackAction(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PostV31ToolRouterSessionConfigHooksHandler_(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PostV31ToolRouterSessionConfigHooksHandlerType_
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PostV31ToolRouterSessionConfigHooksHandlerFallbackAction = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
+
+
 class PostV31ToolRouterSessionConfigHooks(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     type: PostV31ToolRouterSessionConfigHooksType
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PostV31ToolRouterSessionConfigHooksAppliesTo, PostV31ToolRouterSessionConfigHooksAppliesTo_] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: PostV31ToolRouterSessionConfigHooksHandler
+    handler: Union[PostV31ToolRouterSessionConfigHooksHandler, PostV31ToolRouterSessionConfigHooksHandler_]
 
 
 class PostV31ToolRouterSessionConfigHooksType_(str, Enum):
@@ -3729,7 +3829,7 @@ class PostV31ToolRouterSessionConfigHooksAppliesTo_3(BaseModel):
     toolkits: Annotated[list[str], Field(min_length=1)] = Field(..., description="Toolkit slugs")
 
 
-class PostV31ToolRouterSessionConfigHooksHandlerType_(str, Enum):
+class PostV31ToolRouterSessionConfigHooksHandlerType_2(str, Enum):
     CONDITION_CHECK = "condition_check"
 
 
@@ -3737,14 +3837,14 @@ class PostV31ToolRouterSessionConfigHooksHandlerAction_(str, Enum):
     BLOCK = "block"
 
 
-class PostV31ToolRouterSessionConfigHooksHandler_(BaseModel):
+class PostV31ToolRouterSessionConfigHooksHandler_2(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PostV31ToolRouterSessionConfigHooksHandlerType_
+    type: PostV31ToolRouterSessionConfigHooksHandlerType_2
     condition: Annotated[str, Field(min_length=1, max_length=2000)] = Field(..., description='What to block, written as a plain sentence. For example: "Sending email to anyone outside example.org".')
     action: PostV31ToolRouterSessionConfigHooksHandlerAction_
 
 
-class PostV31ToolRouterSessionConfigHooksHandlerType_2(str, Enum):
+class PostV31ToolRouterSessionConfigHooksHandlerType_3(str, Enum):
     PROMPT_INJECTION_CHECK = "prompt_injection_check"
 
 
@@ -3752,12 +3852,32 @@ class PostV31ToolRouterSessionConfigHooksHandlerAction_2(str, Enum):
     BLOCK = "block"
 
 
-class PostV31ToolRouterSessionConfigHooksHandler_2(BaseModel):
+class PostV31ToolRouterSessionConfigHooksHandler_3(BaseModel):
     """Blocks a tool response that tries to manipulate the agent: override its instructions, change its role, or make it take actions the user didn't ask for."""
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PostV31ToolRouterSessionConfigHooksHandlerType_2
+    type: PostV31ToolRouterSessionConfigHooksHandlerType_3
     action: PostV31ToolRouterSessionConfigHooksHandlerAction_2
+
+
+class PostV31ToolRouterSessionConfigHooksHandlerType_4(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PostV31ToolRouterSessionConfigHooksHandlerFallbackAction_(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PostV31ToolRouterSessionConfigHooksHandler_4(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PostV31ToolRouterSessionConfigHooksHandlerType_4
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PostV31ToolRouterSessionConfigHooksHandlerFallbackAction_ = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
 
 
 class PostV31ToolRouterSessionConfigHooks_(BaseModel):
@@ -3766,7 +3886,7 @@ class PostV31ToolRouterSessionConfigHooks_(BaseModel):
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PostV31ToolRouterSessionConfigHooksAppliesTo_2, PostV31ToolRouterSessionConfigHooksAppliesTo_3] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: Union[PostV31ToolRouterSessionConfigHooksHandler_, PostV31ToolRouterSessionConfigHooksHandler_2]
+    handler: Union[PostV31ToolRouterSessionConfigHooksHandler_2, PostV31ToolRouterSessionConfigHooksHandler_3, PostV31ToolRouterSessionConfigHooksHandler_4]
 
 
 class PostV31ToolRouterSessionConfigPreloadTools(str, Enum):
@@ -4149,13 +4269,33 @@ class GetV31ToolRouterSessionBySessionIdConfigHooksHandler(BaseModel):
     action: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerAction
 
 
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerFallbackAction(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandler_(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerFallbackAction = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
+
+
 class GetV31ToolRouterSessionBySessionIdConfigHooks(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     type: GetV31ToolRouterSessionBySessionIdConfigHooksType
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[GetV31ToolRouterSessionBySessionIdConfigHooksAppliesTo, GetV31ToolRouterSessionBySessionIdConfigHooksAppliesTo_] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: GetV31ToolRouterSessionBySessionIdConfigHooksHandler
+    handler: Union[GetV31ToolRouterSessionBySessionIdConfigHooksHandler, GetV31ToolRouterSessionBySessionIdConfigHooksHandler_]
 
 
 class GetV31ToolRouterSessionBySessionIdConfigHooksType_(str, Enum):
@@ -4171,7 +4311,7 @@ class GetV31ToolRouterSessionBySessionIdConfigHooksAppliesTo_3(BaseModel):
     toolkits: Annotated[list[str], Field(min_length=1)] = Field(..., description="Toolkit slugs")
 
 
-class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_(str, Enum):
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_2(str, Enum):
     CONDITION_CHECK = "condition_check"
 
 
@@ -4179,14 +4319,14 @@ class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerAction_(str, Enum):
     BLOCK = "block"
 
 
-class GetV31ToolRouterSessionBySessionIdConfigHooksHandler_(BaseModel):
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandler_2(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_
+    type: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_2
     condition: Annotated[str, Field(min_length=1, max_length=2000)] = Field(..., description='What to block, written as a plain sentence. For example: "Sending email to anyone outside example.org".')
     action: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerAction_
 
 
-class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_2(str, Enum):
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_3(str, Enum):
     PROMPT_INJECTION_CHECK = "prompt_injection_check"
 
 
@@ -4194,12 +4334,32 @@ class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerAction_2(str, Enum):
     BLOCK = "block"
 
 
-class GetV31ToolRouterSessionBySessionIdConfigHooksHandler_2(BaseModel):
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandler_3(BaseModel):
     """Blocks a tool response that tries to manipulate the agent: override its instructions, change its role, or make it take actions the user didn't ask for."""
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_2
+    type: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_3
     action: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerAction_2
+
+
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_4(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandlerFallbackAction_(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class GetV31ToolRouterSessionBySessionIdConfigHooksHandler_4(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerType_4
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: GetV31ToolRouterSessionBySessionIdConfigHooksHandlerFallbackAction_ = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
 
 
 class GetV31ToolRouterSessionBySessionIdConfigHooks_(BaseModel):
@@ -4208,7 +4368,7 @@ class GetV31ToolRouterSessionBySessionIdConfigHooks_(BaseModel):
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[GetV31ToolRouterSessionBySessionIdConfigHooksAppliesTo_2, GetV31ToolRouterSessionBySessionIdConfigHooksAppliesTo_3] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: Union[GetV31ToolRouterSessionBySessionIdConfigHooksHandler_, GetV31ToolRouterSessionBySessionIdConfigHooksHandler_2]
+    handler: Union[GetV31ToolRouterSessionBySessionIdConfigHooksHandler_2, GetV31ToolRouterSessionBySessionIdConfigHooksHandler_3, GetV31ToolRouterSessionBySessionIdConfigHooksHandler_4]
 
 
 class GetV31ToolRouterSessionBySessionIdConfigPreloadTools(str, Enum):
@@ -4398,10 +4558,10 @@ class PatchV31ToolRouterSessionBySessionIdInstant_(BaseModel):
 
 class PatchV31ToolRouterSessionBySessionIdManageConnections(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    enable: Optional[bool] = Field(default=None, description="Whether to enable the connection manager for automatic connection handling. If true, we will provide a tool your agent can use to initiate connections to toolkits if it doesnt exist. If set to false, then you have to manage connections manually.")
-    callback_url: Optional[str] = Field(default=None, description="The URL to redirect to after a user completes authentication for a connected account. This allows you to handle the auth callback in your own application.")
+    enable: Optional[bool] = Field(default=None, description="Whether to enable the connection manager for automatic connection handling. If true, we will provide a tool your agent can use to initiate connections to toolkits if it doesnt exist. If set to false, then you have to manage connections manually. Send null to restore the default (true).")
+    callback_url: Optional[str] = Field(default=None, description="The URL to redirect to after a user completes authentication for a connected account. This allows you to handle the auth callback in your own application. Send null to remove it.")
     enable_wait_for_connections: Optional[bool] = Field(default=None, description="When true, the COMPOSIO_WAIT_FOR_CONNECTIONS tool is available for agents to poll connection status after sharing auth URLs. Default is false (disabled). May not work reliably with GPT models.")
-    enable_connection_removal: Optional[bool] = Field(default=None, description='Enable the "remove" action in COMPOSIO_MANAGE_CONNECTIONS to allow deleting connected accounts. Default true.')
+    enable_connection_removal: Optional[bool] = Field(default=None, description='Enable the "remove" action in COMPOSIO_MANAGE_CONNECTIONS to allow deleting connected accounts. Defaults to true. Send null to restore the default.')
 
 
 class PatchV31ToolRouterSessionBySessionIdToolsValue(BaseModel):
@@ -4534,7 +4694,7 @@ class PatchV31ToolRouterSessionBySessionIdWorkbench(BaseModel):
 class PatchV31ToolRouterSessionBySessionIdMultiAccount(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     enable: Optional[bool] = Field(default=None, description="When true, enables multi-account mode for this session. When not set, falls back to org/project-level configuration.")
-    max_accounts_per_toolkit: Optional[Annotated[int, Field(ge=2, le=10)]] = Field(default=None, description="Maximum number of connected accounts allowed per toolkit. Must be between 2 and 10.")
+    max_accounts_per_toolkit: Optional[Annotated[int, Field(ge=2, le=10)]] = Field(default=None, description="Maximum number of connected accounts allowed per toolkit. Must be between 2 and 10. Send null to restore the default of five.")
     require_explicit_selection: Optional[bool] = Field(default=None, description="When true, the agent must explicitly select which account to use. When false (default), the first/default account is used automatically.")
 
 
@@ -4544,8 +4704,6 @@ class PatchV31ToolRouterSessionBySessionIdProxyExecute(BaseModel):
 
 
 class PatchV31ToolRouterSessionBySessionIdPreload(BaseModel):
-    """Preload configuration. Use an explicit list for frequently used tool slugs, or "all" to dynamically expose every app tool allowed by positive toolkits/tools/tags filters."""
-
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     tools: Optional[Union[list[str], str]] = Field(default=None, description='Explicit tool slugs to preload, or "all" to dynamically expose all current and future app tools allowed by the positive session filters. "all" is capped at 1000 tools and is not supported without a positive allowlist.')
 
@@ -4588,13 +4746,33 @@ class PatchV31ToolRouterSessionBySessionIdHooksHandler(BaseModel):
     action: PatchV31ToolRouterSessionBySessionIdHooksHandlerAction
 
 
+class PatchV31ToolRouterSessionBySessionIdHooksHandlerType_(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PatchV31ToolRouterSessionBySessionIdHooksHandlerFallbackAction(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PatchV31ToolRouterSessionBySessionIdHooksHandler_(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PatchV31ToolRouterSessionBySessionIdHooksHandlerType_
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PatchV31ToolRouterSessionBySessionIdHooksHandlerFallbackAction = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
+
+
 class PatchV31ToolRouterSessionBySessionIdHooks(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     type: PatchV31ToolRouterSessionBySessionIdHooksType
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PatchV31ToolRouterSessionBySessionIdHooksAppliesTo, PatchV31ToolRouterSessionBySessionIdHooksAppliesTo_] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: PatchV31ToolRouterSessionBySessionIdHooksHandler
+    handler: Union[PatchV31ToolRouterSessionBySessionIdHooksHandler, PatchV31ToolRouterSessionBySessionIdHooksHandler_]
 
 
 class PatchV31ToolRouterSessionBySessionIdHooksType_(str, Enum):
@@ -4610,7 +4788,7 @@ class PatchV31ToolRouterSessionBySessionIdHooksAppliesTo_3(BaseModel):
     toolkits: Annotated[list[str], Field(min_length=1)] = Field(..., description="Toolkit slugs")
 
 
-class PatchV31ToolRouterSessionBySessionIdHooksHandlerType_(str, Enum):
+class PatchV31ToolRouterSessionBySessionIdHooksHandlerType_2(str, Enum):
     CONDITION_CHECK = "condition_check"
 
 
@@ -4618,14 +4796,14 @@ class PatchV31ToolRouterSessionBySessionIdHooksHandlerAction_(str, Enum):
     BLOCK = "block"
 
 
-class PatchV31ToolRouterSessionBySessionIdHooksHandler_(BaseModel):
+class PatchV31ToolRouterSessionBySessionIdHooksHandler_2(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PatchV31ToolRouterSessionBySessionIdHooksHandlerType_
+    type: PatchV31ToolRouterSessionBySessionIdHooksHandlerType_2
     condition: Annotated[str, Field(min_length=1, max_length=2000)] = Field(..., description='What to block, written as a plain sentence. For example: "Sending email to anyone outside example.org".')
     action: PatchV31ToolRouterSessionBySessionIdHooksHandlerAction_
 
 
-class PatchV31ToolRouterSessionBySessionIdHooksHandlerType_2(str, Enum):
+class PatchV31ToolRouterSessionBySessionIdHooksHandlerType_3(str, Enum):
     PROMPT_INJECTION_CHECK = "prompt_injection_check"
 
 
@@ -4633,12 +4811,32 @@ class PatchV31ToolRouterSessionBySessionIdHooksHandlerAction_2(str, Enum):
     BLOCK = "block"
 
 
-class PatchV31ToolRouterSessionBySessionIdHooksHandler_2(BaseModel):
+class PatchV31ToolRouterSessionBySessionIdHooksHandler_3(BaseModel):
     """Blocks a tool response that tries to manipulate the agent: override its instructions, change its role, or make it take actions the user didn't ask for."""
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PatchV31ToolRouterSessionBySessionIdHooksHandlerType_2
+    type: PatchV31ToolRouterSessionBySessionIdHooksHandlerType_3
     action: PatchV31ToolRouterSessionBySessionIdHooksHandlerAction_2
+
+
+class PatchV31ToolRouterSessionBySessionIdHooksHandlerType_4(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PatchV31ToolRouterSessionBySessionIdHooksHandlerFallbackAction_(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PatchV31ToolRouterSessionBySessionIdHooksHandler_4(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PatchV31ToolRouterSessionBySessionIdHooksHandlerType_4
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PatchV31ToolRouterSessionBySessionIdHooksHandlerFallbackAction_ = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
 
 
 class PatchV31ToolRouterSessionBySessionIdHooks_(BaseModel):
@@ -4647,7 +4845,7 @@ class PatchV31ToolRouterSessionBySessionIdHooks_(BaseModel):
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PatchV31ToolRouterSessionBySessionIdHooksAppliesTo_2, PatchV31ToolRouterSessionBySessionIdHooksAppliesTo_3] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: Union[PatchV31ToolRouterSessionBySessionIdHooksHandler_, PatchV31ToolRouterSessionBySessionIdHooksHandler_2]
+    handler: Union[PatchV31ToolRouterSessionBySessionIdHooksHandler_2, PatchV31ToolRouterSessionBySessionIdHooksHandler_3, PatchV31ToolRouterSessionBySessionIdHooksHandler_4]
 
 
 class PatchV31ToolRouterSessionBySessionIdExperimentalPermissionsDefault(str, Enum):
@@ -4666,16 +4864,12 @@ class PatchV31ToolRouterSessionBySessionIdExperimentalPermissionsOverridesValue(
 
 
 class PatchV31ToolRouterSessionBySessionIdExperimentalPermissions(BaseModel):
-    """Per-tool elicitation permission config. Replaces the stored block when provided."""
-
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     default: PatchV31ToolRouterSessionBySessionIdExperimentalPermissionsDefault = Field(..., description="Default elicitation behavior when no override matches. `allow_all` runs every tool without prompting; `ask_every_call` prompts on each invocation; `ask_once_per_session` prompts once and remembers the answer for the rest of the session.")
     overrides: Optional[dict[str, PatchV31ToolRouterSessionBySessionIdExperimentalPermissionsOverridesValue]] = Field(default=None, description='Per-tool overrides keyed by `${toolSlug}:${connectedAccountId ?? "__none__"}`, plus account-wide overrides keyed by `*:${connectedAccountId ?? "__none__"}`. Exact tool overrides take precedence over account-wide overrides. `always_allow` skips the prompt and runs the tool; `always_deny` blocks the tool; `ask_once` prompts once per session (allow/deny) and remembers; `ask_always` prompts on every call with allow-once/allow-session/deny, ignoring any cached session allow. Overrides take precedence over `default`.')
 
 
 class PatchV31ToolRouterSessionBySessionIdExperimentalSubmitFeedback(BaseModel):
-    """Exposes the COMPOSIO_SUBMIT_FEEDBACK helper tool in this session so the agent can report tool executions with empty, incorrect, or failed results. Replaces the stored block when provided; `enable` is required when the block is sent."""
-
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     enable: bool = Field(..., description="Set to true to expose the COMPOSIO_SUBMIT_FEEDBACK helper tool in this session, false to hide it.")
 
@@ -4689,11 +4883,11 @@ class PatchV31ToolRouterSessionBySessionIdExperimentalNoElicitationSupportFallba
 
 class PatchV31ToolRouterSessionBySessionIdExperimental_(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    permissions: Optional[PatchV31ToolRouterSessionBySessionIdExperimentalPermissions] = Field(default=None, description="Per-tool elicitation permission config. Replaces the stored block when provided.")
-    link_url_overwrite: Optional[str] = Field(default=None, description="Experimental base URL override for connection link redirects created from this tool-router session. When set, link creation returns `${link_url_overwrite}/link/{link_token}` instead of the default Composio Connect base URL. Use only when your integration needs links to open through a custom Connect host.")
-    fast_mode: Optional[bool] = Field(default=None, description="Fast mode reduces search latency. It is experimental, so tool search quality may be affected.")
-    disable_plan_search: Optional[bool] = Field(default=None, description="Set to true to stop tool search from returning cached plans (recommended_plan_steps, known_pitfalls, reference_workbench_snippets) in this session, false to return them again. Unlike fast_mode, tool search quality is unaffected.")
-    submit_feedback: Optional[PatchV31ToolRouterSessionBySessionIdExperimentalSubmitFeedback] = Field(default=None, description="Exposes the COMPOSIO_SUBMIT_FEEDBACK helper tool in this session so the agent can report tool executions with empty, incorrect, or failed results. Replaces the stored block when provided; `enable` is required when the block is sent.")
+    permissions: Optional[PatchV31ToolRouterSessionBySessionIdExperimentalPermissions] = Field(default=None, description="Per-tool elicitation permission config. Replaces the stored block when provided. Send null to remove it.")
+    link_url_overwrite: Optional[str] = Field(default=None, description="Experimental base URL override for connection link redirects created from this tool-router session. When set, link creation returns `${link_url_overwrite}/link/{link_token}` instead of the default Composio Connect base URL. Use only when your integration needs links to open through a custom Connect host. Send null to remove it.")
+    fast_mode: Optional[bool] = Field(default=None, description="Fast mode reduces search latency. It is experimental, so tool search quality may be affected. Send null to remove the override.")
+    disable_plan_search: Optional[bool] = Field(default=None, description="Set to true to stop tool search from returning cached plans (recommended_plan_steps, known_pitfalls, reference_workbench_snippets) in this session, false to return them again, or null to remove the override. Unlike fast_mode, tool search quality is unaffected.")
+    submit_feedback: Optional[PatchV31ToolRouterSessionBySessionIdExperimentalSubmitFeedback] = Field(default=None, description="Exposes the COMPOSIO_SUBMIT_FEEDBACK helper tool in this session so the agent can report tool executions with empty, incorrect, or failed results. Replaces the stored block when provided; `enable` is required when the block is sent. Send null to remove the block.")
     no_elicitation_support_fallback: Optional[PatchV31ToolRouterSessionBySessionIdExperimentalNoElicitationSupportFallback_] = Field(default=None, description="What session MCP does with a tool call that needs approval when the MCP client can't ask the user. deny (default) rejects the call; allow runs it without approval.")
     session_config_id: Optional[str] = Field(default=None, description="Apply the latest active Session config from this project to this Session. Replaces toolkit, tool, and tag access; preserves other settings. Cannot be combined with inline toolkits, tools, or tags. Later config edits do not update this Session automatically.")
 
@@ -4715,6 +4909,7 @@ class PatchV31ToolRouterSessionBySessionIdBody(BaseModel):
     execute: Optional[PatchV31ToolRouterSessionBySessionIdExecute] = None
     hooks: Optional[Annotated[list[Union[PatchV31ToolRouterSessionBySessionIdHooks, PatchV31ToolRouterSessionBySessionIdHooks_]], Field(max_length=20)]] = Field(default=None, description="Hooks that run on this session's tool calls. A hook can block a call before it runs, or block its result before the agent sees it.")
     experimental: Optional[PatchV31ToolRouterSessionBySessionIdExperimental_] = None
+    expected_config_version: Optional[Annotated[int, Field(ge=1)]] = Field(default=None, description="Apply the patch only if the session's current config_version equals this value. If the session changed since you read it, the request fails with 409 and nothing is written. Re-fetch the session and retry. Omit to apply the patch to the latest config.")
 
 
 class PatchV31ToolRouterSessionBySessionIdPath(BaseModel):
@@ -4950,13 +5145,33 @@ class PatchV31ToolRouterSessionBySessionIdConfigHooksHandler(BaseModel):
     action: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerAction
 
 
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerFallbackAction(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerFallbackAction = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
+
+
 class PatchV31ToolRouterSessionBySessionIdConfigHooks(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     type: PatchV31ToolRouterSessionBySessionIdConfigHooksType
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PatchV31ToolRouterSessionBySessionIdConfigHooksAppliesTo, PatchV31ToolRouterSessionBySessionIdConfigHooksAppliesTo_] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: PatchV31ToolRouterSessionBySessionIdConfigHooksHandler
+    handler: Union[PatchV31ToolRouterSessionBySessionIdConfigHooksHandler, PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_]
 
 
 class PatchV31ToolRouterSessionBySessionIdConfigHooksType_(str, Enum):
@@ -4972,7 +5187,7 @@ class PatchV31ToolRouterSessionBySessionIdConfigHooksAppliesTo_3(BaseModel):
     toolkits: Annotated[list[str], Field(min_length=1)] = Field(..., description="Toolkit slugs")
 
 
-class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_(str, Enum):
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_2(str, Enum):
     CONDITION_CHECK = "condition_check"
 
 
@@ -4980,14 +5195,14 @@ class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerAction_(str, Enum):
     BLOCK = "block"
 
 
-class PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_(BaseModel):
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_2(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_
+    type: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_2
     condition: Annotated[str, Field(min_length=1, max_length=2000)] = Field(..., description='What to block, written as a plain sentence. For example: "Sending email to anyone outside example.org".')
     action: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerAction_
 
 
-class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_2(str, Enum):
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_3(str, Enum):
     PROMPT_INJECTION_CHECK = "prompt_injection_check"
 
 
@@ -4995,12 +5210,32 @@ class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerAction_2(str, Enum):
     BLOCK = "block"
 
 
-class PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_2(BaseModel):
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_3(BaseModel):
     """Blocks a tool response that tries to manipulate the agent: override its instructions, change its role, or make it take actions the user didn't ask for."""
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_2
+    type: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_3
     action: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerAction_2
+
+
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_4(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerFallbackAction_(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_4(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerType_4
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PatchV31ToolRouterSessionBySessionIdConfigHooksHandlerFallbackAction_ = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
 
 
 class PatchV31ToolRouterSessionBySessionIdConfigHooks_(BaseModel):
@@ -5009,7 +5244,7 @@ class PatchV31ToolRouterSessionBySessionIdConfigHooks_(BaseModel):
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PatchV31ToolRouterSessionBySessionIdConfigHooksAppliesTo_2, PatchV31ToolRouterSessionBySessionIdConfigHooksAppliesTo_3] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: Union[PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_, PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_2]
+    handler: Union[PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_2, PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_3, PatchV31ToolRouterSessionBySessionIdConfigHooksHandler_4]
 
 
 class PatchV31ToolRouterSessionBySessionIdConfigPreloadTools(str, Enum):
@@ -5416,13 +5651,33 @@ class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler(BaseModel):
     action: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerAction
 
 
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerFallbackAction(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerFallbackAction = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
+
+
 class PostV31ToolRouterSessionBySessionIdAttachConfigHooks(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     type: PostV31ToolRouterSessionBySessionIdAttachConfigHooksType
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PostV31ToolRouterSessionBySessionIdAttachConfigHooksAppliesTo, PostV31ToolRouterSessionBySessionIdAttachConfigHooksAppliesTo_] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler
+    handler: Union[PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler, PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_]
 
 
 class PostV31ToolRouterSessionBySessionIdAttachConfigHooksType_(str, Enum):
@@ -5438,7 +5693,7 @@ class PostV31ToolRouterSessionBySessionIdAttachConfigHooksAppliesTo_3(BaseModel)
     toolkits: Annotated[list[str], Field(min_length=1)] = Field(..., description="Toolkit slugs")
 
 
-class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_(str, Enum):
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_2(str, Enum):
     CONDITION_CHECK = "condition_check"
 
 
@@ -5446,14 +5701,14 @@ class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerAction_(str, En
     BLOCK = "block"
 
 
-class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_(BaseModel):
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_2(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_
+    type: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_2
     condition: Annotated[str, Field(min_length=1, max_length=2000)] = Field(..., description='What to block, written as a plain sentence. For example: "Sending email to anyone outside example.org".')
     action: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerAction_
 
 
-class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_2(str, Enum):
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_3(str, Enum):
     PROMPT_INJECTION_CHECK = "prompt_injection_check"
 
 
@@ -5461,12 +5716,32 @@ class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerAction_2(str, E
     BLOCK = "block"
 
 
-class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_2(BaseModel):
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_3(BaseModel):
     """Blocks a tool response that tries to manipulate the agent: override its instructions, change its role, or make it take actions the user didn't ask for."""
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    type: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_2
+    type: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_3
     action: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerAction_2
+
+
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_4(str, Enum):
+    WEBHOOK = "webhook"
+
+
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerFallbackAction_(str, Enum):
+    """What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read."""
+
+    BLOCK = "block"
+    CONTINUE = "continue"
+
+
+class PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_4(BaseModel):
+    """Experimental. Sends the call to the project's session webhook URL and waits for your endpoint to answer. The answer can let the call run, block it, or change it."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    type: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerType_4
+    timeout_ms: Optional[Annotated[int, Field(ge=100, le=5000)]] = Field(default=None, description="How long to wait for your endpoint to answer, in milliseconds. Defaults to 3000.")
+    fallback_action: PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandlerFallbackAction_ = Field(..., description="What happens to the call when your endpoint times out, can't be reached, or sends an answer that can't be read.")
 
 
 class PostV31ToolRouterSessionBySessionIdAttachConfigHooks_(BaseModel):
@@ -5475,7 +5750,7 @@ class PostV31ToolRouterSessionBySessionIdAttachConfigHooks_(BaseModel):
     id: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,64}$")] = Field(..., description="Unique within the session. Shows up in results and logs.")
     name: Optional[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=None, description="A readable name. The agent sees it when this hook blocks a call.")
     applies_to: Union[PostV31ToolRouterSessionBySessionIdAttachConfigHooksAppliesTo_2, PostV31ToolRouterSessionBySessionIdAttachConfigHooksAppliesTo_3] = Field(..., description='Which tools the hook covers: "all" for all of them, or only the listed toolkits.')
-    handler: Union[PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_, PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_2]
+    handler: Union[PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_2, PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_3, PostV31ToolRouterSessionBySessionIdAttachConfigHooksHandler_4]
 
 
 class PostV31ToolRouterSessionBySessionIdAttachConfigPreloadTools(str, Enum):
@@ -5888,7 +6163,7 @@ class PostV31ToolRouterSessionBySessionIdExecuteBody(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     tool_slug: Annotated[str, Field(min_length=1)] = Field(..., description="The unique slug identifier of the tool to execute. Supports both meta tools and app tools exposed by the session.")
     arguments: Optional[dict[str, Any]] = Field(default="[object Object]", description="The arguments required by the tool")
-    account: Optional[str] = Field(default=None, description='Account identifier to specify which connected account to use for direct tool execution. Use the account ID (e.g. "coup_hurricane_dal_analytical") or an alias. When omitted with a single account, the default is used. When omitted with multiple accounts, an error lists available accounts. Meta/helper tools either ignore this top-level field or define their own account-selection fields, for example COMPOSIO_MULTI_EXECUTE_TOOL.tools[].account.')
+    account: Optional[str] = Field(default=None, description='Account identifier to specify which connected account to use for direct tool execution. Use the account ID (e.g. "coup_hurricane_dal_analytical") or an alias. When omitted with a single account, the default is used. When omitted with multiple accounts, an error lists available accounts. Pass `instant_account` to run the tool on the Composio instant account for its toolkit, even when the user has connected the toolkit themselves and whether or not multi-account is enabled; the request fails rather than falling back to another credential. Meta/helper tools either ignore this top-level field or define their own account-selection fields, for example COMPOSIO_MULTI_EXECUTE_TOOL.tools[].account.')
     enable_auto_workbench_offload: Optional[bool] = Field(default=None, description="When true, direct non-meta tool execution may return a workbench offload preview if the response exceeds the configured threshold and the session workbench is enabled. When omitted or false, direct tool execution returns the normal inline response. Meta/helper tools are unaffected, and COMPOSIO_MULTI_EXECUTE_TOOL uses session.workbench configuration for its own batch-level offload behavior.")
     input_responses: Optional[dict[str, UserInputResponse]] = Field(default=None, description="The user's answers to an `input_required` response, keyed by the ids in its `input_requests`. Send them by repeating the same call (same tool and arguments) with this field added, along with the response's `request_state` if present. An approved call runs; a denied or declined one returns `failed`.")
     request_state: Optional[str] = Field(default=None, description="The `request_state` from the `input_required` response, sent back unchanged with `input_responses`.")
@@ -6561,10 +6836,18 @@ class PostV31CliCreateSessionScope(str, Enum):
     USER = "user"
 
 
+class PostV31CliCreateSessionCodeChallengeMethod(str, Enum):
+    """Method used to derive code_challenge from the verifier. Only S256 is supported. Send together with code_challenge."""
+
+    S256 = "S256"
+
+
 class PostV31CliCreateSessionBody(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     scope: Optional[PostV31CliCreateSessionScope] = Field(default=None, description="Key scope. 'project' (default) returns a project-level API key; 'user' returns a user-level API key valid across projects.")
     source: Optional[str] = Field(default=None, description="Free-form string describing the source, e.g. 'Johns MacBook (darwin, v1.2.3)'")
+    code_challenge: Optional[Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{43}$")]] = Field(default=None, description="PKCE-style S256 challenge: the base64url encoding, without padding, of the SHA-256 digest of a random verifier the client keeps. Send together with code_challenge_method.")
+    code_challenge_method: Optional[PostV31CliCreateSessionCodeChallengeMethod] = Field(default=None, description="Method used to derive code_challenge from the verifier. Only S256 is supported. Send together with code_challenge.")
 
 
 class PostV31CliCreateSessionStatus(str, Enum):
@@ -6581,6 +6864,12 @@ class PostV31CliCreateSessionScope_(str, Enum):
     USER = "user"
 
 
+class PostV31CliCreateSessionCodeChallengeMethod_(str, Enum):
+    """Present only when the session stored the code_challenge sent with this request, and every lookup of the session by ID then requires its verifier. A client that sent a challenge should not continue the login without it."""
+
+    S256 = "S256"
+
+
 class PostV31CliCreateSessionResponse(BaseModel):
     """CLI session created successfully with a unique ID and temporary display code"""
 
@@ -6590,6 +6879,7 @@ class PostV31CliCreateSessionResponse(BaseModel):
     expires_at: str = Field(..., alias="expiresAt", description="The ISO timestamp when the session expires")
     status: PostV31CliCreateSessionStatus = Field(..., description="The current status of the session")
     scope: PostV31CliCreateSessionScope_ = Field(..., description="The key scope for this session")
+    code_challenge_method: Optional[PostV31CliCreateSessionCodeChallengeMethod_] = Field(default=None, description="Present only when the session stored the code_challenge sent with this request, and every lookup of the session by ID then requires its verifier. A client that sent a challenge should not continue the login without it.")
 
 
 class PostV31CliCodactFailuresFailureType(str, Enum):
@@ -6633,6 +6923,11 @@ class PostV31CliCodactFailuresResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     tracked: bool = Field(..., description="Whether the codact failure row was accepted for storage.")
     id: str = Field(..., description="Unique identifier for the stored failure row.")
+
+
+class GetV31CliGetSessionHeaders(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    x_cli_session_secret: Optional[str] = Field(default=None, alias="x-cli-session-secret", description="The code_verifier whose S256 hash is the session's code_challenge. Required on every UUID lookup of a session created with a code_challenge; omit it for a session created without one.")
 
 
 class GetV31CliGetSessionQuery(BaseModel):
@@ -22913,7 +23208,6 @@ class PostV31OrgOwnerProjectNewConfig(BaseModel):
     is_2fa_enabled: Optional[bool] = Field(default=None, alias="is_2FA_enabled")
     logo_url: Optional[str] = Field(default=None, description="URL of the logo shown to end users on the hosted Connect Link page. Use a publicly reachable https image URL. The Composio logo is shown when omitted.")
     display_name: Optional[Annotated[str, Field(max_length=75)]] = Field(default=None, description="App name shown to end users on the hosted Connect Link page, up to 75 characters. The page shows Composio when omitted.")
-    mask_secret_keys_in_connected_account: Optional[bool] = None
     log_visibility_setting: Optional[PostV31OrgOwnerProjectNewConfigLogVisibilitySetting] = None
     is_composio_link_enabled_for_managed_auth: Optional[bool] = Field(default=None, description="Whether to enable composio link for managed authentication. This key will be deprecated in the future. Please don't use this key.")
     signed_url_file_expiry_in_seconds: Optional[Annotated[Union[int, float], Field(ge=1, le=86400)]] = None
@@ -23688,6 +23982,24 @@ class GetV31ToolkitsBySlugType(str, Enum):
     CUSTOM = "custom"
 
 
+class GetV31ToolkitsBySlugToolkitType(str, Enum):
+    """How the toolkit is implemented: "api" for an API integration, "mcp" for an MCP server"""
+
+    API = "api"
+    MCP = "mcp"
+
+
+class GetV31ToolkitsBySlugInstantSupported(Enum):
+    TRUE = True
+
+
+class GetV31ToolkitsBySlugInstant(BaseModel):
+    """Present when the latest version of this toolkit supports Instant accounts. See the tools endpoint for support on individual tools."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    supported: GetV31ToolkitsBySlugInstantSupported
+
+
 class GetV31ToolkitsBySlugAccess(str, Enum):
     """Custom toolkits only. "all": every user in the project can use it. "user": only the user it was created for can."""
 
@@ -23839,6 +24151,7 @@ class GetV31ToolkitsBySlugAuthConfigDetails(BaseModel):
     proxy: Optional[GetV31ToolkitsBySlugAuthConfigDetailsProxy] = Field(default=None, description="Configuration for proxying authentication requests to external services")
     name: str = Field(..., description="Display name for this authentication method")
     auth_hint_url: Optional[str] = Field(default=None, description="URL to a page where users can obtain or configure credentials for this authentication method")
+    is_connection_revoke_supported: bool = Field(..., description="Whether a connection made with this authentication method can be revoked at the provider")
     deprecated_auth_provider_details: Optional[GetV31ToolkitsBySlugAuthConfigDetailsDeprecatedAuthProviderDetails] = Field(default=None, description="Authentication URL fields for OAuth 2.0 and OAuth 1.0. We don't recommend using this field for authentication and might break post Aug 31 2025.", deprecated=True)
 
 
@@ -23878,6 +24191,8 @@ class GetV31ToolkitsBySlugResponse(BaseModel):
     slug: str = Field(..., description="URL-friendly unique identifier for the toolkit")
     name: str = Field(..., description="Human-readable name of the toolkit")
     type: GetV31ToolkitsBySlugType = Field(..., description='Toolkit provenance: "native" for Composio-managed toolkits, "custom" for a project-registered custom (MCP) toolkit')
+    toolkit_type: GetV31ToolkitsBySlugToolkitType = Field(..., description='How the toolkit is implemented: "api" for an API integration, "mcp" for an MCP server')
+    instant: Optional[GetV31ToolkitsBySlugInstant] = Field(default=None, description="Present when the latest version of this toolkit supports Instant accounts. See the tools endpoint for support on individual tools.")
     enabled: bool = Field(..., description="Indicates if this toolkit is currently enabled and available for use")
     access: Optional[GetV31ToolkitsBySlugAccess] = Field(default=None, description='Custom toolkits only. "all": every user in the project can use it. "user": only the user it was created for can.')
     composio_managed_auth_schemes: Optional[list[str]] = Field(default=None, description="List of authentication methods that Composio manages for this toolkit")
@@ -23885,6 +24200,7 @@ class GetV31ToolkitsBySlugResponse(BaseModel):
     is_local_toolkit: bool = Field(..., description="DEPRECATED: This field is no longer meaningful and will always return false. It was previously used to indicate if a toolkit is specific to the current project.", deprecated=True)
     auth_config_details: Optional[list[GetV31ToolkitsBySlugAuthConfigDetails]] = Field(default=None, description="Complete authentication configuration details for each supported auth method")
     auth_guide_url: Optional[str] = Field(default=None, description="URL to a guide page with authentication setup instructions for this toolkit")
+    docs_url: Optional[str] = Field(default=None, description="The provider's own documentation URL for this toolkit, or null when it has none")
     base_url: Optional[str] = Field(default=None, description="If evaluation of base URL needs some connection info (like shopify), please create the connection and get the base URL from there")
     meta: GetV31ToolkitsBySlugMeta = Field(..., description="Comprehensive metadata for the toolkit including dates, descriptions, and statistics")
     get_current_user_endpoint: Optional[str] = Field(default=None, description="Endpoint to get the current user")

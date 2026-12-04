@@ -298,13 +298,15 @@ def test_an_application_of_the_catalogue_lists_the_ui_plugins_it_is_drawn_with()
     apps = {i: a for i, a in load_agents().items() if i in WITH_INTERFACE}
     assert apps
     for identity, agent in apps.items():
-        # A header UI is the agent's own addition (its agent's title bar), not its kind's;
+        # A header UI is the agent's own addition (its agent's title bar), not its kind's, whether
+        # its agent sets it (`header`) or it reads it itself (the Marketer's X budget, placed there);
         # so is a page UI, which hands its agent a set of frontend tools (a deck, a sheet in the page),
         # and the Composer's button, which a demo adds to show how it is built.
         drawn = [
             c.model_dump(exclude_none=True)
             for c in agent.ui
             if ui.UI_CATALOGUE[c.plugin].header is None
+            and [p.value for p in ui.UI_CATALOGUE[c.plugin].placements[:1]] != ["header"]
             and not ui.hands_frontend_tools(c.plugin)
             and c.plugin != "composer-portal"
             # The notebook in the page is a page UI too: it binds the notebook tool sets to its tab.
@@ -434,14 +436,14 @@ def test_each_seed_agent_has_ui_in_the_chat_and_an_a2ui_message(agent_id):
 
 
 SEED_AGENTS_WITH_COMPOSER = {
-    "marketer": "marketer-anonymous-shared",
-    "shopper": "shopper-anonymous-shared",
-    "accountant": "accountant-anonymous-shared",
-    "traveller": "traveller-anonymous-shared",
-    "terra": "terra-anonymous-shared",
-    "steward-aws": "aws-steward-anonymous-shared",
-    "data-analyst": "data-analyst-anonymous-shared",
-    "functional-analyst": "functional-analyst-anonymous-shared",
+    "marketer": "marketer-demo",
+    "shopper": "shopper-demo",
+    "accountant": "accountant-demo",
+    "traveller": "traveller-demo",
+    "terra": "terra-demo",
+    "steward-aws": "clouder-demo",
+    "data-analyst": "data-analyst-demo",
+    "functional-analyst": "functional-analyst-demo",
 }
 
 

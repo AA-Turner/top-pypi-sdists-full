@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from inspect import BoundArguments
 from typing import Callable, List, Optional, Set, TextIO, Tuple, Type
 
-from crosshair.condition_parser import condition_parser
 from crosshair.core import (
     ExceptionFilter,
     LazyCreationRepr,
@@ -18,7 +17,6 @@ from crosshair.fnutil import FunctionInfo
 from crosshair.options import AnalysisOptions
 from crosshair.statespace import RootNode, StateSpace, context_statespace
 from crosshair.tracers import (
-    COMPOSITE_TRACER,
     CoverageResult,
     CoverageTracingModule,
     NoTracing,
@@ -64,7 +62,6 @@ def path_cover(
         fn = fn.__wrapped__  # type: ignore
     search_root = RootNode()
 
-    paths: List[PathSummary] = []
     coverage: CoverageTracingModule = CoverageTracingModule(fn)
 
     def run_path(args: BoundArguments):
@@ -81,7 +78,7 @@ def path_cover(
         ret,
         exc: Optional[BaseException],
         exc_stack: Optional[traceback.StackSummary],
-    ) -> bool:
+    ) -> Optional[PathSummary]:
         with ExceptionFilter() as efilter:
             space.detach_path()
 
@@ -95,46 +92,34 @@ def path_cover(
 
             cov = coverage.get_results(fn)
             debug("Realized args:", formatted_pre_args)
+            exc_message = None
             if exc is not None:
                 debug("user-level exception found", type(exc), exc, ch_stack(exc_stack))
                 exc_message = realize(str(exc)) if len(exc.args) > 0 else None
-                paths.append(
-                    PathSummary(
-                        pre_args,
-                        formatted_pre_args,
-                        ret,
-                        type(exc),
-                        exc_message,
-                        post_args,
-                        cov,
-                        references,
-                    )
-                )
             else:
                 debug("Realized return:", ret)
-                paths.append(
-                    PathSummary(
-                        pre_args,
-                        formatted_pre_args,
-                        ret,
-                        None,
-                        None,
-                        post_args,
-                        cov,
-                        references,
-                    )
-                )
-            return False
+            return PathSummary(
+                pre_args,
+                formatted_pre_args,
+                ret,
+                None if exc is None else type(exc),
+                exc_message,
+                post_args,
+                cov,
+                references,
+            )
         debug("Skipping path (failed to realize values)", efilter.user_exc)
-        return False
+        return None
 
-    explore_paths(
-        run_path,
-        sig,
-        options,
-        search_root,
-        on_path_complete,
-        on_nondeterminism=on_nondeterminism,
+    paths: List[PathSummary] = list(
+        explore_paths(
+            run_path,
+            sig,
+            options,
+            search_root,
+            on_path_complete,
+            on_nondeterminism=on_nondeterminism,
+        )
     )
 
     opcodes_found: Set[int] = set()

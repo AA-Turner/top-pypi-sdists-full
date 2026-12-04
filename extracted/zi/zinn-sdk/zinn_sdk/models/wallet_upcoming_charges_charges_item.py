@@ -19,10 +19,13 @@ class WalletUpcomingChargesChargesItem:
         kind (WalletUpcomingChargesChargesItemKind):
         balance (WalletUpcomingChargesChargesItemBalance):
         subject (str): The plan name or phone number the charge is for.
-        amount_minor (int):
+        amount_minor (int): What the charge takes. A plan renewal is its charge's GROSS (net + tax, overages and open
+            debt, priced as the renewal itself prices it).
         currency (str):
         due_at (datetime.datetime):
-        estimate (bool): List price before tax and coupons, not the exact debit.
+        estimate (bool): The amount can still move: usage measured so far is part of it, or the renewal could not be
+            priced and this is its captured price before tax.
+        tax_minor (int): The tax included in amount_minor (0 when none applies).
         card_fallback (bool): When the balance is short the rest is charged to a saved card.
     """
 
@@ -33,6 +36,7 @@ class WalletUpcomingChargesChargesItem:
     currency: str
     due_at: datetime.datetime
     estimate: bool
+    tax_minor: int
     card_fallback: bool
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +54,8 @@ class WalletUpcomingChargesChargesItem:
 
         estimate = self.estimate
 
+        tax_minor = self.tax_minor
+
         card_fallback = self.card_fallback
 
         field_dict: dict[str, Any] = {}
@@ -63,6 +69,7 @@ class WalletUpcomingChargesChargesItem:
                 "currency": currency,
                 "due_at": due_at,
                 "estimate": estimate,
+                "tax_minor": tax_minor,
                 "card_fallback": card_fallback,
             }
         )
@@ -86,6 +93,8 @@ class WalletUpcomingChargesChargesItem:
 
         estimate = d.pop("estimate")
 
+        tax_minor = d.pop("tax_minor")
+
         card_fallback = d.pop("card_fallback")
 
         wallet_upcoming_charges_charges_item = cls(
@@ -96,6 +105,7 @@ class WalletUpcomingChargesChargesItem:
             currency=currency,
             due_at=due_at,
             estimate=estimate,
+            tax_minor=tax_minor,
             card_fallback=card_fallback,
         )
 

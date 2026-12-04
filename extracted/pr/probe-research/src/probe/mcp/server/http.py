@@ -9,8 +9,7 @@ from typing import Any
 
 import anyio
 import anyio.to_thread
-from mcp.server.fastmcp import FastMCP
-from mcp.server.transport_security import TransportSecuritySettings
+from ...foundation.mcp_sdk.mcp_sdk import BaseServer, TransportSecuritySettings
 from ...foundation.compat.compat import StrEnum
 from ...foundation.request_identity.request_identity import (
     CLIENT_KIND_HEADER,
@@ -29,6 +28,9 @@ from probe.mcp.server.auth import (
 )
 from probe.mcp.server.pool import _client_headers_var, _env, _token_var
 from probe.mcp.server.server import create_server
+
+#: The old `probe.mcp.server.FastMCP`, which its door still serves: the SDK's server class (`MCPServer` on mcp 2.x).
+FastMCP = BaseServer
 
 
 async def _send_json(
@@ -277,8 +279,8 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
     return app
 
 
-def http_app(mcp: FastMCP | None = None, *, path: str = "/mcp") -> Any:
-    """The hosted ASGI app: FastMCP streamable-HTTP mounted at ``path``, wrapped with
+def http_app(mcp: Any = None, *, path: str = "/mcp") -> Any:
+    """The hosted ASGI app: the MCP server's streamable-HTTP mounted at ``path``, wrapped with
     per-request auth + a health endpoint.
 
     DNS-rebinding protection (which rejects a non-localhost Host header) is OFF by
@@ -299,19 +301,18 @@ def http_app(mcp: FastMCP | None = None, *, path: str = "/mcp") -> Any:
             allowed_origins=["*"],
         )
         mcp = create_server(transport_security=security)
-    mcp.settings.streamable_http_path = path
     # Response accounting depends on this. Stateless mode starts the MCP server task
     # from INSIDE each request task, so the worker thread's context copy still points
     # at that request's accounting holder. Stateful mode starts it once per SESSION at
     # initialize, so note_tool would forever mutate the first request's holder, every
     # later call would emit nothing, and no test would fail. One flag away from a
     # silent total loss of the metric, so assert it rather than remember it.
-    if not mcp.settings.stateless_http:
+    if not mcp.http.is_stateless:
         raise RuntimeError(
             "hosted MCP must run stateless_http=True: response accounting binds its "
             "per-request holder through the request task's context"
         )
-    return with_auth_and_health(mcp.streamable_http_app(), mcp_path=path)
+    return with_auth_and_health(mcp.make_http_app(path), mcp_path=path)
 
 
 def main_http() -> None:

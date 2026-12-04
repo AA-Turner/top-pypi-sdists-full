@@ -27,8 +27,9 @@ class SiteFtpUserList:
                 `public_key`: our own servers, which are key-only — `createSiteFtpUser` takes a `public_key` and refuses a
                 password. `ssh`: our own servers on a plan that includes SSH, whose SSH keys already carry SFTP, so there is
                 nothing to create here and `can_create` is false.
-            host (str): The server an SFTP client connects to, on our own servers. Empty on a vendor package, whose FTP host
-                is the vendor's to publish. Example: worker-1.example.net.
+            host (str): The server an SFTP client connects to, on our own servers: the site's own hostname where one is in
+                force and confirmed by public DNS for the server the site is on, otherwise the server's address. Empty on a
+                vendor package, whose FTP host is the vendor's to publish. Example: worker-1.example.net.
             port (int | None): The port on `host`; null when `host` is empty. Example: 22.
             limit (VendorAllowance): The **effective** ceiling on one site service, after the vendor package's allowance and
                 the quantity the customer actually bought have been reconciled: the lower of the two, with either side being

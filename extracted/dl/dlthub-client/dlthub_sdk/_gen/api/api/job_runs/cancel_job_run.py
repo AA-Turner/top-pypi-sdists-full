@@ -91,7 +91,9 @@ def sync_detailed(
     """CancelJobRun
 
     Requests cancellation of a run. The run moves to `cancelling` and then to `cancelled` once
-    stopped. A run that is already finished or cancelling answers 400.
+    stopped. A run that is already finished or cancelling answers 400. An active external run
+    (one with an `external_id`) answers 409 with `externally_controlled`: its external runner
+    cancels it.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -127,7 +129,9 @@ def sync(
     """CancelJobRun
 
     Requests cancellation of a run. The run moves to `cancelling` and then to `cancelled` once
-    stopped. A run that is already finished or cancelling answers 400.
+    stopped. A run that is already finished or cancelling answers 400. An active external run
+    (one with an `external_id`) answers 409 with `externally_controlled`: its external runner
+    cancels it.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -158,7 +162,9 @@ async def asyncio_detailed(
     """CancelJobRun
 
     Requests cancellation of a run. The run moves to `cancelling` and then to `cancelled` once
-    stopped. A run that is already finished or cancelling answers 400.
+    stopped. A run that is already finished or cancelling answers 400. An active external run
+    (one with an `external_id`) answers 409 with `externally_controlled`: its external runner
+    cancels it.
 
     Requires the developer role (or higher) in the workspace.
 
@@ -192,7 +198,9 @@ async def asyncio(
     """CancelJobRun
 
     Requests cancellation of a run. The run moves to `cancelling` and then to `cancelled` once
-    stopped. A run that is already finished or cancelling answers 400.
+    stopped. A run that is already finished or cancelling answers 400. An active external run
+    (one with an `external_id`) answers 409 with `externally_controlled`: its external runner
+    cancels it.
 
     Requires the developer role (or higher) in the workspace.
 

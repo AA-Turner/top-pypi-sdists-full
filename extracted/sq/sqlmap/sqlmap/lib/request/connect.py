@@ -367,7 +367,7 @@ class Connect(object):
         threadData = getCurrentThreadData()
         with kb.locks.request:
             kb.requestCounter += 1
-            threadData.lastRequestUID = kb.requestCounter
+            threadData.lastRequestUID = requestUID = kb.requestCounter
 
             if conf.proxyFreq:
                 if kb.requestCounter % conf.proxyFreq == 0:
@@ -425,8 +425,18 @@ class Connect(object):
                         raise SqlmapValueException(errMsg)
 
                 with openFile(conf.liveCookies) as f:
-                    cookie = f.read().strip()
-                cookie = re.sub(r"(?i)\ACookie:\s*", "", cookie)
+                    live = re.sub(r"(?i)\ACookie:\s*", "", f.read().strip())
+
+                # Note: (live) values are taken, except for the cookie(s) currently carrying the payload (i.e. differing from the original value)
+                delimiter = conf.cookieDel or DEFAULT_COOKIE_DELIMITER
+                original = conf.paramDict.get(PLACE.COOKIE) or {}
+                for part in (cookie or "").split(delimiter):
+                    name, _, value = part.strip().partition('=')
+                    if name in original and value != original[name]:
+                        regex = r"(\A|(?<=[%s\s]))%s=[^%s]*" % (re.escape(delimiter), re.escape(name), re.escape(delimiter))
+                        live = re.sub(regex, lambda match: "%s=%s" % (name, value), live) if re.search(regex, live) else "%s%s %s=%s" % (live, delimiter, name, value)
+
+                cookie = live
 
         if multipart:
             post = multipart
@@ -500,7 +510,7 @@ class Connect(object):
                     get = conf.parameters[PLACE.GET]
 
                     if not conf.skipUrlEncode:
-                        get = urlencode(get, limit=True)
+                        get = urlencode(get, safe="%%&=-_%s" % (conf.paramDel or ""), limit=True)
 
                 if get:
                     if '?' in url:
@@ -521,6 +531,8 @@ class Connect(object):
 
             # Prepare HTTP headers
             headers = forgeHeaders({HTTP_HEADER.COOKIE: cookie, HTTP_HEADER.USER_AGENT: ua, HTTP_HEADER.REFERER: referer, HTTP_HEADER.HOST: host or getHeader(dict(conf.httpHeaders), HTTP_HEADER.HOST) or getHostHeader(url)}, base=None if target else {})
+            # WebSocket builds its own default Host, but must preserve explicit overrides.
+            customWsHost = webSocket and bool(host or getHeader(dict(conf.httpHeaders), HTTP_HEADER.HOST) or getHeader(auxHeaders, HTTP_HEADER.HOST) is not None)
 
             if HTTP_HEADER.COOKIE in headers:
                 cookie = headers[HTTP_HEADER.COOKIE]
@@ -573,9 +585,13 @@ class Connect(object):
                     if ':' in line:
                         header, value = line.split(':', 1)
                         headers[header] = value
+                        if webSocket and header.upper() == HTTP_HEADER.HOST.upper():
+                            headers[HTTP_HEADER.HOST] = value
+                            customWsHost = True
 
             if conf.localhost:
                 headers[HTTP_HEADER.HOST] = "localhost"
+                customWsHost = True
 
             for key, value in list(headers.items()):
                 if key.upper() == HTTP_HEADER.ACCEPT_ENCODING.upper():
@@ -600,7 +616,7 @@ class Connect(object):
                 try:
                     ws.settimeout(WEBSOCKET_INITIAL_TIMEOUT if kb.webSocketRecvCount is None else timeout)
                     wsHeaders = tuple("%s: %s" % (getUnicode(key), getUnicode(value)) for key, value in headers.items() if getUnicode(key).upper() != HTTP_HEADER.HOST.upper())
-                    ws.connect(url, header=wsHeaders, cookie=cookie)  # WebSocket will add Host field of headers automatically
+                    ws.connect(url, header=wsHeaders, cookie=cookie, hostHeader=getHeader(headers, HTTP_HEADER.HOST) if customWsHost else None)
                     ws.send(urldecode(post or ""))
 
                     _page = []
@@ -613,17 +629,17 @@ class Connect(object):
                                     warnMsg = "too large websocket response detected. Automatically trimming it"
                                     singleTimeWarnMessage(warnMsg)
                                     break
-                            except websocket.WebSocketTimeoutException:
+                            except (websocket.WebSocketTimeoutException, websocket.WebSocketNormalClosureException):
                                 kb.webSocketRecvCount = len(_page)
                                 break
                     else:
                         for i in xrange(max(1, kb.webSocketRecvCount)):
                             # Note: a later response may carry fewer frames than the calibration one
-                            # (e.g. a FALSE boolean-blind reply); stop on timeout instead of letting it
-                            # bubble up as a failed request, mirroring the initial recv loop above
+                            # (e.g. a FALSE boolean-blind reply); stop on timeout or normal closure,
+                            # mirroring the initial recv loop above
                             try:
                                 _page.append(ws.recv())
-                            except websocket.WebSocketTimeoutException:
+                            except (websocket.WebSocketTimeoutException, websocket.WebSocketNormalClosureException):
                                 break
 
                     page = "\n".join(_page)
@@ -730,16 +746,35 @@ class Connect(object):
                     from lib.request.http2 import open_url as http2OpenUrl
                     from lib.request.http2 import proxy_tuple
 
+                    # Note: (preemptive) Basic authentication, as urllib's handlers are bypassed
+                    if (conf.authType or "").lower() == AUTH_TYPE.BASIC and conf.authUsername is not None and HTTP_HEADER.AUTHORIZATION not in headers:
+                        headers[HTTP_HEADER.AUTHORIZATION] = "Basic %s" % encodeBase64("%s:%s" % (conf.authUsername, conf.authPassword or ""), binary=False)
+
                     try:
                         h2proxy = proxy_tuple(conf.proxy, conf.proxyCred)
                     except ValueError:
                         raise SqlmapMissingDependence("native HTTP/2 client does not support SOCKS proxies (omit '--http2' or use an HTTP proxy)")
 
+                    # Note: cookie jar handling (i.e. Set-Cookie), as urllib's HTTPCookieProcessor is bypassed
+                    if conf.cj is not None and HTTP_HEADER.COOKIE not in headers:
+                        try:
+                            conf.cj.add_cookie_header(req)
+                            if req.get_header(HTTP_HEADER.COOKIE):
+                                headers[HTTP_HEADER.COOKIE] = req.get_header(HTTP_HEADER.COOKIE)
+                        except Exception as ex:
+                            logger.debug("problem occurred while adding HTTP/2 cookies ('%s')" % getSafeExString(ex))
+
                     try:
-                        conn = http2OpenUrl(url, method or (HTTPMETHOD.POST if post is not None else HTTPMETHOD.GET), headers, post, timeout, follow_redirects=kb.choices.redirect != REDIRECTION.NO, proxy=h2proxy, sensitive_headers=tuple(kb.authRefreshHeaders) if conf.authRefresh else ())
+                        conn = http2OpenUrl(url, method or (HTTPMETHOD.POST if post is not None else HTTPMETHOD.GET), headers, post, timeout, follow_redirects=kb.choices.redirect != REDIRECTION.NO and not conf.ignoreRedirects, proxy=h2proxy, sensitive_headers=tuple(kb.authRefreshHeaders) if conf.authRefresh else ())
                     except IOError as ex:
                         raise _http_client.HTTPException(getSafeExString(ex))
                     else:
+                        if conf.cj is not None:
+                            try:
+                                conf.cj.extract_cookies(conn, req)
+                            except Exception as ex:
+                                logger.debug("problem occurred while storing HTTP/2 cookies ('%s')" % getSafeExString(ex))
+
                         if conn.code >= 400:
                             raise _urllib.error.HTTPError(conn.geturl(), conn.code, conn.msg, conn.info(), io.BytesIO(conn.read()))
 
@@ -1109,8 +1144,10 @@ class Connect(object):
             if kb.postHint == POST_HINT.GRPC_WEB:
                 page = grpcDecodeResponse(page, responseHeaders)
 
-            threadData.lastPage = page
-            threadData.lastCode = code
+            # Note: in case of a (nested) retried request, its (last) response is the relevant one
+            if threadData.lastRequestUID == requestUID:
+                threadData.lastPage = page
+                threadData.lastCode = code
 
             socket.setdefaulttimeout(conf.timeout)
 
@@ -1239,8 +1276,9 @@ class Connect(object):
             delimiter = conf.paramDel or (DEFAULT_GET_POST_DELIMITER if place != PLACE.COOKIE else DEFAULT_COOKIE_DELIMITER)
 
             if not disableTampering and kb.tamperFunctions:
+                hints = {}  # Note: shared among all tamper functions (e.g. 'luanginx,space2comment' must keep the former's HINT.PREPEND)
+
                 for function in kb.tamperFunctions:
-                    hints = {}
 
                     try:
                         payload = function(payload=payload, headers=auxHeaders, delimiter=delimiter, hints=hints)
@@ -1298,7 +1336,7 @@ class Connect(object):
 
                     if not skip:
                         if place in (PLACE.POST, PLACE.CUSTOM_POST):  # potential problems in other cases (e.g. URL encoding of whole URI - including path)
-                            value = urlencode(value, spaceplus=kb.postSpaceToPlus)
+                            value = urlencode(value, safe="%%&=-_%s" % (conf.paramDel or ""), spaceplus=kb.postSpaceToPlus)
                         payload = urlencode(payload, safe='%', spaceplus=kb.postSpaceToPlus)
                         value = agent.replacePayload(value, payload)
                         postUrlEncode = False
@@ -1405,7 +1443,7 @@ class Connect(object):
                     logger.warning(warnMsg)
 
                 page, headers, code = Connect.getPage(url=conf.csrfUrl or conf.url, post=conf.csrfData or (conf.data if conf.csrfUrl == conf.url and (conf.csrfMethod or "").upper() == HTTPMETHOD.POST else None), method=conf.csrfMethod or (conf.method if conf.csrfUrl == conf.url else None), cookie=conf.parameters.get(PLACE.COOKIE), direct=True, silent=True, ua=conf.parameters.get(PLACE.USER_AGENT), referer=conf.parameters.get(PLACE.REFERER), host=conf.parameters.get(PLACE.HOST))
-                page = urldecode(page)  # for anti-CSRF tokens with special characters in their name (e.g. 'foo:bar=...')
+                page = urldecode(page, spaceplus=False)  # for anti-CSRF tokens with special characters in their name (e.g. 'foo:bar=...') - Note: '+' is a legitimate (e.g. Base64) token value character
 
                 match = re.search(r"(?i)<input[^>]+\bname=[\"']?(?P<name>%s)\b[^>]*\bvalue=[\"']?(?P<value>[^>'\"]*)" % conf.csrfToken, page or "", re.I)
 
@@ -1413,10 +1451,10 @@ class Connect(object):
                     match = re.search(r"(?i)<input[^>]+\bvalue=[\"']?(?P<value>[^>'\"]*)[\"']?[^>]*\bname=[\"']?(?P<name>%s)\b" % conf.csrfToken, page or "", re.I)
 
                     if not match:
-                        match = re.search(r"(?P<name>%s)[\"']:[\"'](?P<value>[^\"']+)" % conf.csrfToken, page or "", re.I)
+                        match = re.search(r"(?P<name>%s)[\"']\s*:\s*[\"'](?P<value>[^\"']+)" % conf.csrfToken, page or "", re.I)
 
                         if not match:
-                            match = re.search(r"\b(?P<name>%s)\s*[:=]\s*(?P<value>\w+)" % conf.csrfToken, getUnicode(headers), re.I)
+                            match = re.search(r"\b(?P<name>%s)\s*[:=]\s*(?P<value>[^\s;,]+)" % conf.csrfToken, getUnicode(headers), re.I)
 
                             if not match:
                                 match = re.search(r"\b(?P<name>%s)\s*=\s*['\"]?(?P<value>[^;'\"]+)" % conf.csrfToken, page or "", re.I)
@@ -1460,14 +1498,17 @@ class Connect(object):
             if token:
                 token.value = token.value.strip("'\"")
 
+                # Note: (decoded) token value has to be URL encoded for (URL encoded) places (e.g. Base64 token 'ab+cd/ef==' -> 'ab%2Bcd%2Fef%3D%3D')
+                encoded = urlencode(token.value, convall=True)
+
                 for candidate in (PLACE.GET, PLACE.POST, PLACE.CUSTOM_POST, PLACE.URI):
                     if candidate in conf.parameters:
                         if candidate == PLACE.URI and uri:
-                            uri = _adjustParameter(uri, token.name, token.value)
+                            uri = _adjustParameter(uri, token.name, encoded)
                         elif candidate == PLACE.GET and get:
-                            get = _adjustParameter(get, token.name, token.value)
+                            get = _adjustParameter(get, token.name, encoded)
                         elif candidate in (PLACE.POST, PLACE.CUSTOM_POST) and post:
-                            post = _adjustParameter(post, token.name, token.value)
+                            post = _adjustParameter(post, token.name, encoded if candidate == PLACE.POST else token.value)
 
                 for i in xrange(len(conf.httpHeaders)):
                     if conf.httpHeaders[i][0].lower() == token.name.lower():
@@ -1635,7 +1676,7 @@ class Connect(object):
                                 found = True
                                 post = re.sub(regex, r"\g<1>\g<2>%s" % entry.replace('\\', r'\\'), post)
 
-                        regex = r"((\A|%s)%s=).+?(%s|\Z)" % (re.escape(delimiter), re.escape(name), re.escape(delimiter))
+                        regex = r"((\A|%s)%s=).*?(%s|\Z)" % (re.escape(delimiter), re.escape(name), re.escape(delimiter))
                         if not found and re.search(regex, (post or "")):
                             found = True
                             post = re.sub(regex, r"\g<1>%s\g<3>" % entry.replace('\\', r'\\'), post)
@@ -1648,7 +1689,7 @@ class Connect(object):
                             found = True
                             uri = re.sub(regex.replace(r"\A", r"\?"), r"\g<1>%s\g<3>" % entry.replace('\\', r'\\'), uri)
 
-                        regex = r"((\A|%s\s*)%s=).+?(%s|\Z)" % (re.escape(conf.cookieDel or DEFAULT_COOKIE_DELIMITER), re.escape(name), re.escape(conf.cookieDel or DEFAULT_COOKIE_DELIMITER))
+                        regex = r"((\A|%s\s*)%s=).*?(%s|\Z)" % (re.escape(conf.cookieDel or DEFAULT_COOKIE_DELIMITER), re.escape(name), re.escape(conf.cookieDel or DEFAULT_COOKIE_DELIMITER))
                         if re.search(regex, (cookie or "")):
                             found = True
                             cookie = re.sub(regex, r"\g<1>%s\g<3>" % entry.replace('\\', r'\\'), cookie)
@@ -1668,7 +1709,7 @@ class Connect(object):
                                 cookie += "%s%s=%s" % (conf.cookieDel or DEFAULT_COOKIE_DELIMITER, name, entry)
 
         if not conf.skipUrlEncode:
-            get = urlencode(get, limit=True)
+            get = urlencode(get, safe="%%&=-_%s" % (conf.paramDel or ""), limit=True)
 
         if post is not None:
             if place not in (PLACE.POST, PLACE.CUSTOM_POST) and hasattr(post, UNENCODED_ORIGINAL_VALUE):
@@ -1683,10 +1724,11 @@ class Connect(object):
         if (conf.safeFreq or 0) > 0 and not buildOnly:
             kb.queryCounter += 1
             if kb.queryCounter % conf.safeFreq == 0:
+                # Note: "safe" visit must not carry the payload (e.g. in case of Cookie injection)
                 if conf.safeUrl:
-                    Connect.getPage(url=conf.safeUrl, post=conf.safePost, cookie=cookie, direct=True, silent=True, ua=ua, referer=referer, host=host)
+                    Connect.getPage(url=conf.safeUrl, post=conf.safePost, cookie=conf.parameters.get(PLACE.COOKIE) if place == PLACE.COOKIE else cookie, direct=True, silent=True, ua=ua, referer=referer, host=host)
                 elif kb.safeReq:
-                    Connect.getPage(url=kb.safeReq.url, post=kb.safeReq.post, method=kb.safeReq.method, auxHeaders=kb.safeReq.headers)
+                    Connect.getPage(url=kb.safeReq.url, post=kb.safeReq.post, method=kb.safeReq.method, auxHeaders=kb.safeReq.headers, direct=True)
 
         # When the timeless oracle is engaged (by action() at the start of extraction, so the heavy vector
         # is in place before any payload is built), a boolean comparison is answered by relative HTTP/2

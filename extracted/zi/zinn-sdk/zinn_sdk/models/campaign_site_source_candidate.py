@@ -30,6 +30,15 @@ class CampaignSiteSourceCandidate:
             `email` or `json` are required; `json_*` name keys inside the JSON column; `eav` joins a key/value table
             (Gravity Forms). Every identifier is checked against the site's real schema.
         columns (list[str]):
+        key (str | Unset): What this candidate reads: the table, or `table:value` for a filtered read. Distinct per
+            candidate (two plugins can share `posts`).
+        counted (bool | Unset): False when `rows` is not a count of what would be read (a filtered read).
+        known_id (None | str | Unset): A known plugin source's stable id without the table prefix (`users`,
+            `posts:flamingo_inbound`); the dashboard shows a translated plugin and form name for it. Null for a custom
+            table.
+        rows_exact (bool | Unset): True when `rows` is an exact count (a table under 10,000 rows, counted with a capped
+            read); false when it is the database's own estimate (a large table, or the count budget ran out), shown as
+            "about".
         ai (bool | Unset): Suggested by Ask AI (suggestions only).
     """
 
@@ -41,6 +50,10 @@ class CampaignSiteSourceCandidate:
     score: int
     mapping: CampaignSiteSourceMapping
     columns: list[str]
+    key: str | Unset = UNSET
+    counted: bool | Unset = UNSET
+    known_id: None | str | Unset = UNSET
+    rows_exact: bool | Unset = UNSET
     ai: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -61,6 +74,18 @@ class CampaignSiteSourceCandidate:
 
         columns = self.columns
 
+        key = self.key
+
+        counted = self.counted
+
+        known_id: None | str | Unset
+        if isinstance(self.known_id, Unset):
+            known_id = UNSET
+        else:
+            known_id = self.known_id
+
+        rows_exact = self.rows_exact
+
         ai = self.ai
 
         field_dict: dict[str, Any] = {}
@@ -77,6 +102,14 @@ class CampaignSiteSourceCandidate:
                 "columns": columns,
             }
         )
+        if key is not UNSET:
+            field_dict["key"] = key
+        if counted is not UNSET:
+            field_dict["counted"] = counted
+        if known_id is not UNSET:
+            field_dict["known_id"] = known_id
+        if rows_exact is not UNSET:
+            field_dict["rows_exact"] = rows_exact
         if ai is not UNSET:
             field_dict["ai"] = ai
 
@@ -103,6 +136,21 @@ class CampaignSiteSourceCandidate:
 
         columns = cast(list[str], d.pop("columns"))
 
+        key = d.pop("key", UNSET)
+
+        counted = d.pop("counted", UNSET)
+
+        def _parse_known_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        known_id = _parse_known_id(d.pop("known_id", UNSET))
+
+        rows_exact = d.pop("rows_exact", UNSET)
+
         ai = d.pop("ai", UNSET)
 
         campaign_site_source_candidate = cls(
@@ -114,6 +162,10 @@ class CampaignSiteSourceCandidate:
             score=score,
             mapping=mapping,
             columns=columns,
+            key=key,
+            counted=counted,
+            known_id=known_id,
+            rows_exact=rows_exact,
             ai=ai,
         )
 

@@ -29,6 +29,12 @@ class OptimizationKind(enum.Enum):
 
 
 @dataclass
+class _Example:
+    formatted_args: str
+    score: int
+
+
+@dataclass
 class PathSummary:
     args: BoundArguments
     result: object
@@ -84,7 +90,6 @@ def path_search(
     fn, sig = ctxfn.callable()
     search_root = RootNode()
 
-    best_input: Optional[str] = None
     best_score: Optional[int] = None
     _optimize_fn = optimize_fn or (lambda _ret, args: fn(*args.args, **args.kwargs))
 
@@ -95,8 +100,7 @@ def path_search(
         ret,
         exc: Optional[BaseException],
         exc_stack: Optional[traceback.StackSummary],
-    ) -> bool:
-        nonlocal best_input, best_score
+    ) -> Optional[_Example]:
         with NoTracing():
             if exc is not None:
                 debug(
@@ -105,14 +109,13 @@ def path_search(
                     exc,
                     ch_stack(exc_stack),
                 )
-                return False
+                return None
             debug("Path succeeded")
             if optimization_kind == OptimizationKind.NONE:
                 with ResumedTracing():
-                    best_input = checked_format(pre_args)
-                debug("Found input:", best_input)
-                on_example(best_input)
-                return True
+                    space.detach_path()
+                    formatted = checked_format(pre_args)
+                return _Example(formatted, 0)
         with NoTracing(), ExceptionFilter() as efilter:
             with ResumedTracing():
                 score = _optimize_fn(ret, pre_args)
@@ -120,15 +123,15 @@ def path_search(
             smt_score = SymbolicInt._coerce_to_smt_sort(score)
             if smt_score is None:
                 debug("non integer score returned; ignoring.")
-                return False
+                return None
             if space.smt_fork(smt.lt(smt_score, smt.int_val(0)), probability_true=0.0):
                 debug("Score was leass than zero; ignoring.")
-                return False
+                return None
             if best_score is not None and space.smt_fork(
                 smt.ge(smt_score, smt.int_val(best_score)), probability_true=0.0
             ):
                 debug("Does not beat the best score of", best_score)
-                return False
+                return None
             known_min = 0
             known_max = best_score
             test = 1000 if known_max is None else (known_max // 2)
@@ -144,23 +147,25 @@ def path_search(
                         test = known_min * 100
                         continue
                 if known_min == known_max:
-                    best_score = known_min
-                    with ResumedTracing():
-                        best_input = checked_format(pre_args)
                     break
                 test = (known_min + known_max + 1) // 2
-            debug("Minimized score to", best_score)
-            debug("For input:", best_input)
-            on_example(best_input)
-            return best_score == 0
+            debug("Minimized score to", known_min)
+            with ResumedTracing():
+                formatted = checked_format(pre_args)
+            return _Example(formatted, known_min)
         debug("Skipping path (failure during scoring)", efilter.user_exc)
-        return False
+        return None
 
-    explore_paths(
+    for example in explore_paths(
         lambda ba: fn(*ba.args, **ba.kwargs),
         sig,
         options,
         search_root,
         on_path_complete,
         on_nondeterminism=on_nondeterminism,
-    )
+    ):
+        best_score = example.score
+        debug("For input:", example.formatted_args)
+        on_example(example.formatted_args)
+        if best_score == 0:
+            break

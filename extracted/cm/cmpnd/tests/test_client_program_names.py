@@ -1161,14 +1161,13 @@ def test_a_decorated_classs_module_is_packaged_as_the_class_as_written():
     with no cmpnd.program, and it builds with its own constructor."""
     from cmpnd import packaging
 
-    source = packaging.generate_program_source(CapitalProgram(lm=_lm()).module)
+    source = packaging.generate_program_files(CapitalProgram(lm=_lm()).module).program
 
     assert "@cmpnd.program" not in source
     assert "class CapitalProgram(dspy.Module):" in source
     assert "_cmpnd" not in source
-    definitions = "\n".join(line for line in source.splitlines() if not line.startswith("CapitalProgram."))
     namespace: dict[str, Any] = {}
-    exec(compile(definitions, "<deployed>", "exec"), namespace)  # noqa: S102 — the source this test just generated
+    exec(compile(source, "<deployed>", "exec"), namespace)  # noqa: S102 — the source this test just generated
     rebuilt = namespace["CapitalProgram"]()
     assert rebuilt.prefix == "Q: "
 
@@ -1177,7 +1176,7 @@ def test_packaging_a_program_itself_is_refused_with_a_pointer_to_deploy():
     from cmpnd import packaging
 
     with pytest.raises(ValueError, match="cmpnd.Client.deploy_program\\(program\\) packages that module"):
-        packaging.generate_program_source(CapitalProgram(lm=_lm()))
+        packaging.generate_program_files(CapitalProgram(lm=_lm()))
 
 
 # An alias by assignment, as a user who renames the decorator might write.
@@ -1197,7 +1196,7 @@ class AliasedProgram(dspy.Module):
 def test_an_aliased_decorator_is_dropped_from_the_packaged_source():
     from cmpnd import packaging
 
-    source = packaging.generate_program_source(AliasedProgram(lm=_lm()).module)
+    source = packaging.generate_program_files(AliasedProgram(lm=_lm()).module).program
     assert "named_program" not in source
     assert "class AliasedProgram(dspy.Module):" in source
 
@@ -1222,7 +1221,7 @@ def test_a_locally_imported_decorator_is_dropped_from_the_packaged_source():
     from cmpnd import packaging
 
     local_program = _build_a_locally_decorated_class()
-    source = packaging.generate_program_source(local_program(lm=_lm()).module)
+    source = packaging.generate_program_files(local_program(lm=_lm()).module).program
     assert "@program" not in source
     assert "class LocalProgram(dspy.Module):" in source
 

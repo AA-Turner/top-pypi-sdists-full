@@ -18,6 +18,7 @@ def _get_kwargs(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     status: ExtraPurchaseStatus | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -36,6 +37,8 @@ def _get_kwargs(
         json_status = status.value
 
     params["status"] = json_status
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -95,6 +98,7 @@ def sync_detailed(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     status: ExtraPurchaseStatus | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | ExtraPurchasePage]:
     """List the organization's extra purchases.
 
@@ -112,6 +116,7 @@ def sync_detailed(
             not a product the customer holds until it moves to `fulfilling`. `superseded` (Q321): an
             SEO tool tier replaced by an upgrade of the same tool — paid for the periods it covered,
             its renewal stopped, and it no longer grants anything.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -126,6 +131,7 @@ def sync_detailed(
         cursor=cursor,
         limit=limit,
         status=status,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -142,6 +148,7 @@ def sync(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     status: ExtraPurchaseStatus | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | ExtraPurchasePage | None:
     """List the organization's extra purchases.
 
@@ -159,6 +166,7 @@ def sync(
             not a product the customer holds until it moves to `fulfilling`. `superseded` (Q321): an
             SEO tool tier replaced by an upgrade of the same tool — paid for the periods it covered,
             its renewal stopped, and it no longer grants anything.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -174,6 +182,7 @@ def sync(
         cursor=cursor,
         limit=limit,
         status=status,
+        locale=locale,
     ).parsed
 
 
@@ -184,6 +193,7 @@ async def asyncio_detailed(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     status: ExtraPurchaseStatus | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | ExtraPurchasePage]:
     """List the organization's extra purchases.
 
@@ -201,6 +211,7 @@ async def asyncio_detailed(
             not a product the customer holds until it moves to `fulfilling`. `superseded` (Q321): an
             SEO tool tier replaced by an upgrade of the same tool — paid for the periods it covered,
             its renewal stopped, and it no longer grants anything.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -215,6 +226,7 @@ async def asyncio_detailed(
         cursor=cursor,
         limit=limit,
         status=status,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -229,6 +241,7 @@ async def asyncio(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     status: ExtraPurchaseStatus | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | ExtraPurchasePage | None:
     """List the organization's extra purchases.
 
@@ -246,6 +259,7 @@ async def asyncio(
             not a product the customer holds until it moves to `fulfilling`. `superseded` (Q321): an
             SEO tool tier replaced by an upgrade of the same tool — paid for the periods it covered,
             its renewal stopped, and it no longer grants anything.
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -262,5 +276,6 @@ async def asyncio(
             cursor=cursor,
             limit=limit,
             status=status,
+            locale=locale,
         )
     ).parsed

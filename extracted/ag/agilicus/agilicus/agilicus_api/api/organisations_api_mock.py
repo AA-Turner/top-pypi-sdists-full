@@ -23,6 +23,12 @@ class OrganisationsApiMock:
         self.mock_list_orgs = MagicMock()
         self.mock_list_sub_orgs = MagicMock()
         self.mock_org_fixup = MagicMock()
+        self.mock_patch_org = MagicMock()
+        self.mock_patch_org_merge = MagicMock()
+        self.mock_patch_org_json = MagicMock()
+        self.mock_patch_system_options = MagicMock()
+        self.mock_patch_system_options_merge = MagicMock()
+        self.mock_patch_system_options_json = MagicMock()
         self.mock_reconcile_org_mfa_origins = MagicMock()
         self.mock_reconcile_sub_org_issuer = MagicMock()
         self.mock_replace_org = MagicMock()
@@ -149,6 +155,42 @@ class OrganisationsApiMock:
         This method mocks the original api OrganisationsApi.org_fixup with MagicMock.
         """
         return self.mock_org_fixup(self, *args, **kwargs)
+
+    def patch_org(self, *args, **kwargs):
+        """
+        This method mocks the original api OrganisationsApi.patch_org with MagicMock.
+        """
+        return self.mock_patch_org(self, *args, **kwargs)
+
+    def patch_org_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api OrganisationsApi.patch_org_merge with MagicMock.
+        """
+        return self.mock_patch_org_merge(self, *args, **kwargs)
+
+    def patch_org_json(self, *args, **kwargs):
+        """
+        This method mocks the original api OrganisationsApi.patch_org_json with MagicMock.
+        """
+        return self.mock_patch_org_json(self, *args, **kwargs)
+
+    def patch_system_options(self, *args, **kwargs):
+        """
+        This method mocks the original api OrganisationsApi.patch_system_options with MagicMock.
+        """
+        return self.mock_patch_system_options(self, *args, **kwargs)
+
+    def patch_system_options_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api OrganisationsApi.patch_system_options_merge with MagicMock.
+        """
+        return self.mock_patch_system_options_merge(self, *args, **kwargs)
+
+    def patch_system_options_json(self, *args, **kwargs):
+        """
+        This method mocks the original api OrganisationsApi.patch_system_options_json with MagicMock.
+        """
+        return self.mock_patch_system_options_json(self, *args, **kwargs)
 
     def reconcile_org_mfa_origins(self, *args, **kwargs):
         """

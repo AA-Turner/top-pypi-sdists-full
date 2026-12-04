@@ -15,10 +15,12 @@ if TYPE_CHECKING:
     from .jobs.client import JobsClient, AsyncJobsClient
     from .trials.client import TrialsClient, AsyncTrialsClient
     from .rollouts.client import RolloutsClient, AsyncRolloutsClient
+    from .collections.client import CollectionsClient, AsyncCollectionsClient
     from .account.client import AccountClient, AsyncAccountClient
     from .api_keys.client import ApiKeysClient, AsyncApiKeysClient
     from .agents.client import AgentsClient, AsyncAgentsClient
     from .leaderboards.client import LeaderboardsClient, AsyncLeaderboardsClient
+    from .sessions.client import SessionsClient, AsyncSessionsClient
     from .secrets.client import SecretsClient, AsyncSecretsClient
     from .storage.client import StorageClient, AsyncStorageClient
 
@@ -68,10 +70,12 @@ class BaseHarborAPIClient(BaseService):
         self._jobs: Any = None
         self._trials: Any = None
         self._rollouts: Any = None
+        self._collections: Any = None
         self._account: Any = None
         self._api_keys: Any = None
         self._agents: Any = None
         self._leaderboards: Any = None
+        self._sessions: Any = None
         self._secrets: Any = None
         self._storage: Any = None
         self.set_access_token(token)
@@ -169,6 +173,8 @@ class BaseHarborAPIClient(BaseService):
             self._trials.set_base_url(base_url)
         if self._rollouts is not None:
             self._rollouts.set_base_url(base_url)
+        if self._collections is not None:
+            self._collections.set_base_url(base_url)
         if self._account is not None:
             self._account.set_base_url(base_url)
         if self._api_keys is not None:
@@ -177,6 +183,8 @@ class BaseHarborAPIClient(BaseService):
             self._agents.set_base_url(base_url)
         if self._leaderboards is not None:
             self._leaderboards.set_base_url(base_url)
+        if self._sessions is not None:
+            self._sessions.set_base_url(base_url)
         if self._secrets is not None:
             self._secrets.set_base_url(base_url)
         if self._storage is not None:
@@ -212,6 +220,8 @@ class BaseHarborAPIClient(BaseService):
             self._trials.set_config(config)
         if self._rollouts is not None:
             self._rollouts.set_config(config)
+        if self._collections is not None:
+            self._collections.set_config(config)
         if self._account is not None:
             self._account.set_config(config)
         if self._api_keys is not None:
@@ -220,6 +230,8 @@ class BaseHarborAPIClient(BaseService):
             self._agents.set_config(config)
         if self._leaderboards is not None:
             self._leaderboards.set_config(config)
+        if self._sessions is not None:
+            self._sessions.set_config(config)
         if self._secrets is not None:
             self._secrets.set_config(config)
         if self._storage is not None:
@@ -249,6 +261,8 @@ class BaseHarborAPIClient(BaseService):
             self._trials.set_timeout(timeout)
         if self._rollouts is not None:
             self._rollouts.set_timeout(timeout)
+        if self._collections is not None:
+            self._collections.set_timeout(timeout)
         if self._account is not None:
             self._account.set_timeout(timeout)
         if self._api_keys is not None:
@@ -257,6 +271,8 @@ class BaseHarborAPIClient(BaseService):
             self._agents.set_timeout(timeout)
         if self._leaderboards is not None:
             self._leaderboards.set_timeout(timeout)
+        if self._sessions is not None:
+            self._sessions.set_timeout(timeout)
         if self._secrets is not None:
             self._secrets.set_timeout(timeout)
         if self._storage is not None:
@@ -288,6 +304,8 @@ class BaseHarborAPIClient(BaseService):
             self._trials.set_http_client(http_client)
         if self._rollouts is not None:
             self._rollouts.set_http_client(http_client)
+        if self._collections is not None:
+            self._collections.set_http_client(http_client)
         if self._account is not None:
             self._account.set_http_client(http_client)
         if self._api_keys is not None:
@@ -296,6 +314,8 @@ class BaseHarborAPIClient(BaseService):
             self._agents.set_http_client(http_client)
         if self._leaderboards is not None:
             self._leaderboards.set_http_client(http_client)
+        if self._sessions is not None:
+            self._sessions.set_http_client(http_client)
         if self._secrets is not None:
             self._secrets.set_http_client(http_client)
         if self._storage is not None:
@@ -322,6 +342,8 @@ class BaseHarborAPIClient(BaseService):
             self._trials.set_follow_redirects(follow_redirects)
         if self._rollouts is not None:
             self._rollouts.set_follow_redirects(follow_redirects)
+        if self._collections is not None:
+            self._collections.set_follow_redirects(follow_redirects)
         if self._account is not None:
             self._account.set_follow_redirects(follow_redirects)
         if self._api_keys is not None:
@@ -330,6 +352,8 @@ class BaseHarborAPIClient(BaseService):
             self._agents.set_follow_redirects(follow_redirects)
         if self._leaderboards is not None:
             self._leaderboards.set_follow_redirects(follow_redirects)
+        if self._sessions is not None:
+            self._sessions.set_follow_redirects(follow_redirects)
         if self._secrets is not None:
             self._secrets.set_follow_redirects(follow_redirects)
         if self._storage is not None:
@@ -357,6 +381,8 @@ class BaseHarborAPIClient(BaseService):
             self._trials.set_logging(logger)
         if self._rollouts is not None:
             self._rollouts.set_logging(logger)
+        if self._collections is not None:
+            self._collections.set_logging(logger)
         if self._account is not None:
             self._account.set_logging(logger)
         if self._api_keys is not None:
@@ -365,6 +391,8 @@ class BaseHarborAPIClient(BaseService):
             self._agents.set_logging(logger)
         if self._leaderboards is not None:
             self._leaderboards.set_logging(logger)
+        if self._sessions is not None:
+            self._sessions.set_logging(logger)
         if self._secrets is not None:
             self._secrets.set_logging(logger)
         if self._storage is not None:
@@ -395,6 +423,8 @@ class BaseHarborAPIClient(BaseService):
             self._trials.set_access_token(access_token)
         if self._rollouts is not None:
             self._rollouts.set_access_token(access_token)
+        if self._collections is not None:
+            self._collections.set_access_token(access_token)
         if self._account is not None:
             self._account.set_access_token(access_token)
         if self._api_keys is not None:
@@ -403,6 +433,8 @@ class BaseHarborAPIClient(BaseService):
             self._agents.set_access_token(access_token)
         if self._leaderboards is not None:
             self._leaderboards.set_access_token(access_token)
+        if self._sessions is not None:
+            self._sessions.set_access_token(access_token)
         if self._secrets is not None:
             self._secrets.set_access_token(access_token)
         if self._storage is not None:
@@ -501,6 +533,24 @@ class BaseHarborAPIClient(BaseService):
         return self._rollouts
 
     @property
+    def collections(self) -> "CollectionsClient":
+        """Lazily construct and return the collections resource client."""
+        if self._collections is None:
+            from .collections.client import CollectionsClient
+
+            _child = CollectionsClient(base_url=self.base_url)
+            _child._default_headers = self._default_headers.copy()
+            _child._global_headers = self._global_headers
+            _child._timeout = self._timeout
+            _child._http_client = self._http_client
+            _child._follow_redirects = self._follow_redirects
+            _child._logger = self._logger
+            _child._service_config = self._service_config
+            _child._update_request_handler()
+            self._collections = _child
+        return self._collections
+
+    @property
     def account(self) -> "AccountClient":
         """Lazily construct and return the account resource client."""
         if self._account is None:
@@ -571,6 +621,24 @@ class BaseHarborAPIClient(BaseService):
             _child._update_request_handler()
             self._leaderboards = _child
         return self._leaderboards
+
+    @property
+    def sessions(self) -> "SessionsClient":
+        """Lazily construct and return the sessions resource client."""
+        if self._sessions is None:
+            from .sessions.client import SessionsClient
+
+            _child = SessionsClient(base_url=self.base_url)
+            _child._default_headers = self._default_headers.copy()
+            _child._global_headers = self._global_headers
+            _child._timeout = self._timeout
+            _child._http_client = self._http_client
+            _child._follow_redirects = self._follow_redirects
+            _child._logger = self._logger
+            _child._service_config = self._service_config
+            _child._update_request_handler()
+            self._sessions = _child
+        return self._sessions
 
     @property
     def secrets(self) -> "SecretsClient":
@@ -787,6 +855,24 @@ class AsyncBaseHarborAPIClient(BaseHarborAPIClient):
         return self._rollouts
 
     @property
+    def collections(self) -> "AsyncCollectionsClient":
+        """Lazily construct and return the async collections resource client."""
+        if self._collections is None:
+            from .collections.client import AsyncCollectionsClient
+
+            _child = AsyncCollectionsClient(base_url=self.base_url)
+            _child._default_headers = self._default_headers.copy()
+            _child._global_headers = self._global_headers
+            _child._timeout = self._timeout
+            _child._http_client = self._http_client
+            _child._follow_redirects = self._follow_redirects
+            _child._logger = self._logger
+            _child._service_config = self._service_config
+            _child._update_request_handler()
+            self._collections = _child
+        return self._collections
+
+    @property
     def account(self) -> "AsyncAccountClient":
         """Lazily construct and return the async account resource client."""
         if self._account is None:
@@ -857,6 +943,24 @@ class AsyncBaseHarborAPIClient(BaseHarborAPIClient):
             _child._update_request_handler()
             self._leaderboards = _child
         return self._leaderboards
+
+    @property
+    def sessions(self) -> "AsyncSessionsClient":
+        """Lazily construct and return the async sessions resource client."""
+        if self._sessions is None:
+            from .sessions.client import AsyncSessionsClient
+
+            _child = AsyncSessionsClient(base_url=self.base_url)
+            _child._default_headers = self._default_headers.copy()
+            _child._global_headers = self._global_headers
+            _child._timeout = self._timeout
+            _child._http_client = self._http_client
+            _child._follow_redirects = self._follow_redirects
+            _child._logger = self._logger
+            _child._service_config = self._service_config
+            _child._update_request_handler()
+            self._sessions = _child
+        return self._sessions
 
     @property
     def secrets(self) -> "AsyncSecretsClient":

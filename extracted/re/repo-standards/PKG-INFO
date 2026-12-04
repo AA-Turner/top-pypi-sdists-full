@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: repo-standards
-Version: 8.23.0
+Version: 8.25.0
 Summary: Deterministic pull-request sizing and reviewed repository policy
 Keywords: architecture,github-actions,lint,openapi,repository
 Author: sarj-ai
@@ -80,5 +80,5 @@ publication or GitHub Release from the same verified source revision.
 ## GitHub Action
 
 ```yaml
-- uses: sarj-ai/repo-standards@f8517917b28b76f6a68412a960a0763298300301 # v8.23.0
+- uses: sarj-ai/repo-standards@d69c9885a61df108437c9fd0b780aa513a30cfe6 # v8.25.0
 ```

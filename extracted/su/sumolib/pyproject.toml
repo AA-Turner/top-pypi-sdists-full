@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sumolib"
-version = "1.28.0"
+version = "1.29.0"
 authors = [{name = "DLR and contributors", email = "sumo@dlr.de"}]
 license = "EPL-2.0 OR GPL-2.0-or-later"
 description = "Python helper modules to read networks, parse output data and do other useful stuff related to the traffic simulation Eclipse SUMO"

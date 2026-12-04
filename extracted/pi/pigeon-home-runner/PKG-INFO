@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pigeon-home-runner
-Version: 4.0.38.24
+Version: 4.0.38.46
 Summary: Self-hosted, email-driven agent: tell your cloud SI to send signed jobs via email that execute on your machine.
 Author: Pigeon-Home
 License: Apache-2.0
@@ -121,6 +121,29 @@ smarter than the last, because the failures are data. If you've ever
 debugged something by running it, reading the output, and trying again
 with what you learned, that's the whole product. The SI is just the part
 that writes the next attempt.
+
+## Context ownership
+
+The context that steers the agent belongs to the person who runs it:
+their files, their machines, their records, kept where they can read
+them, correct them, and hold them. Execution happens on infrastructure
+the owner controls, and the record of the work lives on the owner's
+disk, in the open, where it can be inspected. What a customer hands a
+model is theirs; this project was built from its first night so that
+handing it over is never the price of using it. The principle, its
+history, and where it is going stand on one page:
+[Context ownership: the founding constraint](docs/infrastructure-documents/project/context-ownership-2026-12-03.md).
+
+## Architecture & Data Sovereignty
+
+**Context Exhaust & Sovereignty:** Most agent frameworks require
+handing your repository, credentials, and persistent state to a
+cloud orchestrator. Homing Pigeon inverts this: your state and
+memory live in your own files, the runner executes locally behind
+cryptographically signed email jobs, and only scoped synthesis
+crosses the cloud boundary. See the [Context Exhaust & Containment
+Architecture](docs/infrastructure-documents/project/context-exhaust-boundary-diagram-2026-12-03.md)
+for the full boundary analysis and threat model.
 
 ## The Oracle: the witness on your side of the wire
 

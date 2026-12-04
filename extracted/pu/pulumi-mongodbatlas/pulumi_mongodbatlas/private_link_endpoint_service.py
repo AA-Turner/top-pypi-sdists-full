@@ -723,11 +723,15 @@ class PrivateLinkEndpointService(pulumi.CustomResource):
 
         ## Import
 
-        Private Endpoint Link Connection can be imported using project ID, private link ID, endpoint service ID, and provider name, in the format `{project_id}--{private_link_id}--{endpoint_service_id}--{provider_name}`, e.g.
+        Private Endpoint Link Connection can be imported using project ID, private link ID, endpoint service ID, and provider name, in the format `{project_id}/{private_link_id}/{endpoint_service_id}/{provider_name}`, e.g.
 
         ```sh
-        $ pulumi import mongodbatlas:index/privateLinkEndpointService:PrivateLinkEndpointService this 1112222b3bf99403840e8934--3242342343112--vpce-4242342343--AWS
+        $ pulumi import mongodbatlas:index/privateLinkEndpointService:PrivateLinkEndpointService this 1112222b3bf99403840e8934/3242342343112/vpce-4242342343/AWS
         ```
+
+        The legacy `{project_id}--{private_link_id}--{endpoint_service_id}--{provider_name}` format is still accepted but deprecated.
+
+        For Azure, `endpoint_service_id` is the full ARM resource ID and contains slashes, so the import ID includes them as well (for example `{project_id}/{private_link_id}//subscriptions/.../privateEndpoints/{name}/AZURE`).
 
         For more information, see:
         - [MongoDB API Private Endpoint Link Connection](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-creategroupprivateendpointendpointserviceendpoint) for detailed arguments and attributes.
@@ -965,11 +969,15 @@ class PrivateLinkEndpointService(pulumi.CustomResource):
 
         ## Import
 
-        Private Endpoint Link Connection can be imported using project ID, private link ID, endpoint service ID, and provider name, in the format `{project_id}--{private_link_id}--{endpoint_service_id}--{provider_name}`, e.g.
+        Private Endpoint Link Connection can be imported using project ID, private link ID, endpoint service ID, and provider name, in the format `{project_id}/{private_link_id}/{endpoint_service_id}/{provider_name}`, e.g.
 
         ```sh
-        $ pulumi import mongodbatlas:index/privateLinkEndpointService:PrivateLinkEndpointService this 1112222b3bf99403840e8934--3242342343112--vpce-4242342343--AWS
+        $ pulumi import mongodbatlas:index/privateLinkEndpointService:PrivateLinkEndpointService this 1112222b3bf99403840e8934/3242342343112/vpce-4242342343/AWS
         ```
+
+        The legacy `{project_id}--{private_link_id}--{endpoint_service_id}--{provider_name}` format is still accepted but deprecated.
+
+        For Azure, `endpoint_service_id` is the full ARM resource ID and contains slashes, so the import ID includes them as well (for example `{project_id}/{private_link_id}//subscriptions/.../privateEndpoints/{name}/AZURE`).
 
         For more information, see:
         - [MongoDB API Private Endpoint Link Connection](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-creategroupprivateendpointendpointserviceendpoint) for detailed arguments and attributes.
@@ -1131,6 +1139,50 @@ class PrivateLinkEndpointService(pulumi.CustomResource):
         __props__.__dict__["project_id"] = project_id
         __props__.__dict__["provider_name"] = provider_name
         return PrivateLinkEndpointService(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            aws_connection_status: pulumi.Input[Optional[_builtins.str]] = None,
+            azure_status: pulumi.Input[Optional[_builtins.str]] = None,
+            delete_on_create_timeout: pulumi.Input[Optional[_builtins.bool]] = None,
+            delete_requested: pulumi.Input[Optional[_builtins.bool]] = None,
+            endpoint_group_name: pulumi.Input[Optional[_builtins.str]] = None,
+            endpoint_service_id: pulumi.Input[Optional[_builtins.str]] = None,
+            endpoints: pulumi.Input[Optional[Sequence[pulumi.Input[Union['PrivateLinkEndpointServiceEndpointArgs', 'PrivateLinkEndpointServiceEndpointArgsDict', 'outputs.PrivateLinkEndpointServiceEndpoint']]]]] = None,
+            error_message: pulumi.Input[Optional[_builtins.str]] = None,
+            gcp_endpoint_status: pulumi.Input[Optional[_builtins.str]] = None,
+            gcp_project_id: pulumi.Input[Optional[_builtins.str]] = None,
+            gcp_status: pulumi.Input[Optional[_builtins.str]] = None,
+            interface_endpoint_id: pulumi.Input[Optional[_builtins.str]] = None,
+            port_mapping_enabled: pulumi.Input[Optional[_builtins.bool]] = None,
+            private_endpoint_connection_name: pulumi.Input[Optional[_builtins.str]] = None,
+            private_endpoint_ip_address: pulumi.Input[Optional[_builtins.str]] = None,
+            private_endpoint_resource_id: pulumi.Input[Optional[_builtins.str]] = None,
+            private_link_id: pulumi.Input[Optional[_builtins.str]] = None,
+            project_id: pulumi.Input[Optional[_builtins.str]] = None,
+            provider_name: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["awsConnectionStatus"] = aws_connection_status
+        __props__["azureStatus"] = azure_status
+        __props__["deleteOnCreateTimeout"] = delete_on_create_timeout
+        __props__["deleteRequested"] = delete_requested
+        __props__["endpointGroupName"] = endpoint_group_name
+        __props__["endpointServiceId"] = endpoint_service_id
+        __props__["endpoints"] = endpoints
+        __props__["errorMessage"] = error_message
+        __props__["gcpEndpointStatus"] = gcp_endpoint_status
+        __props__["gcpProjectId"] = gcp_project_id
+        __props__["gcpStatus"] = gcp_status
+        __props__["interfaceEndpointId"] = interface_endpoint_id
+        __props__["portMappingEnabled"] = port_mapping_enabled
+        __props__["privateEndpointConnectionName"] = private_endpoint_connection_name
+        __props__["privateEndpointIpAddress"] = private_endpoint_ip_address
+        __props__["privateEndpointResourceId"] = private_endpoint_resource_id
+        __props__["privateLinkId"] = private_link_id
+        __props__["projectId"] = project_id
+        __props__["providerName"] = provider_name
+        return pulumi.runtime.exists_resource(None, 'mongodbatlas:index/privateLinkEndpointService:PrivateLinkEndpointService', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="awsConnectionStatus")

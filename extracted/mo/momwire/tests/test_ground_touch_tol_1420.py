@@ -99,7 +99,14 @@ def _ref_crossing_nodes(deck):
             for end in pl:
                 if abs(float(end[2])) <= tol:
                     nodes.add(S._node_key(tuple(end)))
-    return nodes
+    # momwire#2222: a node only one span end reaches is a buried wire's free
+    # end, not a crossing
+    reached: dict = {}
+    for _tag, pl in _ref_spans(deck):
+        for end in pl:
+            key = S._node_key(tuple(end))
+            reached[key] = reached.get(key, 0) + 1
+    return {key for key in nodes if reached[key] >= 2}
 
 
 def _ref_has_buried_wire(deck):
@@ -238,7 +245,7 @@ def _random_deck_text(rng, ground):
         coords = " ".join(repr(c) for c in (*a, *b))
         lines.append(f"GW {tag} {segs} {coords} 1e-3")
     lines += [
-        "GE 1",
+        "GE -1",
         GROUNDS[ground].rstrip("\n"),
         "FR 0 1 0 0 14",
         "EX 0 1 1 0 1 0",
@@ -272,7 +279,13 @@ def _check(name, deck):
     _same_spans(S._spans(deck), _ref_spans(deck))
     assert S._crossing_nodes(deck) == _ref_crossing_nodes(deck), name
     assert S._has_buried_wire(deck) == _ref_has_buried_wire(deck), name
-    assert S._geometry_refusal(deck) == _ref_geometry_refusal(deck), name
+    refusal = S._geometry_refusal(deck)
+    if refusal is not None and "GE card says" in refusal:
+        # momwire#2210 sits above the rules this file holds: the walks know
+        # no GE flag, so they are compared on the decks it does not refuse.
+        assert deck.ge_flag != -1, name
+        return
+    assert refusal == _ref_geometry_refusal(deck), name
 
 
 def test_rules_match_the_walks_on_every_fixture_deck():

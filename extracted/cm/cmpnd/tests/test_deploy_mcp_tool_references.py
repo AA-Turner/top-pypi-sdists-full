@@ -3,9 +3,10 @@
 The SDK holds a tool's RAW schema, from the live session it listed the server on. The
 PINNED reduced schema lives in the org's tool-server registry, and that is the document
 every call downstream is validated against. So a deploy resolves the program's
-references against the registry before it packages anything: it pins the same document
-the platform will enforce, and it turns what would have been a runtime failure — a
-deployed program whose tool nobody agreed to — into a refusal at the terminal the user
+references against the registry before it uploads anything, and the import check reads
+the registry again for the bundle's own `cmpnd.mcp_tools(url)` call: it pins the same
+document the platform will enforce, and it turns what would have been a runtime failure
+(a deployed program whose tool nobody agreed to) into a refusal at the terminal the user
 is sitting at.
 
 Two refusals live here for the two ways that resolution comes up empty. serve refuses
@@ -16,11 +17,14 @@ not say anything serve would contradict.
 from __future__ import annotations
 
 import json
+import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from unittest import mock
 
-import httpx
 import pytest
 
 from tests._fake_clock import FakeClock
@@ -48,7 +52,7 @@ _PINNED_SCHEMA = {
 
 @pytest.fixture(autouse=True)
 def _configure_sdk():
-    cmpnd.configuration._configure("ct_test_key", "http://localhost:3000", None, "p_0123456789Ab")
+    cmpnd.configuration._configure("ct_test_key", "http://127.0.0.1:9", None, "p_0123456789Ab")
     yield
     cmpnd.configuration._config = None
 
@@ -75,10 +79,21 @@ def exa_tool(monkeypatch):
     return mcp_servers.mcp_tools(_SERVER, auth=mcp_servers.Bearer("notarealkey"))[0]
 
 
+@dataclass
+class _Request:
+    method: str
+    path: str
+    headers: dict[str, str]
+    content: bytes
+
+
 class _Platform:
-    """A scripted platform routed by path, because a deploy with MCP tools makes two
-    kinds of GET — the registry reads and the readiness polls — and a queue keyed only
-    by method could not tell them apart."""
+    """A scripted platform on a loopback port, routed by path.
+
+    A real server rather than an httpx mock, because the import check that reads the
+    registry runs in a child process. A deploy with MCP tools makes two kinds of GET,
+    the registry reads and the readiness polls, and the path tells them apart.
+    """
 
     def __init__(self, *, servers=None, tools=None, server_status=200):
         self.servers = (
@@ -100,79 +115,130 @@ class _Platform:
             ]
         )
         self.server_status = server_status
-        self.requests: list[httpx.Request] = []
+        self.requests: list[_Request] = []
+        self.endpoint = ""
 
-    def sent(self, method: str) -> list[httpx.Request]:
+    def sent(self, method: str) -> list[_Request]:
         return [r for r in self.requests if r.method == method]
 
     def create_body(self) -> dict[str, Any]:
         return json.loads(self.sent("POST")[0].content)
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        request.read()
-        self.requests.append(request)
-        path = request.url.path
+    def answer(self, method: str, path: str) -> tuple[int, Any]:
         if path == "/api/v1/org/tool-servers":
-            return httpx.Response(200, json={"tool_servers": self.servers, "total": len(self.servers)})
+            return 200, {"tool_servers": self.servers, "total": len(self.servers)}
         if path.startswith("/api/v1/org/tool-servers/"):
             if self.server_status != 200:
-                return httpx.Response(self.server_status, json={"error": "no"})
-            return httpx.Response(200, json={"server": self.servers[0], "tools": self.tools})
-        if request.method == "POST":
-            return httpx.Response(
-                201,
-                json={
-                    "deployment_id": "dep-123",
-                    "deploy_program_id": "prog-456",
-                    "upload_url": "https://uploads.example.test/slot",
-                    "upload_method": "PUT",
-                },
-            )
-        if request.method == "PUT":
-            return httpx.Response(200)
-        return httpx.Response(200, json={"deployment_id": "dep-123", "status": "ready"})
+                return self.server_status, {"error": "no"}
+            return 200, {"server": self.servers[0], "tools": self.tools}
+        if method == "POST":
+            return 201, {
+                "deployment_id": "dep-123",
+                "deploy_program_id": "prog-456",
+                "upload_url": f"{self.endpoint}/upload",
+                "upload_method": "PUT",
+                "source_format": "authored",
+            }
+        if method == "PUT":
+            return 200, {}
+        return 200, {"deployment_id": "dep-123", "status": "ready"}
 
 
 @contextmanager
 def _running(platform: _Platform):
-    build_client = httpx.Client
+    class Handler(BaseHTTPRequestHandler):
+        def _serve(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            content = self.rfile.read(length) if length else b""
+            platform.requests.append(_Request(self.command, self.path, dict(self.headers.items()), content))
+            status, answer = platform.answer(self.command, self.path)
+            payload = json.dumps(answer).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
-    def _client(**kwargs):
-        return build_client(transport=httpx.MockTransport(platform), **kwargs)
+        do_GET = do_POST = do_PUT = _serve
 
-    with mock.patch.object(httpx, "Client", _client), mock.patch.object(deployment, "time", FakeClock()):
-        yield
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    platform.endpoint = f"http://127.0.0.1:{server.server_address[1]}"
+    # A short poll, because `shutdown` waits up to one poll interval and every test
+    # here stops a server.
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    try:
+        with mock.patch.object(deployment, "time", FakeClock()):
+            yield
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def _deploy(platform: _Platform, module):
-    """Deploy ``module`` on the configured account, as ``cmpnd.Client.deploy_program`` deploys a program's module."""
-    config = cmpnd.configuration.require_config()
+    """Deploy ``module``, as ``cmpnd.Client.deploy_program`` deploys a program's module."""
     with _running(platform):
+        cmpnd.configuration._configure("ct_test_key", platform.endpoint, None, "p_0123456789Ab")
+        config = cmpnd.configuration.require_config()
         return deployment.deploy_module_under(module, None, 300, None, config.program_id, config)
 
 
+def _registry_paths(platform: _Platform) -> set[str]:
+    return {r.path for r in platform.sent("GET") if "tool-servers" in r.path}
+
+
+@dataclass
+class _Deployed:
+    platform: _Platform
+    result: Any
+
+
+@pytest.fixture(scope="class")
+def rlm_deployed() -> Iterator[_Deployed]:
+    """One deploy of an RLM with an MCP tool, which every test in the class reads.
+
+    A deploy with MCP tools runs the import check each time, because the check reads the
+    registry, so the class shares one rather than paying a child process per assertion.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(mcp_servers, "_connect", lambda url, headers, timeout_s: (_FakeSession(), [_ServerTool()]))
+        tool = mcp_servers.mcp_tools(_SERVER, auth=mcp_servers.Bearer("notarealkey"))[0]
+        platform = _Platform()
+        result = _deploy(platform, dspy.RLM("question -> answer", tools=[tool]))
+    cmpnd.configuration._config = None
+    yield _Deployed(platform, result)
+
+
+@pytest.fixture(scope="class")
+def predict_deployed() -> Iterator[_Platform]:
+    """One deploy of a program with no MCP tools, which both tests that read it share."""
+    platform = _Platform()
+    _deploy(platform, dspy.Predict("question -> answer"))
+    cmpnd.configuration._config = None
+    yield platform
+
+
 class TestTheRoundTripToTheRegistry:
-    def test_an_rlm_with_an_mcp_tool_deploys(self, exa_tool):
-        platform = _Platform()
-        result = _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
-        assert str(result) == "dep-123"
+    def test_an_rlm_with_an_mcp_tool_deploys(self, rlm_deployed):
+        assert str(rlm_deployed.result) == "dep-123"
 
-    def test_it_reads_the_listing_and_then_the_one_server_it_needs(self, exa_tool):
-        platform = _Platform()
-        _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
-        registry_paths = [r.url.path for r in platform.sent("GET") if "tool-servers" in r.url.path]
-        assert registry_paths == ["/api/v1/org/tool-servers", "/api/v1/org/tool-servers/ts_1"]
+    def test_it_reads_the_listing_and_the_one_server_it_needs(self, rlm_deployed):
+        assert _registry_paths(rlm_deployed.platform) == {
+            "/api/v1/org/tool-servers",
+            "/api/v1/org/tool-servers/ts_1",
+        }
 
-    def test_the_registry_reads_carry_the_api_key(self, exa_tool):
-        platform = _Platform()
-        _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
-        registry = [r for r in platform.sent("GET") if "tool-servers" in r.url.path]
+    def test_the_registry_reads_carry_the_api_key(self, rlm_deployed):
+        registry = [r for r in rlm_deployed.platform.sent("GET") if "tool-servers" in r.path]
+        assert registry
         assert all(r.headers["X-API-Key"] == "ct_test_key" for r in registry)
 
-    def test_the_create_body_declares_each_reference(self, exa_tool):
-        platform = _Platform()
-        _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
-        assert platform.create_body()["tool_references"] == [
+    def test_the_create_body_declares_each_reference(self, rlm_deployed):
+        assert rlm_deployed.platform.create_body()["tool_references"] == [
             {
                 "server_url": _SERVER,
                 "tool": "web_search_exa",
@@ -181,41 +247,31 @@ class TestTheRoundTripToTheRegistry:
             }
         ]
 
-    def test_the_declared_parameters_are_the_bundles_own(self, exa_tool):
-        """serve forwards this list verbatim and the worker binds a positionally-called
-        stub against it, so the body and the bundle must not be able to disagree."""
-        from cmpnd import packaging
+    def test_the_bundle_states_the_server_and_selects_the_tool_by_name(self, rlm_deployed):
+        """The worker reads the tool's declaration from the manifest, and the program
+        builds the tool from the same `cmpnd.mcp_tools(url)` call the notebook made."""
+        import io
+        import zipfile
 
-        platform = _Platform()
-        module = dspy.RLM("question -> answer", tools=[exa_tool])
-        _deploy(platform, module)
-        pinned = {
-            (_SERVER, "web_search_exa"): mcp_servers.PinnedTool(
-                server_url=_SERVER,
-                tool_name="web_search_exa",
-                schema_hash=_SCHEMA_HASH,
-                input_schema=_PINNED_SCHEMA,
-            )
-        }
-        namespace: dict[str, Any] = {}
-        source = packaging.generate_program_source(module, mcp_tools=pinned)
-        exec(compile(source, "<generated>", "exec"), namespace)  # noqa: S102
-        declared = namespace["__cmpnd_mcp_tools__"][0]
+        platform = rlm_deployed.platform
+        with zipfile.ZipFile(io.BytesIO(platform.sent("PUT")[0].content)) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            program = archive.read("program.py").decode()
+            entrypoint = archive.read("entrypoint.py").decode()
+        assert f"cmpnd.mcp_tools({_SERVER!r})" in program
+        assert "notarealkey" not in program
+        assert "_tools_at_mcp_exa_ai['web_search_exa']" in entrypoint
         sent = platform.create_body()["tool_references"][0]
-        assert sent["parameters"] == declared["parameters"]
-        assert sent["schema_hash"] == declared["schema_hash"]
+        assert manifest["tools"][0]["parameters"] == sent["parameters"]
+        assert manifest["tools"][0]["schema_hash"] == sent["schema_hash"]
 
-    def test_the_field_is_absent_when_the_program_has_no_mcp_tools(self):
-        platform = _Platform()
-        _deploy(platform, dspy.Predict("question -> answer"))
-        assert "tool_references" not in platform.create_body()
+    def test_the_field_is_absent_when_the_program_has_no_mcp_tools(self, predict_deployed):
+        assert "tool_references" not in predict_deployed.create_body()
 
-    def test_no_registry_read_at_all_when_the_program_has_no_mcp_tools(self):
+    def test_no_registry_read_at_all_when_the_program_has_no_mcp_tools(self, predict_deployed):
         """A deploy that needs nothing from the registry asks it nothing — the round trip
         costs a request and exists to pin a document, not to be a handshake."""
-        platform = _Platform()
-        _deploy(platform, dspy.Predict("question -> answer"))
-        assert [r.url.path for r in platform.sent("GET") if "tool-servers" in r.url.path] == []
+        assert _registry_paths(predict_deployed) == set()
 
 
 class TestWhenTheRegistryCannotResolveIt:
@@ -338,4 +394,4 @@ class TestReActTools:
         platform = _Platform()
         module = dspy.ReAct("question -> answer", tools=[look_up_the_weather])
         assert str(_deploy(platform, module)) == "dep-123"
-        assert [r.url.path for r in platform.requests if "tool-servers" in r.url.path] == []
+        assert _registry_paths(platform) == set()

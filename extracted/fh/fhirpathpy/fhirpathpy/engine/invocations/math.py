@@ -1,7 +1,6 @@
 from decimal import Decimal
 
 from fhirpathpy.engine import nodes, util
-from fhirpathpy.engine.invocations.equality import remove_duplicate_extension
 
 """
 Adds the math functions to the given FHIRPath engine.
@@ -11,7 +10,7 @@ Adds the math functions to the given FHIRPath engine.
 def is_empty(x):
     if util.is_number(x):
         return False
-    return util.is_empty(x)
+    return util.is_empty(x) or len(x) == 1 and util.get_data(x[0]) is None
 
 
 def ensure_number_singleton(x):
@@ -43,15 +42,15 @@ def amp(ctx, x="", y=""):
     return x + y
 
 
-def minus(ctx, xs_, ys_):
-    xs = remove_duplicate_extension(xs_)
-    ys = remove_duplicate_extension(ys_)
-
+def minus(ctx, xs, ys):
     if len(xs) != 1 or len(ys) != 1:
         raise Exception("Cannot " + str(xs) + " - " + str(ys))
 
     x = util.get_data(util.val_data_converted(xs[0]))
     y = util.get_data(util.val_data_converted(ys[0]))
+
+    if x is None or y is None:
+        return []
 
     if util.is_number(x) and util.is_number(y):
         return x - y
@@ -92,10 +91,7 @@ def mod(ctx, x, y):
 
 # HACK: for only polymorphic function
 # Actually, "minus" is now also polymorphic
-def plus(ctx, xs_, ys_):
-    xs = remove_duplicate_extension(xs_)
-    ys = remove_duplicate_extension(ys_)
-
+def plus(ctx, xs, ys):
     if len(xs) != 1 or len(ys) != 1:
         raise Exception("Cannot " + str(xs) + " + " + str(ys))
 
@@ -108,6 +104,9 @@ def plus(ctx, xs_, ys_):
     vs string if decimals are represented as strings), in order to support
     "as" and "is", but that support is deferred for now.
     """
+    if x is None or y is None:
+        return []
+
     if isinstance(x, str) and isinstance(y, str):
         return x + y
 

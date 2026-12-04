@@ -23,6 +23,8 @@ from aws_advanced_python_wrapper.blue_green_plugin import \
     BlueGreenPluginFactory
 from aws_advanced_python_wrapper.custom_endpoint_plugin import \
     CustomEndpointPluginFactory
+from aws_advanced_python_wrapper.encryption.kms_encryption_plugin import \
+    KmsEncryptionPluginFactory
 from aws_advanced_python_wrapper.failover_v2_plugin import \
     FailoverV2PluginFactory
 from aws_advanced_python_wrapper.fastest_response_strategy_plugin import \
@@ -45,9 +47,10 @@ if TYPE_CHECKING:
 
 from abc import abstractmethod
 from concurrent.futures import TimeoutError
-from contextlib import closing
-from typing import (Any, Callable, Dict, FrozenSet, Optional, Protocol, Set,
-                    Tuple)
+from contextvars import ContextVar
+from functools import partial
+from typing import (Any, Callable, Dict, FrozenSet, Mapping, Optional,
+                    Protocol, Set, Tuple)
 
 from aws_advanced_python_wrapper.allowed_and_blocked_hosts import \
     AllowedAndBlockedHosts
@@ -57,11 +60,12 @@ from aws_advanced_python_wrapper.aws_secrets_manager_plugin import \
     AwsSecretsManagerPluginFactory
 from aws_advanced_python_wrapper.connect_time_plugin import \
     ConnectTimePluginFactory
+from aws_advanced_python_wrapper.connection_lifetime_plugin import \
+    ConnectionLifetimePluginFactory
 from aws_advanced_python_wrapper.connection_provider import (
     ConnectionProvider, ConnectionProviderManager)
 from aws_advanced_python_wrapper.database_dialect import (
-    DatabaseDialect, DatabaseDialectManager, DialectUtils,
-    UnknownDatabaseDialect)
+    DatabaseDialect, DatabaseDialectManager, DialectUtils)
 from aws_advanced_python_wrapper.default_plugin import DefaultPlugin
 from aws_advanced_python_wrapper.developer_plugin import DeveloperPluginFactory
 from aws_advanced_python_wrapper.driver_configuration_profiles import \
@@ -79,7 +83,7 @@ from aws_advanced_python_wrapper.gdb_read_write_splitting_plugin import \
 from aws_advanced_python_wrapper.host_availability import HostAvailability
 from aws_advanced_python_wrapper.host_list_provider import (
     ConnectionStringHostListProvider, HostListProvider,
-    HostListProviderService, StaticHostListProvider)
+    HostListProviderService)
 from aws_advanced_python_wrapper.host_monitoring_plugin import \
     HostMonitoringPluginFactory
 from aws_advanced_python_wrapper.host_monitoring_v2_plugin import \
@@ -94,8 +98,6 @@ from aws_advanced_python_wrapper.simple_read_write_splitting_plugin import \
     SimpleReadWriteSplittingPluginFactory
 from aws_advanced_python_wrapper.stale_dns_plugin import StaleDnsPluginFactory
 from aws_advanced_python_wrapper.utils import services_container
-from aws_advanced_python_wrapper.utils.decorators import \
-    preserve_transaction_status_with_timeout
 from aws_advanced_python_wrapper.utils.log import Logger
 from aws_advanced_python_wrapper.utils.messages import Messages
 from aws_advanced_python_wrapper.utils.notifications import (
@@ -177,6 +179,30 @@ class PluginService(ExceptionHandler, Protocol):
 
     @property
     @abstractmethod
+    def routed_host_info(self) -> Optional[HostInfo]:
+        """The host a plugin routed the pending connect to, if any.
+
+        A plugin that connects to a host other than the one it was asked for
+        records its choice here, and a plugin that wants to know where the
+        connect went should read it. Do not consume it: connect hooks unwind
+        from the innermost plugin outwards, so a plugin that took the value
+        would hide it from every plugin outside it and from the wrapper, which
+        is what adopts it as the current host.
+        """
+        ...
+
+    @routed_host_info.setter
+    @abstractmethod
+    def routed_host_info(self, value: Optional[HostInfo]):
+        ...
+
+    @abstractmethod
+    def take_routed_host_info(self) -> Optional[HostInfo]:
+        """Return the routed host and clear it. For the wrapper's use."""
+        ...
+
+    @property
+    @abstractmethod
     def host_list_provider(self) -> HostListProvider:
         ...
 
@@ -207,12 +233,36 @@ class PluginService(ExceptionHandler, Protocol):
 
     @property
     @abstractmethod
+    def is_dialect_confirmed(self) -> bool:
+        """Whether :attr:`database_dialect` is final, confirmed via a live connection probe or user configuration.
+        """
+        ...
+
+    @property
+    @abstractmethod
     def network_bound_methods(self) -> Set[str]:
         ...
 
     @property
     @abstractmethod
     def props(self) -> Properties:
+        ...
+
+    @property
+    @abstractmethod
+    def current_call_context(self) -> Optional[PluginCallContext]:
+        """
+        The context of the ``Cursor.execute`` or ``Cursor.executemany`` call this thread is running through the plugins.
+
+        Read it only while handling one of those two methods. Each of those calls has its own context, a call made
+        from inside a plugin included, and the enclosing one is current again once it returns. Other methods get no
+        context of their own, so while one of them runs inside such a call, this still returns the enclosing call's
+        context. ``None`` when no such call is running on this thread.
+
+        The value belongs to the calling thread, not to this connection's plugin service. Another thread sees it only
+        through a copy of this thread's context taken during the call (``contextvars.copy_context()``, or a thread
+        that inherits its creator's context), and such a copy holds no arguments once the call has returned.
+        """
         ...
 
     def is_network_bound_method(self, method_name: str) -> bool:
@@ -293,13 +343,14 @@ class PluginService(ExceptionHandler, Protocol):
         """
         ...
 
-    def set_availability(self, host_aliases: FrozenSet[str], availability: HostAvailability):
+    def set_availability(self, host_info: HostInfo, availability: HostAvailability):
+        """Mark every host matching ``host_info`` by host id or host name."""
+        ...
+
+    def get_availability(self, host_url: str) -> Optional[HostAvailability]:
         ...
 
     def identify_connection(self, connection: Optional[Connection] = None) -> Optional[HostInfo]:
-        ...
-
-    def fill_aliases(self, connection: Optional[Connection] = None, host_info: Optional[HostInfo] = None):
         ...
 
     def get_connection_provider_manager(self) -> ConnectionProviderManager:
@@ -323,6 +374,7 @@ class PluginService(ExceptionHandler, Protocol):
 
 class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResources):
     _STATUS_CACHE_EXPIRATION_NANO = 60 * 60 * 1_000_000_000  # one hour
+    _HOST_AVAILABILITY_EXPIRATION_NANO = 5 * 60 * 1_000_000_000  # five minutes
     _host_availability_expiring_cache: CacheMap[str, HostAvailability] = CacheMap()
 
     _executor_name: ClassVar[str] = "PluginServiceImplExecutor"
@@ -345,6 +397,7 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
         self._current_connection: Optional[Connection] = None
         self._current_host_info: Optional[HostInfo] = None
         self._initial_connection_host_info: Optional[HostInfo] = None
+        self._routed_host_info: Optional[HostInfo] = None
         self._exception_manager: ExceptionManager = ExceptionManager()
         self._is_in_transaction: bool = False
         self._dialect_provider = DatabaseDialectManager(props)
@@ -352,6 +405,7 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
         self._driver_dialect_manager = driver_dialect_manager
         self._driver_dialect = driver_dialect
         self._database_dialect = self._dialect_provider.get_dialect(driver_dialect.dialect_code, props)
+        self._is_dialect_confirmed: bool = self._dialect_provider.is_confirmed_dialect()
         self._session_state_service = session_state_service if session_state_service is not None else SessionStateServiceImpl(self, props)
         self._thread_pool = services_container.get_thread_pool(self._executor_name)
 
@@ -394,6 +448,11 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
         return self._current_connection
 
     def set_current_connection(self, connection: Optional[Connection], host_info: Optional[HostInfo]):
+        # Whoever set a routed host has been superseded by this call, which
+        # names the host the connection is on. Switches that reuse a cached
+        # connection never run a connect, so this is the only place that
+        # clears the field for them.
+        self._routed_host_info = None
         old_connection = self._current_connection
 
         if self._current_connection is None:
@@ -490,6 +549,19 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
         self._initial_connection_host_info = value
 
     @property
+    def routed_host_info(self) -> Optional[HostInfo]:
+        return self._routed_host_info
+
+    @routed_host_info.setter
+    def routed_host_info(self, value: Optional[HostInfo]):
+        self._routed_host_info = value
+
+    def take_routed_host_info(self) -> Optional[HostInfo]:
+        routed = self._routed_host_info
+        self._routed_host_info = None
+        return routed
+
+    @property
     def host_list_provider(self) -> HostListProvider:
         return self._host_list_provider
 
@@ -514,12 +586,20 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
         return self._database_dialect
 
     @property
+    def is_dialect_confirmed(self) -> bool:
+        return self._is_dialect_confirmed
+
+    @property
     def network_bound_methods(self) -> Set[str]:
         return self._driver_dialect.network_bound_methods
 
     @property
     def props(self) -> Properties:
         return self._props
+
+    @property
+    def current_call_context(self) -> Optional[PluginCallContext]:
+        return _CURRENT_CALL_CONTEXT.get()
 
     def update_in_transaction(self, is_in_transaction: Optional[bool] = None):
         if is_in_transaction is not None:
@@ -549,11 +629,17 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
                 self._initial_connection_host_info,
                 connection,
                 self.driver_dialect)
+        self._is_dialect_confirmed = True
 
-        if original_dialect != self._database_dialect:
-            host_list_provider_init = self._database_dialect.get_host_list_provider_supplier(self)
-            self.host_list_provider = host_list_provider_init(self, self._props)
-            self.refresh_host_list(connection)
+        if original_dialect is not self._database_dialect:
+            self._update_host_list_provider(connection)
+
+    def _update_host_list_provider(self, connection: Optional[Connection] = None):
+        """Rebuild the host list provider for the current database dialect.
+        """
+        host_list_provider_init = self._database_dialect.get_host_list_provider_supplier(self)
+        self.host_list_provider = host_list_provider_init(self, self._props)
+        self.refresh_host_list(connection)
 
     def update_driver_dialect(self, connection_provider: ConnectionProvider):
         self._driver_dialect = self._driver_dialect_manager.get_pool_connection_driver_dialect(
@@ -608,17 +694,43 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
 
     def connect(self, host_info: HostInfo, props: Properties, plugin_to_skip: Optional[Plugin] = None) -> Connection:
         plugin_manager: PluginManager = self._container.plugin_manager
+        # The routed host belongs to one connect. Clearing it here stops this
+        # connect's plugins reading the host a previous one landed on.
+        self._routed_host_info = None
         return plugin_manager.connect(
             self._target_func, self._driver_dialect, host_info, props, self.current_connection is None, plugin_to_skip)
 
     def force_connect(
             self, host_info: HostInfo, props: Properties, plugin_to_skip: Optional[Plugin] = None) -> Connection:
         plugin_manager: PluginManager = self._container.plugin_manager
+        self._routed_host_info = None
         return plugin_manager.force_connect(
             self._target_func, self._driver_dialect, host_info, props, self.current_connection is None, plugin_to_skip)
 
-    def set_availability(self, host_aliases: FrozenSet[str], availability: HostAvailability):
-        ...
+    def set_availability(self, host_info: HostInfo, availability: HostAvailability):
+        hosts_to_change = [
+            host for host in self.all_hosts if Utils.matches_host(host_info, host)]
+        if not hosts_to_change:
+            return
+
+        changes: Dict[str, Set[HostEvent]] = {}
+        for host in hosts_to_change:
+            # Through the strategy, not the raw field: a host whose backoff
+            # window has elapsed reads as available again, and marking it down
+            # is a change the plugins should hear about.
+            previous = host.get_availability()
+            host.set_availability(availability)
+            self._host_availability_expiring_cache.put(
+                host.url, availability, PluginServiceImpl._HOST_AVAILABILITY_EXPIRATION_NANO)
+            if previous != availability:
+                event = HostEvent.WENT_UP if availability == HostAvailability.AVAILABLE else HostEvent.WENT_DOWN
+                changes[host.url] = {event, HostEvent.HOST_CHANGED}
+
+        if changes:
+            self._container.plugin_manager.notify_host_list_changed(changes)
+
+    def get_availability(self, host_url: str) -> Optional[HostAvailability]:
+        return PluginServiceImpl._host_availability_expiring_cache.get(host_url)
 
     def identify_connection(self, connection: Optional[Connection] = None) -> Optional[HostInfo]:
         connection = self.current_connection if connection is None else connection
@@ -635,7 +747,10 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
                 timeout_sec)
 
             if instance_ids is None:
-                raise AwsWrapperError(Messages.get("PluginServiceImpl.ErrorIdentifyConnection"))
+                # Not an error: the connect hooks that identify a host call
+                # this, and a host whose id the database does not report is
+                # simply unidentifiable, not a failed connect.
+                return None
 
             topology = self.host_list_provider.refresh(connection)
             is_force_refresh = False
@@ -646,19 +761,14 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
             if topology is None:
                 return None
 
-            instance_name = instance_ids[1]
-            found_host: Optional[HostInfo] = next(
-                (host for host in topology if host.host_id == instance_name),
-                None)
+            found_host: Optional[HostInfo] = Utils.find_host(topology, *instance_ids)
 
             if found_host is None and not is_force_refresh:
                 topology = self.host_list_provider.force_refresh(connection)
                 if topology is None:
                     return None
 
-                found_host = next(
-                    (host for host in topology if host.host_id == instance_name),
-                    None)
+                found_host = Utils.find_host(topology, *instance_ids)
 
             return found_host
         except TimeoutError as e:
@@ -667,46 +777,6 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
             raise e
         except Exception as e:
             raise AwsWrapperError(Messages.get("PluginServiceImpl.ErrorIdentifyConnection")) from e
-
-    def fill_aliases(self, connection: Optional[Connection] = None, host_info: Optional[HostInfo] = None):
-        connection = self.current_connection if connection is None else connection
-        host_info = self.current_host_info if host_info is None else host_info
-        if connection is None or host_info is None:
-            return
-
-        if len(host_info.aliases) > 0:
-            logger.debug("PluginServiceImpl.NonEmptyAliases", host_info.aliases)
-            return
-
-        host_info.add_alias(host_info.as_alias())
-
-        driver_dialect = self._driver_dialect
-        try:
-            timeout_sec = WrapperProperties.AUXILIARY_QUERY_TIMEOUT_SEC.get(self._props)
-            cursor_execute_func_with_timeout = preserve_transaction_status_with_timeout(
-                self._thread_pool, timeout_sec, driver_dialect, connection)(self._fill_aliases)
-            cursor_execute_func_with_timeout(connection, host_info)
-        except TimeoutError as e:
-            raise QueryTimeoutError(Messages.get("PluginServiceImpl.FillAliasesTimeout")) from e
-        except Exception as e:
-            # log and ignore
-            logger.debug("PluginServiceImpl.FailedToRetrieveHostPort", e)
-
-        host = self.identify_connection(connection)
-        if host:
-            host_info.add_alias(*host.as_aliases())
-
-    def _fill_aliases(self, conn: Connection, host_info: HostInfo) -> bool:
-        with closing(conn.cursor()) as cursor:
-            if not isinstance(self.database_dialect, UnknownDatabaseDialect):
-                cursor.execute(self.database_dialect.host_alias_query)
-                for row in cursor.fetchall():
-                    host_info.add_alias(row[0])
-                return True
-        return False
-
-    def is_static_host_list_provider(self) -> bool:
-        return self._host_list_provider is StaticHostListProvider
 
     def is_network_exception(self, error: Optional[Exception] = None, sql_state: Optional[str] = None) -> bool:
         return self._exception_manager.is_network_exception(
@@ -816,6 +886,48 @@ class PluginServiceImpl(PluginService, HostListProviderService, CanReleaseResour
         return status
 
 
+class PluginCallContext:
+    """The arguments of the ``Cursor.execute`` or ``Cursor.executemany`` call the plugins are handling.
+
+    Each plugin's ``execute`` receives the arguments as they are when its turn comes. A plugin that needs to hand
+    different ones to the plugins after it and to the target driver method assigns a new tuple to ``args`` and a new
+    mapping to ``kwargs`` before it calls its ``execute_func``. Before it assigns, a plugin can call :py:meth:`holds` to
+    check that the context holds the argument objects it was handed. Changing either object in place is not allowed, and
+    the caller's own objects must never be modified. The target driver method receives exactly what is assigned, even
+    when it is empty. A replacement lasts until the plugin that made it returns, so a plugin before it that calls its
+    ``execute_func`` again starts from the arguments it saw.
+
+    Reached through :py:attr:`PluginService.current_call_context`.
+    """
+
+    __slots__ = ("args", "kwargs")
+
+    def __init__(self, args: Tuple[Any, ...], kwargs: Mapping[str, Any]):
+        self.args = args
+        self.kwargs = kwargs
+
+    def holds(self, args: Tuple[Any, ...], kwargs: Mapping[str, Any]) -> bool:
+        """Whether this context holds the argument objects a plugin was handed, so it is that call's context.
+
+        :param args: The positional arguments the plugin's ``execute`` received.
+        :param kwargs: The keyword arguments the plugin's ``execute`` received.
+        :return: True when each positional argument and each keyword value is the context's own object (compared
+            with ``is``).
+        """
+        return (len(self.args) == len(args) and all(a is b for a, b in zip(self.args, args, strict=False))
+                and self.kwargs.keys() == kwargs.keys() and all(self.kwargs[k] is v for k, v in kwargs.items()))
+
+
+# The methods whose call gets a PluginCallContext. Their target driver functions (in AwsWrapperCursor) take the
+# context's arguments.
+_CALL_CONTEXT_METHODS: FrozenSet[DbApiMethod] = frozenset({DbApiMethod.CURSOR_EXECUTE, DbApiMethod.CURSOR_EXECUTEMANY})
+
+# The current call's context belongs to the calling thread, not to a plugin service, so it is a ContextVar. Resetting
+# its token in PluginManager.execute makes the enclosing call's context current again after a nested call.
+_CURRENT_CALL_CONTEXT: ContextVar[Optional[PluginCallContext]] = ContextVar(
+    "aws_advanced_python_wrapper_plugin_call_context", default=None)
+
+
 class PluginChainCallableInfo:
     """Container for plugin chain callable and subscription information."""
     def __init__(self, func: Callable, is_subscribed: bool):
@@ -839,6 +951,7 @@ class PluginManager(CanReleaseResources):
         "fastest_response_strategy": FastestResponseStrategyPluginFactory,
         "stale_dns": StaleDnsPluginFactory,
         "custom_endpoint": CustomEndpointPluginFactory,
+        "connection_lifetime": ConnectionLifetimePluginFactory,
         "connect_time": ConnectTimePluginFactory,
         "execute_time": ExecuteTimePluginFactory,
         "dev": DeveloperPluginFactory,
@@ -846,7 +959,8 @@ class PluginManager(CanReleaseResources):
         "okta": OktaAuthPluginFactory,
         "initial_connection": AuroraInitialConnectionStrategyPluginFactory,
         "limitless": LimitlessPluginFactory,
-        "bg": BlueGreenPluginFactory
+        "bg": BlueGreenPluginFactory,
+        "kms_encryption": KmsEncryptionPluginFactory
     }
 
     WEIGHT_RELATIVE_TO_PRIOR_PLUGIN = -1
@@ -855,6 +969,7 @@ class PluginManager(CanReleaseResources):
     # the highest values. The first plugin of the list will have the lowest weight, and the
     # last one will have the highest weight.
     PLUGIN_FACTORY_WEIGHTS: Dict[Type[PluginFactory], int] = {
+        ConnectionLifetimePluginFactory: 30,
         CustomEndpointPluginFactory: 40,
         AuroraInitialConnectionStrategyPluginFactory: 50,
         AuroraConnectionTrackerPluginFactory: 100,
@@ -862,6 +977,7 @@ class PluginManager(CanReleaseResources):
         ReadWriteSplittingPluginFactory: 300,
         SimpleReadWriteSplittingPluginFactory: 310,
         GdbReadWriteSplittingPluginFactory: 320,
+        KmsEncryptionPluginFactory: 390,
         FailoverPluginFactory: 400,
         FailoverV2PluginFactory: 410,
         GdbFailoverPluginFactory: 420,
@@ -1012,7 +1128,7 @@ class PluginManager(CanReleaseResources):
         current_conn: Optional[Connection] = driver_dialect.unwrap_connection(plugin_service.current_connection)
 
         if method not in [DbApiMethod.CONNECTION_CLOSE, DbApiMethod.CURSOR_CLOSE] and conn is not None and conn != current_conn:
-            raise AwsWrapperError(Messages.get_formatted("PluginManager.MethodInvokedAgainstOldConnection", target))
+            raise AwsWrapperError(Messages.get_formatted("PluginManager.MethodInvokedAgainstOldConnection", type(target).__name__))
 
         if conn is None and method in [DbApiMethod.CONNECTION_CLOSE, DbApiMethod.CURSOR_CLOSE]:
             return None
@@ -1022,13 +1138,18 @@ class PluginManager(CanReleaseResources):
         if context is not None:
             context.set_attribute("python_call", method.method_name)
 
+        call_context = PluginCallContext(args, kwargs) if method in _CALL_CONTEXT_METHODS else None
+        token = None if call_context is None else _CURRENT_CALL_CONTEXT.set(call_context)
         try:
-            result = self._execute_with_subscribed_plugins(
-                method,
-                # next_plugin_func is defined later in make_pipeline
-                lambda plugin, next_plugin_func: plugin.execute(target, method.method_name, next_plugin_func, *args, **kwargs),
-                target_driver_func,
-                None)
+            if call_context is None:
+                result = self._execute_with_subscribed_plugins(
+                    method,
+                    # next_plugin_func is defined later in make_pipeline
+                    lambda plugin, next_plugin_func: plugin.execute(target, method.method_name, next_plugin_func, *args, **kwargs),
+                    target_driver_func,
+                    None)
+            else:
+                result = self._execute_with_call_context(target, method, target_driver_func, call_context)
             if context is not None:
                 context.set_success(True)
 
@@ -1038,8 +1159,46 @@ class PluginManager(CanReleaseResources):
                 context.set_success(False)
             raise e
         finally:
+            if token is not None:
+                _CURRENT_CALL_CONTEXT.reset(token)
+            if call_context is not None:
+                # A copy of this thread's context taken during the call (one a plugin passes to a thread it starts, say)
+                # still holds this object, so it must not keep the call's arguments once the call has returned.
+                call_context.args, call_context.kwargs = (), {}
             if context is not None:
                 context.close_context()
+
+    def _execute_with_call_context(
+            self, target: Any, method: DbApiMethod, target_driver_func: Callable, call_context: PluginCallContext) -> Any:
+        # The target driver function is always called with the context's arguments, so a replacement reaches the
+        # driver as written: an empty one fails there instead of running the caller's arguments.
+        return self._execute_with_subscribed_plugins(
+            method,
+            lambda plugin, next_plugin_func: PluginManager._execute_plugin(
+                plugin, target, method.method_name, next_plugin_func, call_context, target_driver_func),
+            lambda: target_driver_func(*call_context.args, **call_context.kwargs),
+            None)
+
+    @staticmethod
+    def _execute_plugin(
+            plugin: Plugin,
+            target: Any,
+            method_name: str,
+            next_plugin_func: Callable,
+            call_context: PluginCallContext,
+            target_driver_func: Callable) -> Any:
+        # Each plugin gets the arguments as they are when its turn comes, so a replacement made before it is honoured.
+        # A replacement lasts until the plugin that made it returns: a plugin before it that calls its execute_func
+        # again starts from the arguments it saw, so nothing is replaced twice.
+        args, kwargs = call_context.args, call_context.kwargs
+        if isinstance(plugin, DefaultPlugin):
+            # DefaultPlugin may run the driver call on a socket_timeout worker that starts only after this call has
+            # timed out and every replacement has been undone, so the driver function gets these arguments bound now.
+            next_plugin_func = partial(target_driver_func, *args, **kwargs)
+        try:
+            return plugin.execute(target, method_name, next_plugin_func, *args, **kwargs)
+        finally:
+            call_context.args, call_context.kwargs = args, kwargs
 
     def _execute_with_telemetry(self, plugin_name: str, func: Callable):
         context = self._telemetry_factory.open_telemetry_context(plugin_name, TelemetryTraceLevel.NESTED)

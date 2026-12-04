@@ -20,6 +20,7 @@ from probe.sdk.run.samples.points import (
     PointsSender, TrainingGuard, UpdateLog, UpdatePlace, get_optimizer_step, to_float, watch_import,
 )
 
+from ..._rl_owner import flush_worker_points
 from .loss import CRITIC_PREFIX, ROW_FIELD, ReductionWatch, add_geo_mean_pg, read_geo_mean_fields, summarize_loss_call
 from .plan import (
     DISTILLATION_MODES, DISTILLATION_POLICY_MODES, SUPPORTED_LOSS_MODES, build_critic_plan, get_megatron_reason,
@@ -255,6 +256,7 @@ class VerlTraining:
             rows = [{**row, "role": CRITIC} for row in rows]
             records = [{**record, "role": CRITIC} for record in records]
         self.get_sender(role).send(log.place.step, log.place.update, rows, records)
+        flush_worker_points(self.get_sender(role))  # on disk before Ray can stop this worker (D30)
 
     def get_sender(self, role: str) -> PointsSender:
         return self.critic_sender if role == CRITIC else self.sender

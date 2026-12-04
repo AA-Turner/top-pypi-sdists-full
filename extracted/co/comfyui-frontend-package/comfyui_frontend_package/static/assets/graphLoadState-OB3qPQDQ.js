@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";var e=new WeakSet,t=new WeakMap;function beginGraphLoad(n){e.add(n),t.set(n,getGraphLoadGeneration(n)+1)}function endGraphLoad(t){e.delete(t)}function isGraphLoading(t){return t!=null&&e.has(t)}function getGraphLoadGeneration(e){return t.get(e)??0}export{isGraphLoading as i,endGraphLoad as n,getGraphLoadGeneration as r,beginGraphLoad as t};

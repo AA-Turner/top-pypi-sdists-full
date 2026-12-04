@@ -15,6 +15,7 @@ from dreamscale_core.flux3_deploy import (
 from dreamscale_core.flux3_so101 import POLICY_CAMERA_KEYS as SO101_FEATURES
 
 from dreamscale.deploy_bases.session import build_runtime_contract, parse_deployment_core
+from dreamscale.policy.xarm7_observation import xarm7_observation
 
 
 @dataclass(frozen=True)
@@ -158,10 +159,6 @@ YAM_ROLES = ("top", "left", "right")
 # fore wrist (the rig's left), then the aft wrist (its right); its 16 values are aft first.
 XARM7_FEATURES = YAM_FEATURES
 XARM7_ROLES = ("top", "left", "right")
-# How those recordings stored each camera: aspect-preserving bilinear resize into 224 x 224,
-# black bars (1280 x 720 becomes 224 x 126 with 49 rows above and below). The canvas squashes
-# whatever it is sent into a square cell, so the rig's frames are letterboxed the same way first.
-XARM7_FRAME = (224, 224)
 
 
 def _get(value: Any, key: str) -> Any:
@@ -202,22 +199,6 @@ def xarm7_camera_keys(deployment: Any) -> dict[str, str] | None:
     to 0.85 closed, as the recordings do). ``deployment`` is a deployment row's
     ``embodiment`` or a session's Flux3SessionDeployment."""
     return _joint_camera_keys(deployment, 16, XARM7_FEATURES, XARM7_ROLES)
-
-
-def xarm7_observation(observation: Any, keys: Mapping[str, str]) -> Any:
-    """The xArm 7 rig's observation (dreamscale.robot, its cameras under the recording's
-    ``observation.images.<role>`` names) for a FLUX xArm 7 deployment: each camera
-    letterboxed as the recordings stored it, under the deployment's key for its role. The
-    state (aft first, grippers in radians) is the rig's own."""
-    import dataclasses
-
-    from dreamscale_transport.images import WireImage
-
-    letterbox = WireImage(*XARM7_FRAME, "letterbox", "bilinear")
-    frames = dict(observation.cameras)
-    return dataclasses.replace(observation, cameras=tuple(
-        (key, letterbox.apply(frames[f"observation.images.{role}"])) for role, key in keys.items()
-    ))
 
 
 def xarm7_deployment_observe(rig: Any, runner: Any):

@@ -15,7 +15,9 @@ class SubscriptionPlanRef:
 
     Attributes:
         code (str): The plan's code (e.g. `pbn_25`). Example: pbn_25.
-        name (str):  Example: PBN 25.
+        name (str): The plan's name in the caller's stored interface language (DAY-0860: descriptive words translated,
+            brand tokens such as Zinn®, Moodle, WordPress and Pro kept verbatim; English until the plan's translation
+            exists). Example: PBN 25.
         product_line (str): The product line the plan belongs to (e.g. `footprint_free`). Example: footprint_free.
         version (int): The pinned plan-version number.
     """

@@ -136,7 +136,7 @@ class ChangedFile(BaseModel):
 
     ``touched`` rows are the chat's own writes, stat-ed (``size`` /
     ``mtime``); the rest come from ``git status`` alone. ``status`` is
-    ``None`` outside git, or for a file git sees no change in.
+    ``None`` for a file with no change known.
     """
 
     path: str
@@ -150,6 +150,9 @@ class ChangedFile(BaseModel):
     removed: int | None = None
     size: int | None = None
     mtime: float | None = None
+    base: Literal["version", "head"] | None = None
+    """What ``status`` and the counts compare the file with: the version
+    kept before this chat first changed it, or git's ``HEAD``."""
 
 
 class WorkspaceChanges(BaseModel):
@@ -159,6 +162,11 @@ class WorkspaceChanges(BaseModel):
     git: bool
     truncated: bool = False
     files: list[ChangedFile]
+    uncounted: bool = False
+    """Counting stopped at the request's byte budget: some of the chat's
+    files have no counts, so their sum says nothing."""
+    head: bool = False
+    """The work tree has a commit to compare with (``git`` only)."""
 
 
 class WorkspaceDiff(BaseModel):
@@ -391,9 +399,11 @@ class ChatRequest(BaseModel):
     # with create_app(workspaces=); None: the agent's own. Fixed for the
     # chat's life — an existing chat ignores it.
     workspace: str | None = Field(default=None, max_length=4096)
-    # A new chat's model, on a server whose chats pick one
-    # (``features.chat_model``); None: the server's default. An existing
-    # chat keeps its own (PATCH the session to change it).
+    # The run's model, on a server whose chats pick one
+    # (``features.chat_model``); an explicit null: the server's default. A new
+    # chat keeps it as its own; for an existing one it is this message's run's
+    # alone (PATCH the session to change the chat's), and left out, the
+    # chat's own applies.
     model: str | None = Field(default=None, max_length=64)
 
     _bounded = field_validator("context")(lambda value: _bounded_context(value))
@@ -848,7 +858,8 @@ class SessionPatch(BaseModel):
     alone tells an explicit ``null`` (back on the server's default) from a
     field left out."""
 
-    title: str | None = Field(default=None, min_length=1, max_length=120)
+    # "" (or only spaces) clears the title; no generated title replaces it.
+    title: str | None = Field(default=None, max_length=120)
     pinned: bool | None = None
     # Archiving unpins; pinning (or a message from the user) brings back.
     archived: bool | None = None

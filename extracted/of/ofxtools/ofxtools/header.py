@@ -29,6 +29,7 @@ __all__ = [
 
 
 # stdlib imports
+import codecs
 import logging
 import re
 from typing import Any, BinaryIO, TypeAlias, cast
@@ -75,18 +76,19 @@ class OFXHeaderBase:
 class OFXHeaderV1(OFXHeaderBase):
     """Header for OFX version 1"""
 
-    ofxheader = Types.OneOf(100)
-    data = Types.OneOf("OFXSGML")
-    version = Types.Integer(length=3)
-    security = Types.OneOf("NONE", "TYPE1")
-    encoding = Types.OneOf("USASCII", "UNICODE", "UTF-8")
+    # All fields are required; __init__() supplies defaults for any omitted.
+    ofxheader = Types.OneOf(100, required=True)
+    data = Types.OneOf("OFXSGML", required=True)
+    version = Types.Integer(length=3, required=True)
+    security = Types.OneOf("NONE", "TYPE1", required=True)
+    encoding = Types.OneOf("USASCII", "UNICODE", "UTF-8", required=True)
     # DRY - mapping of CHARSET: codec used below in codec()
     #  https://docs.python.org/3/library/codecs.html#standard-encodings
     codecs = {"ISO-8859-1": "latin_1", "1252": "cp1252", "NONE": "utf_8"}
-    charset = Types.OneOf(*codecs)
-    compression = Types.OneOf("NONE")
-    oldfileuid = Types.String(36)
-    newfileuid = Types.String(36)
+    charset = Types.OneOf(*codecs, required=True)
+    compression = Types.OneOf("NONE", required=True)
+    oldfileuid = Types.String(36, required=True)
+    newfileuid = Types.String(36, required=True)
 
     # 1) Although the OFX spec requires formatting OFX headers as
     # "HEADER:VALUE", apparently some FIs are inserting whitespace between
@@ -173,11 +175,12 @@ class OFXHeaderV1(OFXHeaderBase):
 class OFXHeaderV2(OFXHeaderBase):
     """Header for OFX version 2"""
 
-    ofxheader = Types.OneOf(200)
-    version = Types.OneOf(200, 201, 202, 203, 210, 211, 220)
-    security = Types.OneOf("NONE", "TYPE1")
-    oldfileuid = Types.String(36)
-    newfileuid = Types.String(36)
+    # All fields are required; __init__() supplies defaults for any omitted.
+    ofxheader = Types.OneOf(200, required=True)
+    version = Types.OneOf(200, 201, 202, 203, 210, 211, 220, required=True)
+    security = Types.OneOf("NONE", "TYPE1", required=True)
+    oldfileuid = Types.String(36, required=True)
+    newfileuid = Types.String(36, required=True)
 
     regex = re.compile(
         r"""<\?OFX\s+
@@ -266,6 +269,11 @@ def parse_header(source: BinaryIO) -> tuple[OFXHeaderType, str]:
         raw = source.readline()
         if not raw:  # EOF — stop rather than blocking forever on a slow/broken FI
             break
+        # Skip a UTF-8 byte order mark, which XML 1.0 section 4.3.3 allows
+        # before the XML declaration
+        if raw.startswith(codecs.BOM_UTF8):
+            raw = raw[len(codecs.BOM_UTF8) :]
+            header_start += len(codecs.BOM_UTF8)
         line = raw.decode("ascii", "replace")
         if line.strip():
             found_header = True
@@ -291,14 +299,20 @@ def parse_header(source: BinaryIO) -> tuple[OFXHeaderType, str]:
         message = decoded_source[header_end_index:]
     else:
         logger.debug("No XML declaration - OFX version 1")
-        rawheader = line + "\n"
+        rawheader = line
         # First line is OFXHEADER; need to read next 8 lines for a fixed
         # total of 9 fields required by OFX v1 spec.
+        #
+        # If the header omits optional fields (e.g. COMPRESSION), these reads
+        # run past the header into the body, which may be encoded in a non-ASCII
+        # charset.  Decode with errors="replace", which maps each byte to exactly
+        # one character, so the regex match offset still equals the byte offset
+        # used by seek() below.
         for _ in range(8):
             raw = source.readline()
             if not raw:  # EOF
                 break
-            rawheader += raw.decode("ascii")
+            rawheader += raw.decode("ascii", "replace")
 
         header, header_end_offset = OFXHeaderV1.parse(rawheader)
 

@@ -97,9 +97,11 @@ class TerminalMixin:
         *,
         accounting: dict | None = None,
         deferred: bool = True,
+        should_beat: bool = True,
     ) -> dict:
         """Journal the terminal PATCH behind this run's queued ops. ``deferred=False``: a close
-        `finish()` then waits on (it is not marked `probe_finish.deferred`)."""
+        `finish()` then waits on (it is not marked `probe_finish.deferred`). ``should_beat=False``: a leased
+        handle skips its draining beat (a spent limit's sliver goes to the direct close)."""
         # Behind the open's snapshot writes too: an interrupted close may get here before
         # `_close_finalize` settled them, so shut that gate now, without waiting (plan O3).
         self._settle_open_snapshot(time.monotonic())
@@ -177,7 +179,7 @@ class TerminalMixin:
         # helper, because this site and `_settle_journaled_finish` used to be
         # near-duplicates and only one of them got fixed.
         self._client.hand_off_delivery()
-        if leased:
+        if leased and should_beat:
             # AFTER the verdict is on disk: bounded, best-effort.
             self._draining_beat()
         return {"finish_queued": True, "delivered": 0, "remaining": pending_count + 1}

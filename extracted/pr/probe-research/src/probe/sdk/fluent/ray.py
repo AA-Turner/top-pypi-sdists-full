@@ -30,7 +30,9 @@ if TYPE_CHECKING:
 # So a ``sys.exit`` on that thread closes the run the thread opened, THERE, with
 # no budget: ``flush_timeout=0`` sends nothing, it queues the verdict (the lease
 # release) behind the run's data and hands the queue to the detached outbox
-# worker -- milliseconds of local work. That worker is started again at exit,
+# worker -- milliseconds of local work. On a throwaway disk the close is then
+# also sent directly within 150 ms, marking what is still queued (D28, PR16:
+# closing/drain.py `_SPENT_LIMIT_DIRECT_CLOSE_SECONDS`). That worker is started again at exit,
 # past Ray's kill of the actor's children (`_arm_ray_trial_exit`). The
 # verdict is the exit code's, as for any ``sys.exit``: Ray's stop is 0, so
 # `completed` -- Tune records the trial TERMINATED, as one that ran every

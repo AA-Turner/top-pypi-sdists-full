@@ -9,19 +9,19 @@ from setuptools import setup, find_packages
 
 setup(
     name='sqlmap',
-    version='1.10.11',
+    version='1.10.12',
     description='Automatic SQL injection and database takeover tool',
     long_description=open('README.rst').read(),
     long_description_content_type='text/x-rst',
-    author='Bernardo Damele Assumpcao Guimaraes, Miroslav Stampar',
-    author_email='bernardo@sqlmap.org, miroslav@sqlmap.org',
+    author='Miroslav Stampar, Bernardo Damele Assumpcao Guimaraes',
+    author_email='miroslav@sqlmap.org, bernardo@sqlmap.org',
     url='https://sqlmap.org',
     project_urls={
         'Documentation': 'https://github.com/sqlmapproject/sqlmap/wiki',
         'Source': 'https://github.com/sqlmapproject/sqlmap/',
         'Tracker': 'https://github.com/sqlmapproject/sqlmap/issues',
     },
-    download_url='https://github.com/sqlmapproject/sqlmap/archive/1.10.11.zip',
+    download_url='https://github.com/sqlmapproject/sqlmap/archive/1.10.12.zip',
     license='GNU General Public License v2 (GPLv2)',
     packages=['sqlmap'],
     package_dir={'sqlmap':'sqlmap'},

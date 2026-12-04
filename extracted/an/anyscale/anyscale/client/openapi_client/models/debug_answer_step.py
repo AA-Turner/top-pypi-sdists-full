@@ -40,7 +40,8 @@ class DebugAnswerStep(object):
         'why': 'str',
         'snippet': 'str',
         'snippet_lang': 'SnippetLanguage',
-        'actions': 'list[DebugStepAction]'
+        'actions': 'list[DebugStepAction]',
+        'change': 'DebugStepChange'
     }
 
     attribute_map = {
@@ -51,10 +52,11 @@ class DebugAnswerStep(object):
         'why': 'why',
         'snippet': 'snippet',
         'snippet_lang': 'snippet_lang',
-        'actions': 'actions'
+        'actions': 'actions',
+        'change': 'change'
     }
 
-    def __init__(self, text=None, kind=None, condition=None, where=None, why=None, snippet=None, snippet_lang=None, actions=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, text=None, kind=None, condition=None, where=None, why=None, snippet=None, snippet_lang=None, actions=None, change=None, local_vars_configuration=None):  # noqa: E501
         """DebugAnswerStep - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -68,6 +70,7 @@ class DebugAnswerStep(object):
         self._snippet = None
         self._snippet_lang = None
         self._actions = None
+        self._change = None
         self.discriminator = None
 
         self.text = text
@@ -84,6 +87,8 @@ class DebugAnswerStep(object):
             self.snippet_lang = snippet_lang
         if actions is not None:
             self.actions = actions
+        if change is not None:
+            self.change = change
 
     @property
     def text(self):
@@ -114,7 +119,7 @@ class DebugAnswerStep(object):
     def kind(self):
         """Gets the kind of this DebugAnswerStep.  # noqa: E501
 
-        FIX, VERIFY, MITIGATION, IF_STILL_FAILING, ESCALATE, ALTERNATIVE, PREVENT or STEP.  # noqa: E501
+        What the step is for. Ignore a kind not listed here. One of: - FIX: the change that stops the failure; always the first step when there is one. - VERIFY: how to check the fix (often a re-run). - MITIGATION: a stopgap until the fix lands. - IF_STILL_FAILING: what to do if the failure remains; `condition` holds its If-clause. - ESCALATE: hand the failure to Anyscale support, a cloud admin or the cloud provider. - ALTERNATIVE: another way to the same fix. - OPTIONAL: worth doing, not needed to stop the failure. - STEP: any other step.  # noqa: E501
 
         :return: The kind of this DebugAnswerStep.  # noqa: E501
         :rtype: str
@@ -125,7 +130,7 @@ class DebugAnswerStep(object):
     def kind(self, kind):
         """Sets the kind of this DebugAnswerStep.
 
-        FIX, VERIFY, MITIGATION, IF_STILL_FAILING, ESCALATE, ALTERNATIVE, PREVENT or STEP.  # noqa: E501
+        What the step is for. Ignore a kind not listed here. One of: - FIX: the change that stops the failure; always the first step when there is one. - VERIFY: how to check the fix (often a re-run). - MITIGATION: a stopgap until the fix lands. - IF_STILL_FAILING: what to do if the failure remains; `condition` holds its If-clause. - ESCALATE: hand the failure to Anyscale support, a cloud admin or the cloud provider. - ALTERNATIVE: another way to the same fix. - OPTIONAL: worth doing, not needed to stop the failure. - STEP: any other step.  # noqa: E501
 
         :param kind: The kind of this DebugAnswerStep.  # noqa: E501
         :type: str
@@ -272,6 +277,29 @@ class DebugAnswerStep(object):
         """
 
         self._actions = actions
+
+    @property
+    def change(self):
+        """Gets the change of this DebugAnswerStep.  # noqa: E501
+
+        FIX only: present only when the fix changes the job config or the compute config and came with a YAML snippet that parsed to edits at dotted paths. Null otherwise, including a config fix with no snippet: then the OPEN_*_CONFIG action, the step's text and its snippet carry the fix.  # noqa: E501
+
+        :return: The change of this DebugAnswerStep.  # noqa: E501
+        :rtype: DebugStepChange
+        """
+        return self._change
+
+    @change.setter
+    def change(self, change):
+        """Sets the change of this DebugAnswerStep.
+
+        FIX only: present only when the fix changes the job config or the compute config and came with a YAML snippet that parsed to edits at dotted paths. Null otherwise, including a config fix with no snippet: then the OPEN_*_CONFIG action, the step's text and its snippet carry the fix.  # noqa: E501
+
+        :param change: The change of this DebugAnswerStep.  # noqa: E501
+        :type: DebugStepChange
+        """
+
+        self._change = change
 
     def to_dict(self):
         """Returns the model properties as a dict"""

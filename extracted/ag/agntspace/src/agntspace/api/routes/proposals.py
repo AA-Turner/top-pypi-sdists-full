@@ -1102,6 +1102,18 @@ def _load_capability_proposals(vault_dir: Path, kind: str) -> list[dict[str, Any
             "/api/category-orphans/proposals/{id}/reject",
         ),
         # 2026-11-21 — the same edit in several of the agent's email drafts.
+        "video-style-study": (
+            "video_style_study",
+            "/proposals?kind=video_style_study",
+            "/api/video-style-studies/proposals/{id}/approve",
+            "/api/video-style-studies/proposals/{id}/reject",
+        ),
+        "video-style-rule": (
+            "video_style_rule",
+            "/proposals?kind=video_style_rule",
+            "/api/video-style-rules/proposals/{id}/approve",
+            "/api/video-style-rules/proposals/{id}/reject",
+        ),
         "email-style-rule": (
             "email_style_rule",
             "/proposals?kind=email_style_rule",
@@ -2075,6 +2087,8 @@ async def aggregate_pending_proposals(
         ("market_data_gap", lambda: _load_capability_proposals(vault_dir, "market-data-gap")),
         ("category_orphan", lambda: _load_capability_proposals(vault_dir, "category-orphan")),
         ("email_style_rule", lambda: _load_capability_proposals(vault_dir, "email-style-rule")),
+        ("video_style_rule", lambda: _load_capability_proposals(vault_dir, "video-style-rule")),
+        ("video_style_study", lambda: _load_capability_proposals(vault_dir, "video-style-study")),
         # 2026-09-01 — duplicate-audit summary card (deep-links to /finance/duplicates)
         ("finance_duplicate", lambda: _load_capability_proposals(vault_dir, "finance-duplicate")),
         # 2026-08-27 (people v2) — evidenced persons with no contact card

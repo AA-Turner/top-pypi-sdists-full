@@ -53,6 +53,8 @@ from lib.core.settings import HUFFMAN_PROBE_LIMIT
 from lib.core.settings import HUFFMAN_PRIOR_WEIGHTS
 from lib.core.settings import CATALOG_IDENTIFIERS_PRIOR_PEAK
 from lib.core.settings import DUMP_CHARSET_STABLE_ROWS
+from lib.core.settings import DUMP_MATCH_HISTORY_LIMIT
+from lib.core.settings import DUMP_MATCH_ORDER
 from lib.core.settings import LOW_CARDINALITY_MAX_GUESSES
 from lib.core.settings import LOW_CARDINALITY_THRESHOLD
 from lib.core.settings import NAME_PREDICTION_CONTEXTS
@@ -100,11 +102,16 @@ def normalizedExpression(expression):
 
     >>> normalizedExpression("SELECT name FROM users LIMIT 3,1") == normalizedExpression("SELECT name FROM users LIMIT 7,1")
     True
+    >>> normalizedExpression("SELECT name FROM (SELECT name, ROW_NUMBER() OVER (ORDER BY id) AS CAP FROM users)x WHERE CAP=3") == normalizedExpression("SELECT name FROM (SELECT name, ROW_NUMBER() OVER (ORDER BY id) AS CAP FROM users)x WHERE CAP=7")
+    True
+    >>> normalizedExpression("SELECT FIRST 1 SKIP 3 name FROM users") == normalizedExpression("SELECT FIRST 1 SKIP 7 name FROM users")
+    True
     """
 
     retVal = expression
 
-    for pattern in (r"\bLIMIT\s+\d+\s*,\s*\d+", r"\bLIMIT\s+\d+\s+OFFSET\s+\d+", r"\bOFFSET\s+\d+", r"\bLIMIT\s+\d+", r"\bROWNUM\b\s*[<>=]+\s*\d+", r"\bTOP\s+\d+", r"\bFETCH\s+(?:FIRST|NEXT)\s+\d+"):
+    for pattern in (r"\bLIMIT\s+\d+\s*,\s*\d+", r"\bLIMIT\s+\d+\s+OFFSET\s+\d+", r"\bOFFSET\s+\d+", r"\bLIMIT\s+\d+", r"\bROWNUM\b\s*[<>=]+\s*\d+", r"\bTOP\s+\d+", r"\bFETCH\s+(?:FIRST|NEXT)\s+\d+",
+                    r"\bCAP\s*[<>=]+\s*\d+", r"\bROWS\s+\d+\s+TO\s+\d+", r"\bSKIP\s+\d+", r"%VID\s*>\s*\d+", r"\bTOP\s*\(\s*\d+\s*,\s*\d+\s*\)", r"\bx\.y-1=\d+"):
         retVal = re.sub(pattern, lambda match: re.sub(r"\d+", "?", match.group(0)), retVal, flags=re.I)
 
     return retVal
@@ -299,6 +306,42 @@ def _resemblesNeitherModel(page):
 
     return True
 
+def recordDumpValue(columnKey, value):
+    """
+    Records a retrieved dump cell into the column's models: low-cardinality cache (frequency-tracked so
+    the most common values are probed first; bounded so a clearly high-cardinality column stops
+    accumulating), observed character set, length histogram and the match model's history. Guarded by
+    the prediction lock because value-parallel dump workers update these concurrently.
+    """
+
+    ordinals = set(ord(_) for _ in value if ord(_) < 128)
+
+    with kb.locks.prediction:
+        seen = kb.lowCardCache.setdefault(columnKey, {})
+        if value in seen or len(seen) <= LOW_CARDINALITY_THRESHOLD + 2:
+            seen[value] = seen.get(value, 0) + 1
+
+        if ordinals:
+            existing = kb.dumpCharset.setdefault(columnKey, set())
+            grew = not ordinals.issubset(existing)   # did this row introduce a never-seen character?
+            existing.update(ordinals)
+            # Trust the observed alphabet as closed only after it stays unchanged for several consecutive
+            # rows. A column that keeps growing (monotonic PK, high-entropy text) resets the counter and
+            # never triggers the restricted search, so it is never charged the miss-then-escalate cost.
+            kb.dumpCharsetStable[columnKey] = 0 if grew else kb.dumpCharsetStable.get(columnKey, 0) + 1
+
+        lengths = kb.dumpLengths.setdefault(columnKey, {})
+        lengths[len(value)] = lengths.get(len(value), 0) + 1
+
+        history, table = kb.dumpMatch["history"], kb.dumpMatch["table"]
+        if len(history) > DUMP_MATCH_HISTORY_LIMIT:  # Note: plain reset (a sliding window would keep more on huge dumps)
+            del history[:]
+            table.clear()
+        for char in value + "\0":
+            if len(history) >= DUMP_MATCH_ORDER:
+                table["".join(history[-DUMP_MATCH_ORDER:])] = len(history)
+            history.append(char)
+
 def bisection(payload, expression, length=None, charsetType=None, firstChar=None, lastChar=None, dump=False):
     """
     Bisection algorithm that can be used to perform blind SQL injection
@@ -327,7 +370,7 @@ def bisection(payload, expression, length=None, charsetType=None, firstChar=None
     threadData = getCurrentThreadData()
     threadData.lowCardHit = False  # set when this value is confirmed by the (self-verifying) low-card guess
     timeBasedCompare = (getTechnique() in (PAYLOAD.TECHNIQUE.TIME, PAYLOAD.TECHNIQUE.STACKED))
-    retVal = hashDBRetrieve(expression, checkConf=True)
+    retVal = hashDBRetrieve(expression, checkConf=True) if not (conf.firstChar or conf.lastChar) else None  # Note: stored (complete) value doesn't correspond to a --first/--last range
 
     if retVal:
         if conf.repair and INFERENCE_UNKNOWN_CHAR in retVal:
@@ -451,7 +494,8 @@ def bisection(payload, expression, length=None, charsetType=None, firstChar=None
                         incrementCounter(getTechnique())
                     if hit:
                         threadData.lowCardHit = True
-                        return getCounter(getTechnique()), candidate
+                        recordDumpValue(columnKey, candidate)
+                        return getCounter(getTechnique()), safecharencode(candidate) if kb.safeCharEncode else candidate
 
         # Model driving the Huffman set-membership tree. Name enumeration keys on the enumeration context
         # and is seeded with the fingerprinted back-end's identifier prior, so the tree predicts a name
@@ -584,6 +628,50 @@ def bisection(payload, expression, length=None, charsetType=None, firstChar=None
 
             return _check()
 
+        matchState = {"ptr": None, "length": 0, "position": None}
+
+        def matchPredict():
+            """
+            PAQ-style match model over the values retrieved so far in this dump (separated by "\\0"): returns
+            the ordinal that followed the most recent earlier occurrence of the current context (0 meaning
+            end-of-string), following that occurrence for as long as it keeps predicting right (copies like
+            a username inside an email, repeated addresses, dictionary words). None if there is nothing.
+            """
+
+            history = kb.dumpMatch["history"]
+            ptr, length = matchState["ptr"], matchState["length"]
+
+            if ptr is not None and matchState["position"] == len(partialValue) - 1 and ptr < len(history) and history[ptr] == partialValue[-1]:
+                ptr, length = ptr + 1, length + 1
+            else:
+                context = ("".join(history[-DUMP_MATCH_ORDER:]) + partialValue)[-DUMP_MATCH_ORDER:]
+                ptr, length = kb.dumpMatch["table"].get(context), 0
+
+            matchState.update(ptr=ptr, length=length, position=len(partialValue))
+
+            try:
+                ordinal = ord(history[ptr]) if ptr is not None else None
+            except IndexError:  # history was reset in the meantime
+                ordinal = None
+
+            return ordinal if ordinal is not None and ordinal < 128 else None
+
+        def learnMatch(predicted, actual):
+            if predicted is not None:
+                accuracyKey = (columnKey, min(matchState["length"], 12))
+                with kb.locks.prediction:
+                    hits, tries = kb.dumpMatch["accuracy"].get(accuracyKey, (1, 2))
+                    kb.dumpMatch["accuracy"][accuracyKey] = (hits + (actual == predicted), tries + 1)
+
+        def endProbe(idx):
+            """
+            Returns whether there is a character at the given position ('>0' with the classic template)
+            """
+
+            result = Request.queryPage(safeStringFormat(payload, (expressionUnescaped, idx, 0)), timeBasedCompare=timeBasedCompare, raise404=False)
+            incrementCounter(getTechnique())
+            return result
+
         def huffmanChar(idx):
             """
             Adaptive retrieval of a single character using set-membership ("... IN (...)")
@@ -610,11 +698,50 @@ def bisection(payload, expression, length=None, charsetType=None, firstChar=None
             # the model - even raced under threads - only ever affects speed, never the returned value.
             context = partialValue[-huffmanOrder:] if huffmanOrder > 0 else ""
             weights = contextWeights(model, huffmanPrior, huffmanOrder, partialValue)
+            leaves = [weights.get(_, 0) + HUFFMAN_PRIOR_WEIGHTS.get(_, 1) for _ in xrange(128)]
+            predicted = None
+
+            # Sequential dump retrieval only. End-of-string hazard: probability that the value ends at this
+            # position given that it reached it, from the column's length histogram (fixed-length values like
+            # hashes/dates end in ~1 request instead of the deep, never-learned 0 leaf). Match model: favor
+            # the character predicted by matchPredict() as much as it has proven right for this column.
+            if columnKey is not None and numThreads == 1:
+                predicted = matchPredict()
+                if predicted is not None:
+                    accuracyKey = (columnKey, min(matchState["length"], 12))
+                    with kb.locks.prediction:
+                        hits, tries = kb.dumpMatch["accuracy"].get(accuracyKey, (1, 2))
+                    probability = float(hits) / tries
+                    leaves[predicted] = max(leaves[predicted], probability / (1 - probability) * (sum(leaves) - leaves[predicted]))
+
+                position = len(partialValue)
+                with kb.locks.prediction:
+                    lengths = dict(kb.dumpLengths.get(columnKey) or ())
+                atLeast = sum(count for length_, count in lengths.items() if length_ >= position)
+                if atLeast:
+                    hazard = (lengths.get(position, 0) + 0.1) / (atLeast + 0.2)
+                    leaves[0] = max(hazard / (1 - hazard) * (sum(leaves) - leaves[0]), 0.001)
+
+                    # A likely end is asked directly ('>0' is false both for 0 and for the NULL that e.g. Microsoft
+                    # SQL Server and Oracle return past the end, which no "IN (...)" can match). At a hazard of
+                    # 1/2 or more this costs the same as the 0 leaf at the root of the tree
+                    if hazard >= 0.5:
+                        if not endProbe(idx):
+                            learnMatch(predicted, 0)
+                            return None
+                        leaves[0] = 0
+
+            escape = max(weights.get(ESCAPE, 0), 1)
+
+            # Back-end returning NULL past the end: the 0 leaf can never match, so its (end-of-string) weight
+            # goes to the escape leaf, which is then told apart from a non-ASCII character by a single '>0'
+            if kb.huffmanNullEnd:
+                escape, leaves[0] = escape + leaves[0], 0
 
             heap = []
-            for order, ordinal in enumerate(xrange(128)):
-                heapq.heappush(heap, (weights.get(ordinal, 0) + HUFFMAN_PRIOR_WEIGHTS.get(ordinal, 1), order, (ordinal,)))
-            heapq.heappush(heap, (max(weights.get(ESCAPE, 0), 1), 128, (ESCAPE,)))
+            for ordinal in xrange(128):
+                heapq.heappush(heap, (leaves[ordinal], ordinal, (ordinal,)))
+            heapq.heappush(heap, (escape, 128, (ESCAPE,)))
 
             counter = 129
             while len(heap) > 1:
@@ -666,9 +793,20 @@ def bisection(payload, expression, length=None, charsetType=None, firstChar=None
             value = node[0]
 
             if value == ESCAPE:
+                # Past-the-end NULL (e.g. Microsoft SQL Server, Oracle) fails every membership test too; one
+                # '>0' tells it apart from a genuine non-ASCII character (saving the whole fallback bisection)
+                if columnKey is not None and numThreads == 1 and not endProbe(idx):
+                    kb.huffmanNullEnd = True
+                    learnMatch(predicted, 0)
+                    return None
+
+                learnMatch(predicted, value)
+
                 with kb.locks.prediction:
                     model.setdefault(context, {})[ESCAPE] = model.setdefault(context, {}).get(ESCAPE, 0) + 1
                 return _HUFFMAN_FALLBACK
+
+            learnMatch(predicted, value)
 
             if value == 0:
                 # ORD(MID(..)) of an empty (past end-of-string) character is 0; mirror the classic
@@ -1251,7 +1389,7 @@ def bisection(payload, expression, length=None, charsetType=None, firstChar=None
                     and 0 < len(finalValue) <= PREDICTION_FEEDBACK_MAX_LENGTH
                     and len(kb.commonOutputs.get(kb.partRun) or ()) < PREDICTION_FEEDBACK_MAX_ITEMS):
                 kb.commonOutputs.setdefault(kb.partRun, set()).add(finalValue)
-        elif partialValue:
+        elif partialValue and not (conf.firstChar or conf.lastChar):  # Note: same as above (otherwise resumed as the start of the complete value)
             hashDBWrite(expression, "%s%s" % (PARTIAL_VALUE_MARKER if not conf.hexConvert else PARTIAL_HEX_VALUE_MARKER, partialValue))
 
     if conf.hexConvert and not any((abortedFlag, conf.api, kb.bruteMode)):
@@ -1273,25 +1411,8 @@ def bisection(payload, expression, length=None, charsetType=None, firstChar=None
 
     _ = finalValue or partialValue
 
-    # Record this cell for the column's low-cardinality guessing cache (frequency-tracked so the most
-    # common values are probed first; bounded so a clearly high-cardinality column stops accumulating).
     if columnKey is not None and finalValue:
-        # Track the column's low-cardinality cache and observed character set. Guarded by the prediction
-        # lock because value-parallel dump workers update these concurrently.
-        ordinals = set(ord(_c) for _c in finalValue if ord(_c) < 128)
-        with kb.locks.prediction:
-            seen = kb.lowCardCache.setdefault(columnKey, {})
-            if finalValue in seen or len(seen) <= LOW_CARDINALITY_THRESHOLD + 2:
-                seen[finalValue] = seen.get(finalValue, 0) + 1
-
-            if ordinals:
-                existing = kb.dumpCharset.setdefault(columnKey, set())
-                grew = not ordinals.issubset(existing)   # did this row introduce a never-seen character?
-                existing.update(ordinals)
-                # Trust the observed alphabet as closed only after it stays unchanged for several consecutive
-                # rows. A column that keeps growing (monotonic PK, high-entropy text) resets the counter and
-                # never triggers the restricted search, so it is never charged the miss-then-escalate cost.
-                kb.dumpCharsetStable[columnKey] = 0 if grew else kb.dumpCharsetStable.get(columnKey, 0) + 1
+        recordDumpValue(columnKey, finalValue)
 
     # Oracle-reliability litmus: on bulk extraction (dumps / name enumeration) periodically fire a
     # known-answer differential so an always-true / flaky / degraded channel that would otherwise dump

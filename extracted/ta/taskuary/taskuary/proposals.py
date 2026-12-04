@@ -20,7 +20,7 @@ import json, re, time
 from .say import said as _said            # a failure written to the chat is said in his words (say.py)
 from loguru import logger
 from .timewords import plural
-from . import buttons, words
+from . import buttons
 
 MARK = 'TASKUARY-PROPOSE'
 BLOCK = re.compile(MARK + r'\s*(\{.*?\})', re.S)     # only for cutting junk a decode could not read (strip)
@@ -73,10 +73,6 @@ ACTIONS = {
     # a workflow step that failed, fixed by the model on the owner's say-so (flow.repair): the new list is saved only past their yes
     'repair_workflow': ("change this workflow's steps to the repaired list", ('source_id', 'flow'), None),
     'change_setup': ("change a report's or dashboard's setup", ('source_id', 'patch'), None),
-    # an agent that did a kind of job that will recur: its SKILL.md is filed only past the owner's click (skills.py). A change to one
-    # he has is the same card - what the outcome ledger counted about a kind of work as a `block` on it (skill_facts.py), or `lessons`
-    # onto it (skills.with_lessons, the owner 2026-11-05): a derived line never edits a skill on its own
-    'save_skill': ('save a SKILL - how this kind of job is done here - for the next agent to use', ('slug', 'text'), 'playbooks_enabled'),
     # An instruction that BELONGS in a switch should be written there, not left as a note the
     # classifier merely weighs - but nothing may change a switch on its own. So it arrives as a
     # proposal: the assistant says which switch it means, the owner's click applies it, and only the
@@ -168,9 +164,13 @@ MARKS = ('closeout', 'flow_run')
 
 # A POST IS DRAWN AS THE POST (the owner, 2026-11-05: "it's not showing the post and the image as a linkedin post and asking me if i want to
 # post it"): a run_tool on one of these is the owner's words on a network, so its card shows them as a post, editable, with the picture
-# where the network takes one - and what the owner left in the box is what goes. MEDIA: the ones that carry a picture from here.
+# where the network takes one - and what the owner left in the box is what goes. MEDIA: the ones that carry a picture from here - each whose
+# act declares a picture in the one catalogue (connectorcatalog.json), never a list beside it that drifts from what its tool says it takes
 POSTS = {'linkedin_post': 'LinkedIn', 'bluesky_post': 'Bluesky', 'mastodon_post': 'Mastodon', 'reddit_post': 'Reddit', 'x_post': 'X'}
-MEDIA = {'linkedin_post', 'x_post'}
+def _media() -> frozenset:
+    from .connectorcatalog import action_for
+    return frozenset(t for t in POSTS if any(f['type'] == 'image' for f in (action_for(t) or {}).get('fields') or ()))
+MEDIA = _media()
 
 
 def is_post(p: dict) -> bool: return (p or {}).get('action') == 'run_tool' and (p or {}).get('type') in POSTS
@@ -221,17 +221,29 @@ def via_browser(store, rid: int, text: str, actor: str = 'owner', fields: dict =
     words = str(p.get('text') or '').strip()
     if not words: return {'ok': False, 'why': 'The post has no words to put up.'}
     p = {**p, 'text': words, 'result': {'browser': True}}
+    if not store.decide_review(int(rid), 'approved', json.dumps(p), actor):
+        return {'ok': True, 'status': (store.get_review(int(rid)) or {}).get('Status'), 'already': True}
+    from . import sitepost
+    # ...AND TASKUARY PUTS IT UP ON THE CARD (sitepost; locked rule 1: his press is the site's own Post of exactly those words), its other tabs
+    # waiting on that card (walk 3, F1): only where that cannot begin here does the press move on to its agent at once (hand_post)
+    if sitepost.start(store, int(rid)): return {'ok': True, 'status': 'approved', 'posting': True}
+    return {'ok': True, 'status': 'approved', 'told': hand_post(store, int(rid), actor)}
+# ...A POST THE CARD CANNOT FINISH MOVES ON AT ONCE (the owner, 2026-12-02: "if it can't be solved on card it should move on always"): its agent
+# is woken now with his words - and with what is `left` where Taskuary began it on the card (sitepost)
+def hand_post(store, rid: int, actor: str = 'owner', left: str = '') -> str:
+    "Post `rid` he pressed for the browser, handed to its agent for the site. -> how it was told ('' where no agent took it)."
+    from . import cardqueue, connectorcatalog as cat, general, outputs
+    rv = store.get_review(int(rid)) or {}
+    p, tid = cardqueue._pressed(rv), int(rv['TaskId'])
+    # ...its tabs still waiting leave its card, to come back as a new one once this post is over (cardqueue.move_on, bring_back)
+    cardqueue.move_on(store, rv)
+    p = {**p, 'result': {**{k: v for k, v in (p.get('result') or {}).items() if k not in ('posting', 'signin')}, **({'left': left} if left else {})}}
+    store.review_result(int(rid), json.dumps(p))
     # ...and its title or content warning as he left them, told with the words: the agent's own proposal holds the ones before his edit
     lines = ''.join(f', {f["label"].lower()} "{p[f["key"]]}"' for f in (cat.action_for(p['type']) or {}).get('fields') or []
                     if f['type'] == 'line' and f.get('edit') and str(p.get(f['key']) or '').strip())
-    if not store.decide_review(int(rid), 'approved', json.dumps(p), actor):
-        return {'ok': True, 'status': (store.get_review(int(rid)) or {}).get('Status'), 'already': True}
-    from . import cardqueue, general, outputs
-    tid, pic = int(rv['TaskId']), f" with the picture {outputs.folder(int(rv['TaskId'])) / p['image']}" if p.get('image') else ''
-    said = BROWSER_POST.format(network=POSTS[p['type']], pic=pic + lines, words=words)
-    # ...A POST THE CARD CANNOT FINISH MOVES ON AT ONCE (cardqueue.move_on; the owner, 2026-12-02: "if it can't be solved on card it should move on
-    # always"): the tabs still waiting leave its card, to come back as a new one once this work is over, and its agent is woken now
-    cardqueue.move_on(store, rv)
+    pic = f" with the picture {outputs.folder(tid) / p['image']}" if p.get('image') else ''
+    said = BROWSER_POST.format(network=POSTS[p['type']], pic=pic + lines, words=p['text']) + (f' {left}' if left else '')
     owed = [r for r in cardqueue.unheard_failures(store, tid) if r['ReviewId'] != int(rid)]
     # ...AND ITS CARD SAYS HANDED ONLY ONCE THE AGENT HAS IT (the owner, 2026-12-02: "If handing to agent then it should hand to agent. Never leave
     # user hanging"): `told` on its result is written where the words reached the agent; until then the card reads as handing it over
@@ -242,7 +254,7 @@ def via_browser(store, rid: int, text: str, actor: str = 'owner', fields: dict =
     if not told:                                          # ...no agent took it: nothing runs - said on its card, the tabs moved stand again
         store.review_unhanded(int(rid), 'superseded', 'no agent could take it - check that an AI is connected in Settings, then Try again', NO_AGENT)
         cardqueue.bring_back(store, tid)
-    return {'ok': True, 'status': 'approved', 'told': told}
+    return told
 NO_AGENT = 'handed to no agent'
 
 
@@ -287,8 +299,8 @@ def _edited(p: dict, final_text, fields: dict = None) -> dict:
 
 
 # A CHANGE TO SOMETHING STORED IS SHOWN AS WHAT IT WILL BE (the owner, 2026-11-24: "to edit text it should show the edited text?"): a routine's or
-# a report's new words each in a box of their own beside what they were (workflows.change_card), a setting's old value beside its new one, a
-# skill page beside the page it replaces - so the card can mark where it changed
+# a report's new words each in a box of their own beside what they were (workflows.change_card), a setting's old value beside its new one - so
+# the card can mark where it changed
 CHANGES = ('repair_workflow', 'change_setup')
 def change_card(store, p: dict) -> dict:
     a = p.get('action')
@@ -301,17 +313,6 @@ def change_card(store, p: dict) -> dict:
             try: return json.loads((store.get_connector_by_type(c['connector']) or {}).get('ConfigJson') or '{}').get(c['name'])
             except ValueError: return None
         return {**p, 'changes': [{**c, 'was': was(c)} for c in setting_changes(p)[0]]}
-    # ...A SKILL'S CARD IS ITS PAGE (the owner, 2026-11-26: "the card that shows the changes should bring up the skill card ... and show what
-    # the agent is editing"): the page he has under that name beside the new one - none for a new skill, so all of it reads as added - and
-    # the routines that use it, by title
-    # ...BY THE NAME THE PRESS WILL FILE IT UNDER (skills.filed_as - the real walk, 2026-11-26: an agent's new page for a skill he had came with
-    # no name of its own, its card read "new" with nothing marked, and the press wrote it over the old one)
-    if a == SKILL:
-        from . import skills, workflows
-        slug = skills.filed_as(str(p.get('slug') or '').strip(), str(p.get('text') or ''))
-        if slug and (was := skills.read(slug)) is not None:
-            used = workflows.uses_skill(store).get(skills.key(slug)) or []
-            return {**p, 'slug': slug, 'was_text': was, **({'used_by': used} if used else {})}
     return p
 
 
@@ -465,7 +466,7 @@ SETTING_ALLOW = {
     'funnel_hours': 'how far back the pipe reaches',
     'funnel_max': 'how much the pipe holds at once',
     'calendar_enabled': 'read your calendar',
-    'playbooks_enabled': 'let agents follow and propose skills',
+    'playbooks_enabled': 'let agents follow skills, and the work keep them',
     'agent_issues_enabled': 'treat GitHub issues as the tracker (off = GitHub items are rows on the work rail, not tasks)',
     'email_signature': 'the signature under every email you send',        # ...an agent's word on how he signs (server.agent_remember)
 }
@@ -476,16 +477,6 @@ def a_change() -> dict: return {(n := next(iter(SETTING_ALLOW))): (SETTING_VALUE
 SETTING_VALUES = {'answer_to_agent': ('auto', 'ask', 'off')}   # timeline_fade retired with the Timeline (audit, 2026-11-05)
 
 
-# A REFUSAL NAMES THE SWITCH THAT REFUSED, AND OPENS IT (design round 2, 2026-11-18): "the owner has that switch off" named none, and an agent
-# told the owner to "turn on pull requests under Policies" - a page of mail rules with no such switch. Each switch by its label where the owner
-# sees it, and the link that opens that place
-SWITCHES = {'playbooks_enabled': ('Use skills', words.name('sorting'), words.href('sorting') + '&key=playbooks_enabled')}
-def _switch_ok(store, name) -> bool: return not name or store.get_setting(name, '1') == '1'
-def switch_off(name) -> str:
-    """The switch `name` said as the owner finds it - and as HIS CHOICE (the owner, 2026-11-25: "it should find a way around it"): "only the
-    owner turns it on" was passed on to him as a step, over a switch that ships on and that he turned off."""
-    label, where, _ = SWITCHES[name]
-    return f'"{label}" is off on {where} - the owner\'s choice; nothing waits on it'
 
 
 def parse(text: str) -> list:
@@ -608,14 +599,14 @@ def unlike_shown(rv: dict, shown, verb: str, store=None) -> dict | None:
 
 
 def validate(store, p: dict) -> tuple:
-    """(ok, reason). The whole gate: known action, required fields present, switch on."""
+    """(ok, reason). The whole gate: known action, required fields present."""
     a = p.get('action')
     # ...AND SAYS WHAT WOULD BE ONE (the owner's rules, part 4: nothing an agent calls answers without what to do next): a Claude agent
     # proposed its LinkedIn post twice as 'post_linkedin', was told only "unknown action", and handed the post to the owner as prose
     if a not in ACTIONS: return False, (f"unknown action {a!r} - the actions an agent asks for are {', '.join([*(x for x in ACTIONS if x not in NOT_ASKED), 'change_routine'])}; a post, a send or a comment on one of "
                                         f"his systems is run_tool with its `type` one of {acts(a)}, and its words in `text` (connector_id "
                                         "where that system is connected)")
-    words, need, switch = ACTIONS[a]
+    words, need, _ = ACTIONS[a]
     if a == 'settings':
         changes, why = setting_changes(p)
         if not changes: return False, why
@@ -639,19 +630,8 @@ def validate(store, p: dict) -> tuple:
     # post himself): a card that cannot be pressed is never shown, and its agent is answered with what it lacks
     if is_post(p) and not str(p.get('text') or '').strip():
         return False, f"the {POSTS[p['type']]} post has no words, and a card with nothing to say cannot be pressed - give the post's words in `text`"
-    # NOTHING EMPTY IS PUT IN FRONT OF THE OWNER: a skill that could not be filed, or says nothing of how the job is done, is refused at
-    # this one gate - the tool, a marker in the agent's words, the on-close question - and its writer is told what it lacks
-    if a == SKILL:
-        from . import skills
-        try: skills.check(str(p.get('text') or ''))
-        except ValueError as e: return False, str(e)
     from . import trackers
     if (a == 'close_item' or p.get('type') in trackers.TYPES) and (why := trackers.check(p)): return False, why
-    # A CLOSE-OUT IS THE OWNER'S OWN ACT (the owner, 2026-09-27: "ask me before merge then do it"): the switches gate what
-    # an AGENT may ask for; the owner pressing Merge or Close issue on their own task needs no agent permission turned on.
-    # Only Taskuary raises one (parse strips the mark from anything an agent wrote).
-    if not p.get('closeout') and not _switch_ok(store, switch):
-        return False, f'{a} is not permitted - {switch_off(switch)}'
     return True, words
 
 
@@ -950,30 +930,23 @@ _ISSUE = re.compile(r'github\.com/([^/]+/[^/]+)/issues/(\d+)')
 _PULL = re.compile(r'github\.com/([^/]+/[^/]+)/pull/(\d+)')
 
 
-# ── A SKILL ITS AGENT OFFERED IS A CARD OF THE LINE LIKE ANY OTHER (the owner, 2026-11-26) ───────────────────────────────────────────
-# It is raised by the agent that did the job, while the work is on his screen, and it waits as every proposal waits: an agent's own
-# finish does not cancel it (owed), and the last one answered puts the task back on him (settle). Nothing drafts one after a task's
-# ending any more, so nothing has to bring a closed task back for it.
-SKILL = 'save_skill'
-# ...a task held open for one BEFORE that (the side model drafted it after the close, and the task was marked to wait): its answer
-# still lets it go (skill_answered). Nothing sets the mark now.
-HELD = 'held:playbook'
+# ── A SKILL IS NO CARD ANY MORE (the owner, 2026-12-03: "do it without asking user"): skills learn from the work by themselves
+# (skill_learn.py). A card an agent offered for one before that, still waiting, is greyed where it stands (retire_skill_cards) - never run.
+SKILL, HELD = 'save_skill', 'held:playbook'
+SKILLS_LEARN = 'skills learn from the work now - this card is not needed'
 
 
-def _pending(store, tid, sort):
-    from .card import pending
-    return pending(store, tid, sort)
-
-
-def skill_answered(store, tid: int, actor: str) -> None:
-    t = store.get_task(tid) or {}
-    tags = [x for x in str(t.get('Tags') or '').split(',') if x.strip()]
-    if HELD not in tags or _pending(store, tid, 'skill'): return
-    from . import workerstate as ws          # ...never back to done under work still live on it (a Continue since, 2026-11-01)
-    store.update_task(tid, {'Tags': ','.join(x for x in tags if x != HELD)}, actor)
-    if not owed(store, tid) and not ws.live_work(store, tid):
-        from . import concierge
-        concierge.close_task(store, tid, actor, save=False)
+def retire_skill_cards(store) -> int:
+    """At startup: each skill card still waiting (and one of the names before it) greyed where it stands, and the mark that once held its task
+    open taken off. How many."""
+    n = 0
+    for r in store._rows("SELECT ReviewId, TaskId FROM review WHERE Kind='action' AND Status IN ('pending','held') AND (DraftText LIKE '%save_skill%' "
+                         "OR DraftText LIKE '%write_playbook%' OR DraftText LIKE '%amend_playbook%')"):
+        if _action(store.get_review(r['ReviewId']) or {}) not in (SKILL, 'write_playbook', 'amend_playbook'): continue
+        n += bool(store.decide_review(r['ReviewId'], 'superseded', None, 'taskuary', note=SKILLS_LEARN))
+    for t in store._rows("SELECT TaskId, Tags FROM task WHERE Tags LIKE ?", (f'%{HELD}%',)):
+        store.update_task(t['TaskId'], {'Tags': ','.join(x for x in str(t['Tags']).split(',') if x.strip() and x != HELD)}, 'taskuary')
+    return n
 
 
 # A CARD YOU HAVE MOVED PAST IS OLD NEWS (the owner, 2026-11-10: "no once youa re passed it, it should stay where it is with buttons grayed
@@ -997,7 +970,7 @@ RUN_REPLACED = "replaced by the routine's next run"          # workflows.land: a
 
 def passed(rv: dict | None) -> bool:
     "Whether review `rv` is a card the conversation moved past (move_on) - not pressable, and its press route says so (passed_why)."
-    return bool(rv) and rv.get('Status') == 'superseded' and rv.get('DecideNote') in (SET_ASIDE, NOT_NEEDED, PAGE_LEFT, RUN_REPLACED)
+    return bool(rv) and rv.get('Status') == 'superseded' and rv.get('DecideNote') in (SET_ASIDE, NOT_NEEDED, PAGE_LEFT, RUN_REPLACED, SKILLS_LEARN)
 
 
 def greyed_by_input(rv: dict | None) -> bool:
@@ -1026,57 +999,101 @@ def finished_without(store, tid: int, card: int = None) -> list:
     return out
 
 
-def set_aside_drafts(store, tid: int, before: float = 0., mails=()) -> list:
+def set_aside_drafts(store, tid: int, before: float = 0., mails=(), said=None) -> list:
     """A CARD THE CHAT MOVED PAST IS SET ASIDE FOR GOOD AS ITS AGENT HEARS THE INPUT (the owner, 2026-11-16, said ~20 times: "The second a new
     prompt comes in, from manual or email, it should gray out the action card but never move"): every card older than an input that bears on it
     (`_older`, `bears` - one rule, every kind) stays where it stood, greyed, and its agent is told it was set aside because the chat moved on
     (cardqueue.screen - never that he declined); what still applies is a new card of its agent's, never this one again. From the moment
     the input came in until then every surface already reads it greyed (written_past). Every road hears an input through conversation.hear,
     which calls this. `before`: when his own line came (every card, and the landing question); `mails`: the messages heard, as (when it
-    joined, its row) - each greys only the cards it bears on. -> the review ids (and LAND)."""
+    joined, its row) - each greys only the cards it bears on; `said`: his line, as (when he typed it, its words). Each card keeps why, from the
+    one input that set it aside (aside). -> the review ids (and LAND)."""
     from . import landing
     # ...which of them his own line alone greyed is kept (`line`); one a message on its own thread passed is answered by that message
-    mail = set(_older(store, tid, [(at, m, None) for at, m in mails or () if at]))
-    line = [r for r in (_older(store, tid, [(before, None, None)]) if before else []) if r not in mail]
+    mail = _older(store, tid, [(at, m, None) for at, m in mails or () if at])
+    his = said and {'at': said[0], 'words': said[1]}
+    line = {r: (x, (before, None, his)) for r, (x, _) in (_older(store, tid, [(before, None, None)]) if before else {}).items() if r not in mail}
     # ...written down first: each card's own event reads it as the card is settled (events.card)
-    if mail or line: store.audit('task', tid, 'cards_passed', 'taskuary', 'system', {'rids': [*mail, *line], 'line': line})
+    if mail or line: store.audit('task', tid, 'cards_passed', 'taskuary', 'system', {'rids': [*mail, *line], 'line': [*line]})
     # ...ALL AT ONCE (chatlog.filing): set aside one by one, the card queued behind the first came up to his screen between the two, and
     # stood greyed where he never saw it waiting
     from .chatlog import filing
-    with filing(store, tid): out = [r for r in [*mail, *line] if store.decide_review(r, 'superseded', None, 'taskuary', note=SET_ASIDE)]
+    with filing(store, tid): out = [r for r, (x, i) in {**mail, **line}.items()
+                                    if store.decide_review(r, 'superseded', None, 'taskuary', note=SET_ASIDE, why=aside(store, x, *i))]
     # ...A STEP HANDED TO HIM ON A PAGE TOO (task 1514's shape, 2026-12-02: exempt, it stood under his line, the call held on it never let go,
     # and his line was nobody's): its request is closed as the card is set aside - in Taskuary's words, never as his no
     for rid in out:
         if _action(rv := store.get_review(rid) or {}) == 'page_step':
             from . import browsergate
             browsergate._close(store, tid, str(json.loads(rv.get('DraftText') or '{}').get('request') or ''), STEP_PASSED, by='taskuary')
-    if before and landing.pass_over(store, int(tid), before): out.append(LAND)
+    if before and landing.pass_over(store, int(tid), before, his): out.append(LAND)
     return out
 
 
-def bears(store, r: dict, m: dict | None, at: float = 0.) -> bool:
+def bears(store, r: dict, m: dict | None, reach=None) -> bool:
     """DOES AN INPUT BEAR ON CARD `r` - what it greys (the owner, 2026-11-23, narrowing 11-16's "any input greys every waiting card": a chat
     line from one colleague greyed another's ready reply, and its agent redrafted it for nothing). His own line on the task (`m` None) bears on
     every card - his answer to the agent's own question too (the owner, 2026-11-30: "never have action card open after we moved on.."; it
-    replaced walk 23's exception) - and what still applies is a new card of its agent's. A message bears only on a card to someone it is from -
-    his own, to someone it went to - or on a card written on its own thread. Structure, never meaning."""
+    replaced walk 23's exception) - and what still applies is a new card of its agent's. A message of his own bears only on a card to
+    someone it went to, or on a card written on its own thread; anybody else's only on a reply draft to its own thread. Structure, never meaning. `reach`: the card's (reached)."""
     if m is None: return _action(r) != ASKS           # ...a questions card he answers is answered by his line (by_line)
+    # ...AND NOBODY ELSE'S MESSAGE MOVES THE CHAT PAST A CARD (the owner, 2026-12-03: what comes in while a card waits is a pending input by
+    # the box, and the card goes on his press as shown - ingest.asked): it greyed the card it bore on while it waited by the box, so the
+    # card could not be pressed, its settling never came, and the agent was never woken. Only what he wrote himself moves it
+    # ...SAVE THE REPLY IT ANSWERS (walk 42: a reply draft stood lit under the sender's newer mail on HIPAA AI and Codex, and was set aside on
+    # Claude CLI alone): a reply written to a thread its sender has written on since answers what is no longer the last word - it is over,
+    # greyed with his edits kept, and its agent, woken by her mail, raises a new one if one is still owed (rules 10, 11). Set aside as the
+    # mail arrives (ingest._carry_on), on every road, so nothing waits and the mail is heard at once
+    from .conversation import DRAFTS
+    if not m.get('Own') and r.get('Kind') not in DRAFTS: return False
+    to, conv = reach or reached(store, r)
+    on_thread = bool(m.get('ConversationId')) and m['ConversationId'] == conv
+    if not m.get('Own'):           # ...her own, never another on it - and newer than the one it answers, never that one joined late
+        from .continuity import answers
+        return on_thread and str(m.get('FromEmail') or '').strip().lower() in to and int(m.get('MessageId') or 0) > int(answers(r) or 0)
     from .context import _recipients
+    return bool({a.lower() for a in _recipients(m)} & to) or on_thread
+def reached(store, r: dict) -> tuple:
+    "(the addresses card `r` goes to, the thread of the message it answers) - what a message bears on it by (bears), read once a card."
     from .continuity import addressees, answers
-    who = {a.lower() for a in _recipients(m)} if m.get('Own') else {str(m.get('FromEmail') or '').lower()} - {''}
-    if who & addressees(store, r): return True
-    conv = m.get('ConversationId')
-    return bool(conv) and conv == (store.get_message(answers(r)) or {}).get('ConversationId')
+    return addressees(store, r), (store.get_message(mid) or {}).get('ConversationId') if (mid := answers(r)) else None
 
 
-def _older(store, tid: int, inputs) -> list:
+def aside(store, r: dict, at: float, m: dict | None = None, c: dict | None = None) -> str:
+    """WHY A CARD STANDS GREYED, IN WHAT HAPPENED (the owner's live task, 2026-11-16: "there was no earlier draft. This is broken?" - he typed a
+    line while the agent worked, the turn that never read it finished its draft after it, and the draft stood greyed reading "set aside when
+    you moved on", as if he had done something to it). ONE sentence for every kind, from the one input that moved the chat past card `r`
+    (when it came, the message - None for his line - and his line: its comment, or {'at': typed, 'words'}): written after it, or before the
+    agent read it. Said once, as the card is set aside (set_aside_drafts), and kept on it."""
+    from .context import _recipients
+    from .continuity import addressees, sent_to
+    from .conversation import ep
+    if m is None:
+        from .general import line_words
+        w = _cut((c or {})['words'] if 'words' in (c or {}) else line_words(c) if c else '')
+        if not w: return 'Not sent - set aside when the chat moved on'
+        t, said, what = (c or {}).get('at') or ep((c or {}).get('CreatedAt')) or at, WROTE_PAST.format(line=w), f'your line "{w}"'
+    elif not m.get('Own'):
+        n = m.get('FromName') or m.get('FromEmail')
+        t, said, what = m.get('T') or at, f"Not sent - {n or 'someone'} wrote again after it", f"{n or 'a'}'s new message"
+    else:
+        # ...his own mail placed by when it CAME IN (2026-11-18: placed by when he sent it, mail polled together after a restart read
+        # "written before the agent read Erin's new message" over a draft his own answer had retired); to others than the card's, whom it went to
+        t, went, mine = max(m.get('T') or 0, ep(m.get('CreatedAt')) or 0) or at, _recipients(m), addressees(store, r)
+        if went and mine and not mine & {a.lower() for a in went}: said, what = f"Not sent - you wrote to {', '.join(went)} yourself", f"your mail to {', '.join(went)}"
+        else: to = sent_to(store, r, 'them'); said, what = f'Not sent - you answered {to} yourself', f'your answer to {to}'
+    return said if t >= ep(r.get('DraftAt') or r.get('CreatedAt')) else f'Not sent - written before the agent read {what}'
+
+
+def _older(store, tid: int, inputs) -> dict:
     """The pending cards an input stands after and bears on (`bears`) - set_aside_drafts' and written_past's ONE rule, read only. `inputs`:
-    (when it came, the message - None for his own line, his line's comment id - its place in the chat's sequence). Every kind: a reply, an email, a calendar answer, the agent's act or held step, and
+    (when it came, the message - None for his own line, his line's comment - its place in the chat's sequence). -> {review id: (its row, the
+    newest input that bears on it)}. Every kind: a reply, an email, a calendar answer, the agent's act or held step, and
     Taskuary's own close-out, skill or routine step alike (the owner, 2026-11-16: a close-out's Push stood lit above his newer line, and he
     scrolled up to press it). Only an email he wrote himself is his, never set aside, and a reply owed that nobody wrote is no card yet."""
     from .conversation import ep
-    inputs = [(at, m, c) for at, m, c in inputs or () if at]
-    if not inputs: return []
+    inputs = sorted([(at, m, c) for at, m, c in inputs or () if at][::-1], key=lambda i: i[0], reverse=True)    # ...in one second, the one listed last
+    if not inputs: return {}
     from .verdicts import pressing
     rows = [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Status='pending' AND DeliveryClaim IS NULL", (int(tid),)) if not pressing(r['ReviewId'])]
     from . import bulkcard
@@ -1090,24 +1107,30 @@ def _older(store, tid: int, inputs) -> list:
         if r.get('Batch') and bulkcard.running(store, r['Batch']): return False
         if r['Kind'] == 'slot': return words(r) and not str(r.get('Reason') or '').startswith('your email')
         return r['Kind'] == 'action' or words(r) or r['Kind'] not in ('draft_reply', 'draft')
-    return [r['ReviewId'] for r in rows if card(r) and (t := ep(r.get('DraftAt') or r['CreatedAt'])) is not None
-            and any((r['After'] < c if c and r.get('After') is not None else t < at) and bears(store, r, m, at) for at, m, c in inputs)]
+    def by(r, t):
+        reach = None
+        for at, m, c in inputs:          # ...the newest first: the input that set it aside is the last that came
+            if not (r['After'] < cid if (cid := (c or {}).get('CommentId')) and r.get('After') is not None else t < at): continue
+            if m is not None and reach is None: reach = reached(store, r)
+            if bears(store, r, m, reach): return at, m, c
+    return {r['ReviewId']: (r, i) for r in rows if card(r) and (t := ep(r.get('DraftAt') or r['CreatedAt'])) is not None and (i := by(r, t))}
 
 
 def inputs_since(store, tid: int, after: float = 0.) -> list:
-    """THE INPUTS NO AGENT HAS HEARD YET, newer than `after`, as (when, the message - None for his line, his line's comment id): a line he typed (waiting, or kept for
+    """THE INPUTS NO AGENT HAS HEARD YET, newer than `after`, as (when, the message - None for his line, his line's comment): a line he typed (waiting, or kept for
     a turn not begun), a message that joined the thread - never his own Send come back from his Sent folder, nor a stranger's words held
     behind trust (origin.hold), which moved nothing on (recorded on the real CLI, 2026-11-15)."""
     from . import conversation, general, origin
     led = {(r['Kind'], r['Ref']) for r in store._rows("SELECT Kind, Ref FROM heard WHERE TaskId=?", (int(tid),))}
-    out = [(t, None, x.get('CommentId')) for x in store.list_comments(int(tid), internal=True)
+    out = [(t, None, x) for x in store.list_comments(int(tid), internal=True)
            if x.get('ActorType') in (general.USER_TYPE, general.WAITING_TYPE) and not general.is_brief(x) and x.get('Actor') == 'owner'
            and (x.get('ActorType') == general.WAITING_TYPE or x.get('LineId') and ('line', str(x['LineId'])) not in led)
            and (t := conversation.ep(x['CreatedAt'])) > after]
     mail = [x for x in conversation._mail(store, int(tid)) if x['T'] > after and ('mail', str(x['MessageId'])) not in led]
     if not mail: return out
     mine = general.went_from_here(store, int(tid))
-    held = {str(m) for m in (origin.hold(store, int(tid)) or {}).get('mids') or ()}
+    # ...the hold judged only where a sender's mail could be held: his own Send come back (Own) is no stranger's (a Send judged it again, ~20 reads)
+    held = {str(m) for m in (origin.hold(store, int(tid)) or {}).get('mids') or ()} if any(not x.get('Own') for x in mail) else set()
     return out + [(x['T'], x, None) for x in mail if not (mine(x) if x.get('Own') else str(x['MessageId']) in held)]
 
 
@@ -1117,61 +1140,32 @@ def moved_on(store, tid: int, after: float = 0.) -> float:
     return max((at for at, m, _ in inputs_since(store, tid, after) if m is None), default=0.)
 
 
-def written_past(store, tid: int) -> set:
+def written_past(store, tid: int) -> set: return set(moved_past(store, tid))
+def moved_past(store, tid: int) -> dict:
     """THE CARDS THE CHAT HAS MOVED PAST - ONE FUNCTION FOR EVERY SURFACE (the owner, 2026-11-16: "it should be one code that action cards are no
     longer useful once the chat moves on. It should gray out immediately, but don't go away"): every pending card older than an input no agent
     has heard yet (moved_on, _older). From the moment the line is sent or the message joins, the chat draws it greyed where it stood
     (conversation.items) and what waits on his press leaves it out (store.waiting_reviews / card.waiting_row: the pill, the rail, the board,
-    the phone); `hear` settles it for good as its agent takes the input (set_aside_drafts, by this same rule). -> the review ids."""
+    the phone); `hear` settles it for good as its agent takes the input (set_aside_drafts, by this same rule). -> {review id: (its row, the
+    input that moved past it)}."""
     from .cardqueue import fresh
     return fresh(store, ('past', int(tid)), lambda: _written_past(store, tid))
-def _written_past(store, tid: int) -> set:
+def _written_past(store, tid: int) -> dict:
     from .conversation import ep
     first = store._one("SELECT MIN(CreatedAt) AS a FROM review WHERE TaskId=? AND Status='pending'", (int(tid),))
-    if not (first and first['a']): return set()
-    return set(_older(store, tid, inputs_since(store, tid, ep(first['a']) - 1)))      # ...an input in a card's own second too: _older orders them
+    if not (first and first['a']): return {}
+    return _older(store, tid, inputs_since(store, tid, ep(first['a']) - 1))      # ...an input in a card's own second too: _older orders them
 
 
 def passed_why(store, r: dict) -> str:
-    """WHY A CARD STANDS GREYED, IN WHAT HAPPENED (the owner's live task, 2026-11-16: "there was no earlier draft. This is broken?" - he typed a
-    line while the agent worked, the turn that never read it finished its draft after it, and the draft stood greyed reading "set aside when
-    you moved on", as if he had done something to it). ONE sentence for every kind, from the input that moved the chat past it: the newest of
-    his lines and the messages that came in, up to when it was set aside - written after it, or before the agent read it."""
-    from . import continuity, general
-    from .conversation import _mail, ep
+    """WHY A CARD STANDS GREYED (aside): said as the chat set it aside and kept on it - or, moved past and not yet heard by its agent, said from
+    the input that moved past it (written_past). Never worked out again from the thread."""
     if r.get('DecideNote') == NOT_NEEDED: return 'Not needed - the agent finished without it'
     if r.get('DecideNote') == PAGE_LEFT: return ''
     if r.get('DecideNote') == RUN_REPLACED: return "Replaced by the routine's next run - nothing of it was done"
-    card, end = ep(r.get('DraftAt') or r.get('CreatedAt')), ep(r.get('DecidedAt')) or time.time()
-    # ...A REPLY TO FILED MAIL HAS NO TASK (2026-11-18): retired by his answer, its press crashed reading one - its thread is its own message's
-    tid = int(r['TaskId']) if r.get('TaskId') else None
-    his = [x for x in store.list_comments(tid, internal=True) if x.get('ActorType') in (general.USER_TYPE, general.WAITING_TYPE)
-           and not general.is_brief(x) and x.get('Actor') == 'owner'] if tid else []
-    lines = [(ep(x['CreatedAt']), f'your line "{w}"', WROTE_PAST.format(line=w)) for x in his for w in [_cut(general.line_words(x))]]
-    # ...his own mail on the thread is his answer to whom it was with, never "you wrote again" (2026-11-17): the newest other sender before it
-    # ...each placed by when it CAME IN, his too (2026-11-18): his mail was placed by when he sent it and theirs by when it arrived, so mail
-    # polled together after a restart read "written before the agent read Erin's new message" over a draft his own answer had retired
-    mails, who = [], ''
-    came = lambda x: max(x['T'], ep(x.get('CreatedAt'))) if x.get('Own') else x['T']
-    # ...and his mail that went to others, not to whom the card was for (a forward to Gail on Erin's thread), says whom it went to
-    from .context import _recipients
-    mine = continuity.addressees(store, r)
-    from .ingest import is_ours
-    m = store.get_message(r.get('MessageId')) if not tid and r.get('MessageId') else None
-    rows = _mail(store, tid) if tid else [{**x, 'Own': is_ours(x), 'T': ep(x.get('CreatedAt'))}
-                                         for x in (store.thread_messages(m['ConversationId']) if m and m.get('ConversationId') else [])]
-    # ...and only the messages that bear on it (bears): a colleague's line on another thread greyed nothing of this one
-    for at, x in sorted(((came(x), x) for x in rows if bears(store, r, x)), key=lambda p: (p[0], p[1]['MessageId'])):
-        n = x.get('FromName') or x.get('FromEmail')
-        if not x.get('Own'): who = n or who; mails.append((at, f"{n or 'a'}'s new message", f"Not sent - {n or 'someone'} wrote again after it")); continue
-        if (went := _recipients(x)) and mine and not mine & {a.lower() for a in went}:
-            mails.append((at, f"your mail to {', '.join(went)}", f"Not sent - you wrote to {', '.join(went)} yourself")); continue
-        to = who or continuity.sent_to(store, r, 'them')
-        mails.append((at, f'your answer to {to}', f'Not sent - you answered {to} yourself'))
-    # ...the later of two in one second (a stamp is no finer): the input listed last came in last
-    got = max(reversed([x for x in lines + mails if x[0] <= end + 1]), key=lambda x: x[0], default=None)
-    if not got: return 'Not sent - set aside when the chat moved on'
-    return got[2] if got[0] >= card else f'Not sent - written before the agent read {got[1]}'
+    if r.get('AsideWhy'): return r['AsideWhy']
+    if r.get('TaskId') and (got := moved_past(store, int(r['TaskId'])).get(r.get('ReviewId'))): return aside(store, got[0], *got[1])
+    return 'Not sent - set aside when the chat moved on'
 # ...the sentence his line greys a card with - sent with each card it could grey (conversation `aside`), so the page says it from the frame he
 # presses Enter, his line cut as _cut cuts it (chatStream.withMine), never words of its own that the read then swaps
 WROTE_PAST = 'Not sent - you wrote "{line}" after it'
@@ -1270,7 +1264,6 @@ def settle(store, rv: dict, verb: str, actor='owner') -> None:
     """After the owner answered a proposal: Approve ran only that act (the owner, 2026-10-18) - the task stays open for Mark
     done, and is said to be on them once nothing else of it waits; "not yet" on a close-out leaves it open and on them."""
     tid = rv.get('TaskId')
-    if tid and _action(rv) == SKILL and HELD in str((store.get_task(tid) or {}).get('Tags') or ''): return skill_answered(store, tid, actor)
     if not tid: return
     # a held step dismissed: the waiting agent hears it was not done
     if _action(rv) in HELD_ACTS and verb not in ('approve', 'edit'):
@@ -1325,14 +1318,12 @@ def execute(store, rv: dict, actor='owner', final_text: str = None, skip_checks:
     switch may have gone off between proposing and approving, and the approval does not
     grant the permission.
 
-    `final_text` is what was in the Review box when the owner approved. For a proposed
-    skill the box shows the page itself (not the JSON envelope), so an edited page is
-    what gets filed - the owner tightening its words before the first run is the point."""
+    `final_text` is what was in the Review box when the owner approved."""
     p = json.loads(rv.get('DraftText') or '{}')
     edited = str(final_text or '').strip() and not str(final_text).lstrip().startswith('{')
     # ...a close-out's box too, EMPTY AS PROPOSED INCLUDED (the spine audit, 2026-11-09): a merge with no summary shows an empty box that
     # reads "GitHub writes the merge message" - what the owner typed into it was dropped, and GitHub wrote the message all the same
-    if edited and p.get('action') in (SKILL, *CLOSEOUT): p['text'] = final_text.strip()
+    if edited and p.get('action') in CLOSEOUT: p['text'] = final_text.strip()
     # a tracker close-out's box IS its comment: what the owner left there goes, emptied included (None = pressed off the card, as filed)
     if p.get('action') == 'close_item' and final_text is not None and not str(final_text).lstrip().startswith('{'): p['text'] = str(final_text).strip()
     # ...a GitHub comment's box IS its words: what the owner left there is what is posted
@@ -1436,19 +1427,6 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
                 store.set_setting(c['name'], str(c['value']), actor)
                 done.append(f"{c['name']} = {c['value']}")
         out = {'changed': done}
-    elif a == SKILL:
-        from . import skills
-        if p.get('block') and not edited:      # the ledger's block onto the page as it is NOW (skill_facts)
-            from .people_pages import splice
-            p['text'] = splice(skills.read(p['slug']) or p['text'], p['block'])
-        elif p.get('lessons') and not edited:   # ...and its lessons, onto the page as it is NOW (with_lessons)
-            p['text'] = skills.with_lessons(skills.read(p['slug']) or p['text'], p['lessons'])
-        # ...a page written whole over the one its card showed: changed since by another hand, the marks he read were against a page that is
-        # gone - not saved over it (a routine's steps the same, below)
-        elif not (p.get('block') or p.get('lessons')) and p.get('was_text') is not None and (skills.read(p['slug']) or '') != p['was_text']:
-            raise RuntimeError('this skill has changed since the card was written - nothing was saved over it')
-        slug = skills.write(p['slug'], p['text'])
-        out = {'skill': slug, 'path': str(skills.path_of(slug))}
     elif a == 'repair_workflow':
         from . import flow, workflows
         if not isinstance(p.get('flow'), list): raise RuntimeError('the repaired steps are not a list')

@@ -145,7 +145,13 @@ Unit words and the gender of each unit come from CLDR 49 (`cldr-units-full`, the
 reads "cinque chilometri". CLDR gives `duration-hour` the feminine gender, and the article form una elides as before a
 noun, so `1 h` reads "un'ora". A unit with no CLDR gender takes the gender of its first word in the noun list. A symbol
 that cannot be a plain word, such as `km/h` or `°C`, reads with no list. `unit_symbols` names the symbols made only of
-letters that read as units.
+letters that read as units. `spaced_unit_symbols` names the symbols that read only after a space, so `30 s` reads
+"trenta secondi" and a decade as `anni 80s` stays as written.
+
+A Roman numeral before `secolo`, or after a masculine name of `roman_names`, reads as an ordinal (Accademia della Crusca,
+consulenza 1077: "*XVII secolo* sta per *diciassettesimo secolo*"; "con nomi di re o papi [...] l'ordinale si pospone:
+*Enrico VIII*"). So `XXI secolo` reads "ventunesimo secolo" and `Giovanni XXIII` "Giovanni ventitreesimo". No source
+gives a feminine name an ordinal, so `Elisabetta II` stays as written.
 
 Currency names and currency symbols come from CLDR 49 (`cldr-numbers-full`, `currencies.json` of the variety): `15 €`
 reads "quindici euro", because CLDR `it` gives the euro one name for every plural category, and the Vocabolario
@@ -284,7 +290,7 @@ from text2spoken.core.dates import is_valid
 from text2spoken.core.language import LanguageSpec, Request, Variety, drop_affixes, plural_category, resolve
 from text2spoken.core.numbers import Number, written_amount
 from text2spoken.core.recognizers import (PHONE_PLANS, SHARED, Telephone, TimeClock, numbers_in, signed, speak_decimal,
-                                          speak_expression, speak_telephone)
+                                          speak_expression, speak_roman, speak_telephone)
 from text2spoken.core.recognizers import Abbreviation as CoreAbbreviation
 from text2spoken.core.recognizers import DateNumeric as CoreDateNumeric
 from text2spoken.core.recognizers import speak_cardinal as core_speak_cardinal
@@ -316,7 +322,15 @@ DATA = freeze({
                            "minor": {"one": "cent", "other": "cent"}},
                    "GBP": {"minor": {"one": "penny", "other": "pence", "gender": "masculine"}}},
     "scales": {"milione": "milione", "milioni": "milioni", "miliardo": "miliardo", "miliardi": "miliardi"},
-    "unit_symbols": ["kg", "g", "km", "m", "cm", "mm", "l", "h", "min"],
+    "unit_symbols": ["kg", "g", "mg", "km", "m", "cm", "mm", "l", "hl", "dl", "cl", "ml", "h", "min", "s"],
+    "spaced_unit_symbols": ["s"],
+    "roman_nouns_after": [],
+    "roman_nouns_before": ["secolo"],
+    "roman_names": ["Alessandro", "Alfonso", "Benedetto", "Carlo", "Clemente", "Edoardo", "Emanuele", "Enrico",
+                    "Federico", "Ferdinando", "Filippo", "Francesco", "Giovanni", "Giulio", "Gregorio", "Guglielmo",
+                    "Innocenzo", "Leone", "Luigi", "Napoleone", "Paolo", "Pietro", "Pio", "Riccardo", "Sisto",
+                    "Umberto", "Urbano"],
+    "roman_ordinal_limit": 39,
     "dimension_marks": ["x", "×"],
     "dimension_word": "per",
     "operators": {"+": "più", "−": "meno", "×": "per", "=": "è uguale a"},
@@ -499,9 +513,17 @@ def scale_words() -> frozenset[str]:
     return frozenset(words)
 
 
+def ends_in_scale_word(digits: str, request: Request) -> bool:
+    """Whether numtag writes `digits` with a scale noun last. A number that numtag declines has none."""
+    try:
+        return SPELLER.cardinal(digits, Features(), request).split()[-1] in scale_words()
+    except DeclinedReading:
+        return False
+
+
 @lru_cache(maxsize=None)
 def month_names(tag: str) -> tuple[str, ...]:
-    """The month names of ovos-date-parser, January first."""
+    """The month names of chronologia, January first."""
     return tuple(parsers.spoken_date(tag, month=month) for month in range(1, 13))
 
 
@@ -841,21 +863,21 @@ def speak_abbreviation(span: Span, context: SpanContext) -> str:
 
 
 def speak_date(span: Span, context: SpanContext) -> str:
-    """The date words of ovos-date-parser: "primo maggio duemilaventiquattro". A span whose recognizer name ends in
+    """The date words of chronologia: "primo maggio duemilaventiquattro". A span whose recognizer name ends in
     `:elided` reads day 1 as "uno": "uno maggio"."""
     fields = span.fields
     try:
         reading = parsers.spoken_date(context.request.variety.tag, day=fields["day"], month=fields["month"],
                                       year=fields["year"])
     except ValueError as error:
-        raise DeclinedReading(f"ovos-date-parser reads no date {fields['day']}/{fields['month']}: {error}") from error
+        raise DeclinedReading(f"chronologia reads no date {fields['day']}/{fields['month']}: {error}") from error
     if span.recognizer.endswith(":elided"):
         return f"{SPELLER.cardinal('1', Features(), context.request)} {reading.split(' ', 1)[1]}"
     return reading
 
 
 def speak_time(span: Span, context: SpanContext) -> str:
-    """The time words of ovos-date-parser: "tredici e quarantacinque". A whole hour 0 or 12 reads "mezzanotte" or
+    """The time words of chronologia: "tredici e quarantacinque". A whole hour 0 or 12 reads "mezzanotte" or
     "mezzogiorno", unless the word before it is a word of `time_articles` with no form for that hour, as "le". The
     word of `time_articles` that `Clock` puts in the `prefix` field takes the form of its entry: "alle 12:00" reads "a
     mezzogiorno" and "alle 1:30" "all'una e trenta"."""
@@ -871,7 +893,7 @@ def speak_time(span: Span, context: SpanContext) -> str:
         else:
             reading = parsers.spoken_time(request.variety.tag, hour, minute)
     except ValueError as error:
-        raise DeclinedReading(f"ovos-date-parser reads no time {hour}:{minute:02}: {error}") from error
+        raise DeclinedReading(f"chronologia reads no time {hour}:{minute:02}: {error}") from error
     if not word:
         return reading
     if word[-1] in ELISION_MARKS:
@@ -918,7 +940,7 @@ class BeforeWord:
             if number.integer != "1" or number.end - number.start != 1:
                 if (not word.islower() or word in data["scales"] or word in data["label_determiners"]
                         or word in data["partitive_words"] or rest[:1] in ("'", "’") or (link := scale_link(word)) == ""
-                        or SPELLER.cardinal(number.integer, Features(), request).split()[-1] not in scale_words()):
+                        or not ends_in_scale_word(number.integer, request)):
                     continue
                 role, keep = "scale", link is None
             elif (word in data["score_words"] or after_score(text, number.start, request)
@@ -1055,7 +1077,7 @@ class KeptPair:
 
 @dataclass(frozen=True)
 class DateNamed:
-    """`25 dicembre`, `1 maggio`, `1° maggio`: a day, one space and a month name of ovos-date-parser. Only 1 takes
+    """`25 dicembre`, `1 maggio`, `1° maggio`: a day, one space and a month name of chronologia. Only 1 takes
     the degree sign. A year after the month reads as a cardinal, which is the form of `spoken_year`. Day 1 after an
     elided article, as in `dall'1 maggio`, takes the recognizer name `date_named:elided`, and with the degree sign
     it stays as written."""
@@ -1197,13 +1219,14 @@ LANGUAGE = LanguageSpec(
                  DateNumeric(), Clock(), Telephone(plans=PLANS), KeptDecimal(), SHARED["money"],
                  SHARED["kept_money"], SHARED["percent"], SHARED["measure"],
                  KeptPair(), PairOperand(), SHARED["expression"], SHARED["fraction"],
-                 Ordinal(), Abbreviation(), KeptDecimal(name="kept_clock", clock=True), KeptCommaTime(),
+                 Ordinal(), SHARED["roman"], Abbreviation(), KeptDecimal(name="kept_clock", clock=True), KeptCommaTime(),
                  SHARED["decimal"], BeforeWord(), SHARED["cardinal"], SHARED["emoji"], KeptApostrophe(),
                  SHARED["symbol"]),
     verbalizers={
         Form.LEXICON: speak_lexicon, Form.DATE: speak_date, Form.TIME: speak_time, Form.MONEY: speak_money,
         Form.PERCENT: speak_percent, Form.MEASURE: speak_measure, Form.EXPRESSION: speak_expression,
-        Form.FRACTION: speak_fraction, Form.ORDINAL: speak_ordinal, Form.ABBREVIATION: speak_abbreviation,
+        Form.FRACTION: speak_fraction, Form.ORDINAL: speak_ordinal, Form.ROMAN: speak_roman,
+        Form.ABBREVIATION: speak_abbreviation,
         Form.DECIMAL: speak_decimal, Form.CARDINAL: speak_cardinal, Form.SYMBOL: speak_symbol, Form.EMOJI: speak_emoji,
         Form.TELEPHONE: speak_telephone,
     },

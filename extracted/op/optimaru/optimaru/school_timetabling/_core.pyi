@@ -63,7 +63,10 @@ def constraint_info() -> list[ConstraintInfo]:
     order: per constraint its Python name, default level, default weight (the
     C++ kDefaultWeight), whether a pick's level may change it (False
     for fixed_slots_cost / parallel_groups_cost), whether it is a reward, and
-    whether it is scored by default."""
+    whether it is scored by default.
+
+    The last row is disruption_cost (soft, 1, default_enabled False; not in list_constraints()),
+    which a pick takes with a reference plan: DisruptionCost(reference=...)."""
 
 def list_constraints() -> list[str]:
     """The canonical constraint names, in catalog order (= canon.CONSTRAINT_NAMES)."""
@@ -407,6 +410,12 @@ class canon:
         course_daily_limit: list[int]
         course_avoided_period_mask: list[int]
         course_preferred_period_mask: list[int]
+        teacher_ids: list[str]
+        """Teacher index -> the problem's teacher id (empty for a table built by hand)."""
+        class_ids: list[str]
+        """Class index -> the problem's class group id (empty for a table built by hand)."""
+        course_subject_ids: list[list[str]]
+        """Per courseKey, the subject id of each member course (empty for a table built by hand)."""
         @property
         def score(self) -> Score: ...
         @property
@@ -445,6 +454,18 @@ class canon:
         several times is keyed "<name>#<k>" from its second pick on, next to its
         first. `optimaru.school_timetabling.constraints.score(costs, selection)` turns it into
         the engine score of any selection."""
+
+    @staticmethod
+    def recommend_placements(
+        table: canon.Timetable, target: Any, top: int = 5, constraints: Iterable[Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """The best `top` places for a lesson id, best first (optimaru._placements): "value" (a (day,
+        period) pair), "score", "score_change" and "constraints". Read-only."""
+
+    @staticmethod
+    def explain_placements(table: canon.Timetable, constraints: Iterable[Any] | None = None) -> dict[str, Any]:
+        """Per placed one, the score with the entity moved to its best other value ("alternative"), by
+        constraint; per unplaced one, its best place and "blocked_by". Read-only."""
 
     class ConstraintSpec(Protocol):
         """Constraint-pick duck type: the `Constraint` specs of

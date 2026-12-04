@@ -91,6 +91,7 @@ from dreamscale.policy.types import (
     RunStrategy,
     RuntimeStats,
 )
+from dreamscale.robot import EncodedFrame
 from dreamscale.so101 import So101Observation
 from dreamscale.yam import YamEndEffectorObservation, YamObservation
 
@@ -201,6 +202,18 @@ def _grippers(inner: Any) -> Any:
     every other session, whose values pass as they are."""
     deployment = _deployment_of(inner)
     return deployment if getattr(deployment, "maps_grippers", False) else None
+
+
+def _wire_committed(inner: Any, rows: tuple) -> tuple:
+    """``predict(committed_actions=)`` rows as the session sends them: a deployment that
+    defines ``wire_committed`` (Verne V0.5: gripper units, then rotations made orthonormal)
+    converts each row; otherwise the gripper mapping alone, or the rows as they are."""
+    deployment = _deployment_of(inner)
+    convert = getattr(deployment, "wire_committed", None)
+    if callable(convert):
+        return tuple(convert(row) for row in rows)
+    grippers = _grippers(inner)
+    return rows if grippers is None else tuple(map(grippers.wire_action, rows))
 
 
 def _wire_observation(inner: Any, observation: Any) -> Any:
@@ -530,6 +543,8 @@ def past_ticks(past_observations: Any, observation: Any, *, model: str,
             raise errors.observation_error(
                 "past_observations", f"a {type(tick).__name__}", EXPECTED_PAST
             )
+        if bool(getattr(tick, "camera_refs", ())) != bool(getattr(observation, "camera_refs", ())):
+            raise ValueError("past_observations must use the observation's camera input mode")
         ticks.append(prepare_observation(tick, model=model, contract=contract))
     if contract.episode_tick_steps:
         # An episode the server keeps (Praxis-1): one observation per executed action, however
@@ -718,6 +733,9 @@ class AsyncPolicy:
         self._waiters = 0
         self._deadline_timeouts = 0
         self._error_frames = 0
+        # The error frame that released the session, if one did: the drop says the server
+        # refused a request, not that the connection was lost.
+        self._drop_refusal: QuicRequestError | None = None
         # Since when next_action() has held with no session serving it (None: served).
         self._reconnect_hold_since: float | None = None
         # (session, instruction) the open session last prepared (models that prepare tasks).
@@ -749,6 +767,21 @@ class AsyncPolicy:
         _OPEN_POLICIES.add(self)
 
     # ------------------------------------------------------------------ public surface
+
+    @property
+    def supports_h264_media_stream(self) -> bool:
+        """Whether the current session negotiated continuous H.264; false while released."""
+        return self._inner is not None and self._inner.supports_h264_media_stream
+
+    async def push_encoded_frame(self, camera_id: str, frame: EncodedFrame) -> dict[str, Any]:
+        """Send one encoded camera access unit; inspect accepted and keyframe_requested."""
+        inner = await self._ready_inner(self._clock() + DEFAULT_PREDICT_TIMEOUT_S)
+        async with self._call():
+            try:
+                return await inner.push_encoded_frame(camera_id, frame)
+            except Exception as exc:
+                self._on_request_failure(exc, inner)
+                raise
 
     async def predict(
         self,
@@ -785,9 +818,7 @@ class AsyncPolicy:
             sent = _wire_observation(inner, observation)
             rtc_context = None
             if rows is not None:
-                rtc_context = self._committed_rtc_context(
-                    inner, rows if grippers is None else tuple(map(grippers.wire_action, rows))
-                )
+                rtc_context = self._committed_rtc_context(inner, _wire_committed(inner, rows))
             remaining = deadline - self._clock()
             if remaining <= 0:
                 raise errors.catalog("action_timeout", detail=f"{float(timeout_s):g} s")
@@ -844,7 +875,7 @@ class AsyncPolicy:
                 commands = int(inner.runtime_contract.action_history)
                 missing_commands = max(0, commands - len(action_history or ()))
                 result = dataclasses.replace(
-                    result, history_padded=max(padded, missing_commands)
+                    result, history_padded=max(result.history_padded, padded, missing_commands)
                 )
                 if grippers is not None:
                     result = dataclasses.replace(
@@ -879,7 +910,7 @@ class AsyncPolicy:
                 failure = exc
             except QuicRequestError as exc:
                 if not is_link_error(exc):
-                    self._after_error_frame(inner)
+                    self._after_error_frame(inner, exc)
                     raise server_frame_error(
                         exc, model=self._model, deployment=_deployment_of(inner)
                     ) from exc
@@ -944,7 +975,8 @@ class AsyncPolicy:
         every tick the window reads counted as filled in."""
         history = getattr(inner, "observation_history", None)
         if past is None:
-            return observation, history_ticks(history)
+            padded = 0 if getattr(observation, "camera_refs", ()) else history_ticks(history)
+            return observation, padded
         return window_from_ticks(history, observation, past)
 
     def _committed_rtc_context(self, inner: Any, rows: tuple[tuple[float, ...], ...]) -> Any:
@@ -1186,7 +1218,7 @@ class AsyncPolicy:
                     continue
                 controller.forget_request()
                 failed = inner_for(controller)
-                self._after_error_frame(failed)
+                self._after_error_frame(failed, exc)
                 raise server_frame_error(
                     exc, model=self._model, deployment=_deployment_of(failed)
                 ) from exc
@@ -1434,14 +1466,14 @@ class AsyncPolicy:
                 # The server refuses this observation however often it is sent: raise it now,
                 # with its fix, rather than holding through reopens that send it again.
                 failed = inner_for(controller)
-                self._after_error_frame(failed)
+                self._after_error_frame(failed, exc)
                 raise server_frame_error(
                     exc, model=self._model, deployment=_deployment_of(failed)
                 ) from exc
             # One failed refill must not kill a robot loop: hold (or keep waiting) and
             # request again on the next tick; three in a row with no chunk raise.
             self._error_frames += 1
-            self._after_error_frame(inner_for(controller))
+            self._after_error_frame(inner_for(controller), exc)
             if self._error_frames >= ERROR_FRAMES_BEFORE_RAISE:
                 # Same path as exhausted reconnects: the policy closes with this failure
                 # and every later call raises it, so a failing pool is never looped on.
@@ -1485,13 +1517,14 @@ class AsyncPolicy:
         await inner.prepare(instruction=instruction)
         self._prepared_task = (inner, instruction)
 
-    def _after_error_frame(self, inner: Any) -> None:
+    def _after_error_frame(self, inner: Any, error: QuicRequestError | None = None) -> None:
         """An error frame releases the session (confirmed DELETE); the next call opens a
         fresh one. Transports differ in what they do after a frame (the tunnel stops
         reading, the relay keeps the failed chunk cached), so the rule does not depend on
         them: identical behaviour on QUIC, the WebSocket tunnel and the relay."""
         if inner is None or inner is not self._inner or self._machine.state is not State.READY:
             return
+        self._drop_refusal = error
         self._fire(Event.LINK_LOST)
 
     # -------------------------------------------------------------------- open path
@@ -1749,6 +1782,7 @@ class AsyncPolicy:
                 failure.info.code, failure.info.problem, failure.info.cause,
                 closed_fix(failure.code, deployment),
             )
+            self._drop_refusal = exc  # the drop line says refused, not a lost connection
             self._fail_pinned(failure)
             return
         if not is_link_error(exc):
@@ -1877,8 +1911,14 @@ class AsyncPolicy:
                 reports.mute()  # "QUIC path lost" would mislead: the line below says what did
             client, session_id = connection.client, inner.session_id
             lost = await self._lost_session(client, session_id)
+            refusal, self._drop_refusal = self._drop_refusal, None
             if getattr(lost, "reason", None) == "quota_exhausted":
                 failure = errors.catalog("insufficient_credits")
+            elif refusal is not None:
+                self._emit(
+                    refused_session_line(refusal, closed=self._pinned_failure is not None),
+                    always=True, warn=True,
+                )
             else:
                 self._emit(
                     lost_session_line(lost, inner.runtime_contract, holding=controller is not None),
@@ -2012,6 +2052,19 @@ _REOPEN_WAIT_NOTES = ("next-closest region", "making room")
 _ENDED_STATUSES = ("closed", "failed", "expired")
 
 
+def refused_session_line(error: QuicRequestError, *, closed: bool = False) -> str:
+    """What the robot's terminal hears when the server refused a request: the session it was
+    on closes, and the next call opens a new one (or, for run()/prepare()/episodes, the policy
+    is closed and connect() starts again). The connection itself was fine, so it never says
+    it was lost."""
+    if closed:
+        return (
+            f"The server refused that request ({error.code}); this policy is closed, so call "
+            "dreamscale.connect() again."
+        )
+    return f"The server refused that request ({error.code}); the next call starts a new session."
+
+
 def lost_session_line(session: Any | None, contract: RuntimeContract, *, holding: bool) -> str:
     """What the robot's terminal hears when a session's link is lost: whether its server
     stopped (a new one starts) or the connection dropped, and, under next_action(), what the
@@ -2074,6 +2127,15 @@ class Policy:
     def _guard(self) -> None:
         if os.getpid() != self._pid:
             raise errors.catalog("forked_policy")
+
+    def push_encoded_frame(self, camera_id: str, frame: EncodedFrame) -> dict[str, Any]:
+        """Send one encoded camera access unit; inspect accepted and keyframe_requested."""
+        self._guard()
+        return self._runner.run(self._facade.push_encoded_frame(camera_id, frame))
+
+    @property
+    def supports_h264_media_stream(self) -> bool:
+        return self._facade.supports_h264_media_stream
 
     def predict(
         self,

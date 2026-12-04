@@ -151,7 +151,8 @@ class CallCreatePhoneCallParams(TypedDict, total=False):
     honor_internal_dnc: bool
     """
     If true, the call is rejected with a 400 error when the contact for to_number is
-    marked do_not_call. If omitted, the default value is false.
+    marked do_not_call. The check is skipped when the organization has opted out of
+    contacts. If omitted, the default value is false.
     """
 
     idempotency_key: str
@@ -2338,7 +2339,10 @@ class AgentOverrideAgent(TypedDict, total=False):
             "gemini-4-argon",
         ]
     ]
-    """The model to use for post call analysis. Default to gpt-5.6-terra."""
+    """The model to use for post call analysis.
+
+    Defaults to tell-1 when the agent is created without one.
+    """
 
     post_session_tools: Optional[Iterable[AgentOverrideAgentPostSessionTool]]
     """
@@ -2466,6 +2470,7 @@ class AgentOverrideAgent(TypedDict, total=False):
             "s2-pro",
             "s2.1-pro",
             "drama-3",
+            "s3-pro",
             "inworld-tts-2",
             "inworld-tts-2-flash",
         ]

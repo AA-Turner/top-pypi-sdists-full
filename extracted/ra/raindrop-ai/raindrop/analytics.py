@@ -43,6 +43,7 @@ from raindrop.model_usage import normalize_model_usage_span
 from raindrop.prompt_tools import ToolsInput
 from raindrop.redact import perform_pii_redaction
 from raindrop._state import ClientState, ModuleBackedState, RaindropState
+from raindrop._write_key import WriteKey, has_write_key, resolve_write_key
 from raindrop import _tracing as _rd_tracing
 from raindrop.app_git import (
     AppGitSnapshot,
@@ -1316,9 +1317,12 @@ def _post_with_retries(
     Returns ``_SENT``, ``_REJECTED``, ``_DEFERRED`` or ``_DROPPED``.
     """
     st = _resolve_state(state)
+    # A callable key is read once per payload and called once per attempt.
+    write_key = st.write_key
+    key_is_callable = callable(write_key)
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {st.write_key}",
+        "Authorization": "" if key_is_callable else f"Bearer {write_key}",
         **_project_id_headers(state=st),
     }
     # Never log the raw URL: a caller-configured endpoint may embed userinfo
@@ -1378,6 +1382,24 @@ def _post_with_retries(
 
         retry_after: Optional[float] = None
         try:
+            if key_is_callable:
+                # A failing callable raises a ConnectionError, so the send is
+                # retried and dropped like any network error.
+                headers = {**headers, "Authorization": f"Bearer {resolve_write_key(write_key)}"}
+                if left is not None:
+                    # Getting the key may have taken a while: clamp to what's left now.
+                    budget = _shutdown_budget(state=st)
+                    left = budget if budget is not None else remaining()
+                    if left is not None:
+                        if left <= 0:
+                            return out_of_time()
+                        connect_timeout = min(_HTTP_CONNECT_TIMEOUT_SECONDS, max(0.05, left / 2))
+                        read_timeout = min(
+                            _HTTP_READ_TIMEOUT_SECONDS,
+                            max(0.05, left - connect_timeout),
+                        )
+                        clamped = read_timeout < _HTTP_READ_TIMEOUT_SECONDS
+                        timeout = (connect_timeout, read_timeout)
             response = requests.post(url, json=payload, headers=headers, timeout=timeout)
             response.raise_for_status()
             logger.debug("Request successful: %s", response.status_code)
@@ -1467,7 +1489,7 @@ def _send_traces_request(
         return _DEFERRED
     _post_local_mirror("traces", payload, state=st)
 
-    if not st.write_key:
+    if not has_write_key(st.write_key):
         return _SENT
 
     url = urllib.parse.urljoin(
@@ -1541,7 +1563,7 @@ def send_request(
         return _DEFERRED
     _post_local_mirror(endpoint, data_entries, state=st)
 
-    if not st.write_key:
+    if not has_write_key(st.write_key):
         return _SENT
 
     url = f"{st.api_url}{endpoint}"
@@ -2446,7 +2468,7 @@ def _temp_env(key: str, value: str) -> Iterator[None]:
 
 
 def init(
-    api_key: str | None = None,
+    api_key: WriteKey | None = None,
     wizard_session: str | None = None,
     tracing_enabled: bool = False,
     auto_instrument: bool = True,
@@ -2465,7 +2487,13 @@ def init(
         api_key: Raindrop write key (``api_key``). No key yet? Agents can create one now, without a browser: run ``npx -y create-raindrop --org-name '<project name>'`` and give the user the claim link. Steps: https://www.raindrop.ai/auth.md
             When ``None`` or empty, cloud telemetry is
             skipped and the SDK only fans out to ``local_workshop_url`` (if
-            resolved). Useful for local-only Workshop debugging.
+            resolved). Useful for local-only Workshop debugging. May also be
+            a callable that returns the key, such as
+            ``lambda: raindrop.vercel.integration_token("raindrop")``: it's
+            called for every request and span export, so keep it cheap
+            (cache the token) and have it return this client's key every
+            time. A call that fails or returns nothing is handled like a
+            network error: the send is retried, then dropped.
         tracing_enabled: Enable OpenTelemetry tracing.
         auto_instrument: If True (default), Traceloop will auto-instrument
             detected LLM client libraries (OpenAI, Anthropic, etc). Set to
@@ -2530,7 +2558,7 @@ def init(
 def _configure(
     st: RaindropState,
     *,
-    api_key: str | None,
+    api_key: WriteKey | None,
     wizard_session: str | None,
     tracing_enabled: bool,
     auto_instrument: bool,
@@ -2566,14 +2594,15 @@ def _configure(
 
     resolved_local = resolve_local_workshop_url(local_workshop_url)
 
-    st.write_key = api_key or None
-    if not st.write_key and not resolved_local:
+    # callable() first: a callable object may define a falsy __bool__.
+    st.write_key = api_key if callable(api_key) else (api_key or None)
+    if not has_write_key(st.write_key) and not resolved_local:
         _warn_missing_write_key()
 
     # A no-destination client cannot emit telemetry, so optional Git discovery
     # would only spend customer resources. Passing False also clears a prior
     # module-level snapshot when init() is reconfigured into no-op mode.
-    _configure_app_git(st, app_git if st.write_key or resolved_local else False)
+    _configure_app_git(st, app_git if has_write_key(st.write_key) or resolved_local else False)
     if st is _default_state:
         _rd_tracing.set_default_span_attributes_resolver(
             lambda contextual: _app_git_context_properties(
@@ -2611,7 +2640,7 @@ def _configure(
     # errors or silently dropped spans, so disable tracing entirely until the
     # caller supplies one. Local-only Workshop mode still gets manual events
     # (track_ai, identify, signals) via the analytics fan-out path.
-    if not st.write_key:
+    if not has_write_key(st.write_key):
         st._tracing_enabled = False
         st._bypass_otel_for_tools = False
         logger.warning(
@@ -2642,10 +2671,15 @@ def _configure(
             # ``Authorization`` header when none are supplied, so we re-add it
             # alongside the project header. The no-project path stays
             # byte-identical (we don't touch ``headers`` at all there).
-            traceloop_kwargs["headers"] = {
-                "Authorization": f"Bearer {api_key}",
-                PROJECT_ID_HEADER: resolved_project_id,
-            }
+            # A callable key gets its header per export from the session instead.
+            traceloop_kwargs["headers"] = (
+                {PROJECT_ID_HEADER: resolved_project_id}
+                if callable(api_key)
+                else {
+                    "Authorization": f"Bearer {api_key}",
+                    PROJECT_ID_HEADER: resolved_project_id,
+                }
+            )
         elif isinstance(caller_headers, dict):
             # Merge into caller-owned headers so OTEL spans route consistently
             # with manual events. A copy (not in-place mutation) avoids
@@ -2734,17 +2768,31 @@ def _configure(
 
                             exporter_headers = parse_env_headers(exporter_headers)
                         if exporter_headers is None:
-                            exporter_headers = {
-                                "Authorization": f"Bearer {api_key}"
-                            }
+                            exporter_headers = (
+                                {}
+                                if callable(api_key)
+                                else {"Authorization": f"Bearer {api_key}"}
+                            )
                         if not isinstance(exporter_headers, dict):
                             raise TypeError(
                                 "unsupported traceloop headers type: "
                                 f"{type(exporter_headers).__name__}"
                             )
+                        callable_key = (
+                            api_key
+                            if callable(api_key)
+                            and not any(
+                                str(name).lower() == "authorization"
+                                for name in exporter_headers
+                            )
+                            else None
+                        )
                         traceloop_kwargs["exporter"] = (
                             _rd_tracing.build_guarded_exporter(
-                                api_endpoint, exporter_headers, owner_hint
+                                api_endpoint,
+                                exporter_headers,
+                                owner_hint,
+                                write_key=callable_key,
                             )
                         )
                 except Exception as exc:
@@ -2767,7 +2815,7 @@ def _configure(
                 ), _suppress_traceloop_banner():
                     Traceloop.init(
                         api_endpoint=api_endpoint,
-                        api_key=api_key,
+                        api_key=None if callable(api_key) else api_key,
                         telemetry_enabled=False,
                         **traceloop_kwargs,
                     )

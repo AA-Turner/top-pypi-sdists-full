@@ -150,6 +150,8 @@ class _State:
 
 
 _state = _State()
+#: What a SIGTERM that ends an open run says first (`add_ending_note`).
+_ending_notes: list[Callable[[], str | None]] = []
 
 
 def _signal_name(signum: int) -> str:
@@ -189,6 +191,29 @@ def ending() -> Ending | None:
     return st.ending
 
 
+def add_ending_note(make_note: Callable[[], str | None]) -> Callable[[], None]:
+    """Have a SIGTERM that ends an open run print ``make_note()``'s line (None: nothing) to stderr, before ours
+    closes and before it chains to a handler set first (Harbor's `_handle_sigterm` raises `KeyboardInterrupt`).
+    It runs inside the signal handler: no lock, no I/O. Returns the call that takes it back."""
+    _ending_notes.append(make_note)
+
+    def remove() -> None:
+        if make_note in _ending_notes:
+            _ending_notes.remove(make_note)
+
+    return remove
+
+
+def _say_ending_notes() -> None:
+    for make_note in list(_ending_notes):
+        try:
+            text = make_note()
+        except Exception:  # noqa: BLE001 -- a note never stops the close
+            continue
+        if text:
+            _note(text.rstrip("\n") + "\n")
+
+
 # -- install / take down ---------------------------------------------------------
 
 
@@ -211,7 +236,7 @@ def _install() -> bool:
     if budget <= 0 or os.name != "posix":
         return False
     if threading.current_thread() is not threading.main_thread():
-        return False
+        return _is_installed_elsewhere()
     pid = os.getpid()
     if _state.pid != pid:
         # A forked child opening a run of its own: nothing of the parent's
@@ -243,6 +268,33 @@ def _install() -> bool:
         signal.signal(signal.SIGTERM, _on_sigterm)
     install_sender()
     return True
+
+
+def _is_installed_elsewhere() -> bool:
+    """A run opening off the main thread, where no handler can be installed (S8): True when ours is
+    already SIGTERM's (the main thread put it in, and it closes every open run). Else, when SIGTERM would
+    end the process outright (its default action), say so once: the run is left open for the server's
+    reaper. A Python handler of someone else's ends the process its own way (Ray's), and the exit hooks
+    close the run then."""
+    global _is_off_main_warned
+    current = signal.getsignal(signal.SIGTERM)
+    if current is _on_sigterm and _state.pid == os.getpid():
+        return True
+    if current == signal.SIG_DFL and not _is_off_main_warned:
+        _is_off_main_warned = True
+        from ....foundation.safe_warn import safe_warn
+
+        safe_warn.warn(
+            "probe: this run was opened off the main thread, so a SIGTERM (a preemption, `docker stop`, a pod "
+            "deleted) ends this process without closing it: the run is reaped as crashed and what is still "
+            "queued waits for a Probe service or the next `probe` command here. Open it on the main thread to have it closed then.",
+            stacklevel=4,
+        )
+    return False
+
+
+#: The off-main-thread warning was said (once per process).
+_is_off_main_warned = False
 
 
 def install_sender() -> None:
@@ -407,6 +459,7 @@ def _on_sigterm(signum: int, frame: Any) -> None:
         # armed BEFORE theirs runs, so a handler of theirs that never returns
         # (stuck in a C call) still ends in our close (`_close_unanswered`).
         _grace(signum, deadline, sent, session)
+        _say_ending_notes()
         if callable(st.previous):
             try:
                 _call_previous(signum, frame)
@@ -418,6 +471,7 @@ def _on_sigterm(signum: int, frame: Any) -> None:
         return
     st.ending = Ending(signum, deadline, EXIT_CODE, sent, session)
     _write_exit_note(st.ending)
+    _say_ending_notes()
     _close_now(frame)
 
 

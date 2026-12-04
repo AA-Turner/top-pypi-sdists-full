@@ -15,9 +15,8 @@ readme = "README.md"
 
 [features]
 default = []
-ry = ["serde", "json", "pydantic"]
+ry = ["serde", "pydantic"]
 serde = ["dep:serde"]
-json = ["serde", "dep:serde_json"]
 pydantic = ["dep:ryo3-pydantic"]
 
 [dependencies]
@@ -26,7 +25,6 @@ pyo3 = { workspace = true, features = [] }
 ryo3-core.workspace = true
 ryo3-pydantic = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
 
 [build-dependencies]
 pyo3-build-config = { workspace = true }

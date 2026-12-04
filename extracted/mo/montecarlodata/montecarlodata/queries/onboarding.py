@@ -26,6 +26,65 @@ mutation testDatabaseCredentials($assumableRole:String, $connectionType:String, 
 }
 """
 
+# Redshift IAM authentication (authType "iam" or "iam_assume_role") is only accepted by the V2
+# mutation. Password connections keep using testDatabaseCredentials.
+TEST_REDSHIFT_CRED_V2_MUTATION = """
+mutation testRedshiftCredentialsV2(
+    $host: String,
+    $port: Int,
+    $dbName: String,
+    $user: String,
+    $authType: String,
+    $assumableRole: String,
+    $externalId: String,
+    $awsRegion: String,
+    $clusterIdentifier: String,
+    $workgroupName: String,
+    $sslOptions: SslOptions,
+    $validationName: String!,
+    $dcId: UUID,
+) {
+    testRedshiftCredentialsV2(
+        connectionDetails: {
+            host: $host,
+            port: $port,
+            dbName: $dbName,
+            user: $user,
+            authType: $authType,
+            assumableRole: $assumableRole,
+            externalId: $externalId,
+            awsRegion: $awsRegion,
+            clusterIdentifier: $clusterIdentifier,
+            workgroupName: $workgroupName,
+            sslOptions: $sslOptions
+        }
+        validationName: $validationName
+        connectionOptions: {
+            dcId: $dcId
+        }
+    ) {
+        key
+        validationResult {
+            success
+            validationName
+            description
+            errors {
+                cause
+                friendlyMessage
+                resolution
+                stackTrace
+            }
+            warnings {
+                cause
+                friendlyMessage
+                resolution
+                stackTrace
+            }
+        }
+    }
+}
+"""
+
 TEST_HIVE_SQL_CRED_MUTATION = """
 mutation testHiveCredentials($database:String, $host:String, $port:Int, $username:String, $authMode:String, $connectionOptions:ConnectionTestOptions) {
   testHiveCredentials(database:$database, host:$host, port:$port, username:$username, authMode:$authMode, connectionOptions:$connectionOptions) {
@@ -34,9 +93,11 @@ mutation testHiveCredentials($database:String, $host:String, $port:Int, $usernam
 }
 """
 
+# authType ("iam" or "iam_assume_role") is sent only when --auth-type is given. Without it the
+# variable is absent and the API keeps the assume-role behaviour.
 TEST_GLUE_CRED_MUTATION = """
-mutation testGlueCredentials($assumableRole:String, $externalId:String, $awsRegion:String, $connectionOptions:ConnectionTestOptions, $sslOptions:SslInputOptions) {
-  testGlueCredentials(assumableRole:$assumableRole, externalId:$externalId, awsRegion:$awsRegion, connectionOptions:$connectionOptions, sslOptions:$sslOptions) {
+mutation testGlueCredentials($assumableRole:String, $authType:String, $externalId:String, $awsRegion:String, $connectionOptions:ConnectionTestOptions, $sslOptions:SslInputOptions) {
+  testGlueCredentials(assumableRole:$assumableRole, authType:$authType, externalId:$externalId, awsRegion:$awsRegion, connectionOptions:$connectionOptions, sslOptions:$sslOptions) {
     success
     key,
     validations {
@@ -58,8 +119,8 @@ mutation testGlueCredentials($assumableRole:String, $externalId:String, $awsRegi
 """
 
 TEST_ATHENA_CRED_MUTATION = """
-mutation testAthenaCredentials($assumableRole:String, $catalog:String, $externalId:String, $workgroup:String, $awsRegion:String, $connectionOptions:ConnectionTestOptions) {
-  testAthenaCredentials(assumableRole:$assumableRole, catalog:$catalog, externalId:$externalId, workgroup:$workgroup, awsRegion:$awsRegion, connectionOptions:$connectionOptions) {
+mutation testAthenaCredentials($assumableRole:String, $authType:String, $catalog:String, $externalId:String, $workgroup:String, $awsRegion:String, $connectionOptions:ConnectionTestOptions) {
+  testAthenaCredentials(assumableRole:$assumableRole, authType:$authType, catalog:$catalog, externalId:$externalId, workgroup:$workgroup, awsRegion:$awsRegion, connectionOptions:$connectionOptions) {
     success
     key,
     validations {
